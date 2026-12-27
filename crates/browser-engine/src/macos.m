@@ -91,6 +91,7 @@ int ply_command(PlyEvent *output) {
 @property NSString *domain;
 @property NSImage *icon;
 @property BOOL selected, blank, grid, header;
+@property BOOL dragging, leaving, placed, concealed;
 @property NSWindow *floating;
 @property int pane;
 @property int hint;
@@ -122,6 +123,8 @@ static NSImage *symbol(NSString *name) {
     return YES;
 }
 - (NSView *)hitTest:(NSPoint)p {
+    if (self.leaving || self.concealed)
+        return nil;
     NSView *hit = [super hitTest:p];
     return hit && self.grid ? self : hit;
 }
@@ -179,7 +182,85 @@ static NSImage *symbol(NSString *name) {
 }
 @end
 static NSView *canvas;
-void ply_canvas(float left) {
+static CFTimeInterval duration;
+static CGFloat canvasShift;
+
+bool ply_reduce_motion(void) {
+    return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
+}
+
+// Animate only the presentation. AppKit and Chromium receive the final bounds once.
+// An interrupted move starts at the currently displayed rectangle.
+static void animate(CALayer *layer, NSString *key, id from, id to, double seconds) {
+    NSString *name = [@"ply." stringByAppendingString:key];
+    if (!from || !seconds || [from isEqual:to]) {
+        [layer removeAnimationForKey:name];
+        return;
+    }
+    CABasicAnimation *a = [CABasicAnimation animationWithKeyPath:key];
+    a.duration = seconds;
+    a.fromValue = from;
+    a.toValue = to;
+    a.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.19:0.84:0.26:1.0];
+    [layer addAnimation:a forKey:name];
+}
+
+static void moveFrom(CALayer *layer, CGRect old, double seconds) {
+    CGRect end = layer.frame;
+    if (CGRectIsEmpty(old) || CGRectIsEmpty(end) || !seconds) {
+        [layer removeAnimationForKey:@"ply.transform"];
+        return;
+    }
+    CGPoint anchor = layer.anchorPoint;
+    CGFloat dx = old.origin.x - end.origin.x + anchor.x * (old.size.width - end.size.width);
+    CGFloat dy = old.origin.y - end.origin.y + anchor.y * (old.size.height - end.size.height);
+    CATransform3D transform = CATransform3DMakeScale(old.size.width / end.size.width,
+                                                     old.size.height / end.size.height, 1);
+    transform.m41 = dx;
+    transform.m42 = dy;
+    animate(layer, @"transform", [NSValue valueWithCATransform3D:transform],
+            [NSValue valueWithCATransform3D:CATransform3DIdentity], seconds);
+}
+
+// A live drag stays attached to the grab point even while the preview contracts.
+static void lift(CALayer *layer, CGFloat x, CGFloat y) {
+    CGFloat scale = MAX(0.42, MIN(0.88, 440 / MAX(1, layer.bounds.size.width)));
+    CATransform3D t = CATransform3DMakeScale(scale, scale, 1);
+    t.m41 = (x - layer.anchorPoint.x * layer.bounds.size.width) * (1 - scale);
+    t.m42 = (y - layer.anchorPoint.y * layer.bounds.size.height) * (1 - scale);
+    CABasicAnimation *a = [CABasicAnimation animationWithKeyPath:@"transform"];
+    a.fromValue = [NSValue valueWithCATransform3D:CATransform3DIdentity];
+    a.toValue = [NSValue valueWithCATransform3D:t];
+    a.duration = duration * 0.68;
+    a.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    a.fillMode = kCAFillModeForwards;
+    a.removedOnCompletion = NO;
+    [layer addAnimation:a forKey:@"ply.lift"];
+}
+
+float ply_presentation_width(void *handle) {
+    CALayer *layer = ((__bridge NSView *)handle).superview.layer;
+    return (layer.presentationLayer ?: layer).frame.size.width;
+}
+
+static void fade(PlyTile *tile, CGFloat alpha, double seconds) {
+    CGFloat old =
+        tile.layer.presentationLayer ? tile.layer.presentationLayer.opacity : tile.alphaValue;
+    tile.alphaValue = alpha;
+    animate(tile.layer, @"opacity", @(old), @(alpha), seconds);
+}
+
+void ply_depart(void *handle) {
+    PlyTile *tile = (PlyTile *)((__bridge NSView *)handle).superview;
+    tile.leaving = YES;
+    tile.layer.zPosition = 30;
+    fade(tile, 0, duration * 0.56);
+    animate(tile.layer, @"transform.scale", @1, @0.93, duration * 0.56);
+}
+
+void ply_canvas(float left, float seconds) {
+    duration = seconds;
+    canvasShift = canvas.frame.origin.x - left;
     NSView *parent = root();
     NSRect frame = NSMakeRect(left, 0, parent.bounds.size.width - left, parent.bounds.size.height);
     frame.size.height -= 52;
@@ -203,6 +284,7 @@ void *ply_tile(int pane) {
     tile.layer.zPosition = 10;
     tile.target = [CALayer layer];
     tile.target.zPosition = 100;
+    tile.target.opacity = 0;
     tile.target.cornerRadius = 9;
     tile.target.backgroundColor = [NSColor.controlAccentColor colorWithAlphaComponent:0.32].CGColor;
     [tile.layer addSublayer:tile.target];
@@ -232,6 +314,10 @@ void ply_float(void *handle, bool floating) {
         win.delegate = tile;
         win.initialFirstResponder = tile;
         tile.floating = win;
+        [tile.layer removeAllAnimations];
+        tile.dragging = NO;
+        tile.placed = NO;
+        tile.layer.zPosition = 10;
         [win.contentView addSubview:tile];
         tile.frame = win.contentView.bounds;
         tile.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -247,8 +333,12 @@ void ply_float(void *handle, bool floating) {
         [win makeFirstResponder:tile];
         [win center];
         [win makeKeyAndOrderFront:nil];
+        animate(tile.layer, @"opacity", @0, @1, duration * 0.65);
+        moveFrom(tile.layer, CGRectInset(tile.layer.frame, 12, 10), duration);
     } else if (!floating && tile.floating) {
         tile.autoresizingMask = NSViewNotSizable;
+        tile.subviews.firstObject.autoresizingMask = NSViewNotSizable;
+        tile.target.hidden = NO;
         [canvas addSubview:tile];
         tile.floating.delegate = nil;
         [tile.floating close];
@@ -270,21 +360,79 @@ void ply_layout(void *handle, const float *r, int flags, int radius, int hint) {
     if (tile.floating)
         return;
     if (flags & 1) {
-        tile.hidden = YES;
+        if (!tile.concealed) {
+            tile.concealed = YES;
+            tile.dragging = NO;
+            [tile.layer removeAnimationForKey:@"ply.lift"];
+            tile.layer.zPosition = 1;
+            fade(tile, 0, duration * 0.52);
+            // Do not hide a tile that was brought back during the fade.
+            __weak PlyTile *weakTile = tile;
+            if (duration && tile.placed) {
+                dispatch_after(
+                    dispatch_time(DISPATCH_TIME_NOW, (int64_t)(duration * 0.55 * NSEC_PER_SEC)),
+                    dispatch_get_main_queue(), ^{
+                      PlyTile *view = weakTile;
+                      if (view.concealed)
+                          view.hidden = YES;
+                    });
+            } else
+                tile.hidden = YES;
+        }
         return;
     }
+    BOOL arriving = tile.concealed || !tile.placed;
+    tile.placed = YES;
+    tile.concealed = NO;
     tile.hidden = NO;
     BOOL selected = flags & 2, blank = flags & 4, grid = flags & 8, header = flags & 16;
-    CGFloat w = round(r[0]+r[2])-round(r[0]), h = round(r[1]+r[3])-round(r[1]);
+    CGFloat w = round(r[0] + r[2]) - round(r[0]), h = round(r[1] + r[3]) - round(r[1]);
     CGFloat y =
         tile.superview.isFlipped ? round(r[1]) : root().bounds.size.height - round(r[1]) - h;
     NSRect frame = NSMakeRect(round(r[0]) - canvas.frame.origin.x, y, w, h);
     BOOL resized = !NSEqualSizes(frame.size, tile.frame.size);
     BOOL changed = !NSEqualRects(frame, tile.frame);
+    BOOL dragging = flags & 32, direct = dragging || (flags & 64) || tile.inLiveResize;
+    BOOL released = tile.dragging && !dragging;
+    CALayer *layer = tile.layer;
+    CGRect old = CGRectZero;
+    if (!direct && !arriving && (changed || canvasShift || released))
+        old = (layer.presentationLayer ?: layer).frame;
+    old.origin.x += canvasShift;
+    if (!duration && (layer.animationKeys.count || tile.target.animationKeys.count)) {
+        [layer removeAllAnimations];
+        [tile.target removeAllAnimations];
+    }
     if (changed)
         tile.frame = frame;
-    if (resized || tile.selected != selected || tile.header != header || tile.blank != blank ||
-        tile.hint != hint || tile.grid != grid) {
+    if (released)
+        [layer removeAnimationForKey:@"ply.lift"];
+    if (dragging && !tile.dragging && duration) {
+        CGFloat gripY = layer.superlayer.geometryFlipped ? r[5] : h - r[5];
+        lift(layer, r[4], gripY);
+    }
+    if (direct) {
+        if (changed || !tile.dragging)
+            [layer removeAnimationForKey:@"ply.transform"];
+    } else if (arriving) {
+        CGRect dest = layer.frame;
+        moveFrom(layer, CGRectInset(dest, dest.size.width * 0.035, dest.size.height * 0.035),
+                 duration);
+    } else if (changed || canvasShift || released) {
+        moveFrom(layer, old, duration);
+    }
+    if (arriving || dragging != tile.dragging || selected != tile.selected) {
+        CGFloat alpha = dragging ? 0.63 : selected ? 1 : 0.90;
+        if (arriving) {
+            tile.alphaValue = alpha;
+            animate(layer, @"opacity", @0, @(alpha), duration * 0.7);
+        } else
+            fade(tile, alpha, duration * 0.62);
+        layer.zPosition = dragging ? 25 : selected ? 12 : 10;
+    }
+    tile.dragging = dragging;
+    if (arriving || resized || tile.selected != selected || tile.header != header ||
+        tile.blank != blank || tile.hint != hint || tile.grid != grid) {
         if (tile.header != header || tile.grid != grid || resized)
             [tile.window invalidateCursorRectsForView:tile];
         if (tile.hint != hint || (hint && changed)) {
@@ -301,16 +449,29 @@ void ply_layout(void *handle, const float *r, int flags, int radius, int hint) {
                 target = NSInsetRect(target, w * 0.22, h * 0.22);
             [CATransaction begin];
             [CATransaction setDisableActions:YES];
-            tile.target.frame = target;
-            tile.target.hidden = !hint;
+            CALayer *preview = tile.target;
+            CALayer *shown = preview.presentationLayer ?: preview;
+            CGRect before = shown.frame;
+            float opacity = shown.opacity;
+            if (hint) {
+                preview.frame = target;
+                if (!tile.hint)
+                    before =
+                        CGRectInset(target, target.size.width * 0.04, target.size.height * 0.04);
+                moveFrom(preview, before, duration * 0.64);
+            }
+            preview.opacity = hint ? 1 : 0;
+            animate(preview, @"opacity", @(opacity), @(preview.opacity), duration * 0.45);
             [CATransaction commit];
         }
+        BOOL focusChanged = tile.selected != selected || tile.hint != hint;
+        id previousColor = (__bridge id)(layer.presentationLayer ?: layer).borderColor;
         tile.selected = selected;
         tile.blank = blank;
         tile.grid = grid;
         tile.header = header;
         tile.hint = hint;
-        tile.alphaValue = selected ? 1 : 0.9;
+
         tile.layer.cornerRadius = header ? radius : 0;
         tile.layer.borderWidth = hint ? 4 : (header ? 1.5 : 0);
         tile.layer.borderColor = (hint       ? NSColor.systemOrangeColor
@@ -318,6 +479,11 @@ void ply_layout(void *handle, const float *r, int flags, int radius, int hint) {
                                              : [NSColor colorWithWhite:0.28 alpha:1])
                                      .CGColor;
         tile.needsDisplay = YES;
+        if (focusChanged)
+            animate(layer, @"borderColor", previousColor, (__bridge id)layer.borderColor,
+                    duration * 0.6);
+        if (child.hidden && !blank && !arriving)
+            animate(child.layer, @"opacity", @0, @1, duration * 0.75);
         child.hidden = blank;
         CGFloat inset = header ? 2 : 0;
         NSRect body = NSMakeRect(inset, header ? 31 : 0, MAX(1, w - 2 * inset),
@@ -362,6 +528,14 @@ void ply_monitor(void) {
               emit(event.type == NSEventTypeLeftMouseDragged ? 83 : 84, p.x, y);
           return event;
       }
+      if (event.keyCode == 53) {
+          for (PlyTile *tile in canvas.subviews) {
+              if (tile.dragging) {
+                  emit(31, 0, 0);
+                  return nil;
+              }
+          }
+      }
       NSString *key = event.charactersIgnoringModifiers.lowercaseString;
       const NSUInteger cmd = NSEventModifierFlagCommand, shift = NSEventModifierFlagShift,
                        opt = NSEventModifierFlagOption, ctrl = NSEventModifierFlagControl;
@@ -393,6 +567,7 @@ void ply_monitor(void) {
               @"t" : @22,
               @"m" : @23,
               @"n" : @24,
+              @"a" : @25,
               @"[" : @26,
               @"]" : @27
           }[key];

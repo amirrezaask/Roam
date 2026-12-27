@@ -8,6 +8,7 @@ pub(crate) struct Check {
     after: Instant,
     token: String,
     count: u32,
+    midflight: bool,
 }
 impl Check {
     pub(crate) fn new() -> Option<Self> {
@@ -20,6 +21,7 @@ impl Check {
             after: Instant::now(),
             token: String::new(),
             count: 0,
+            midflight: false,
         })
     }
     fn exercise_pointer(s: &mut Window, tx: &mut Tx) {
@@ -49,7 +51,9 @@ impl Check {
             send(s, tx, 81, src, y);
             send(s, tx, 83, dst, a.y + a.h / 2.);
             assert_eq!(s.ws.hint, Some((1, 5)));
+            assert!(s.ws.lift.is_some());
             send(s, tx, 84, dst, a.y + a.h / 2.);
+            assert!(s.ws.lift.is_none());
         }
         assert_eq!(s.ws.tab().ids().collect::<Vec<_>>(), [0, 1]);
         send(s, tx, 81, bx, y);
@@ -59,6 +63,14 @@ impl Check {
         assert_eq!(s.ws.id(), 1);
     }
     pub(crate) fn run(&mut self, s: &mut Window, tx: &mut Tx) -> bool {
+        if self.step == 8
+            && let Some(width) = s.engine.presentation_width(0)
+        {
+            let full = s.ws.area.get().w;
+            if width > full * 0.5 && width < full - 1. {
+                self.midflight = true;
+            }
+        }
         if Instant::now() < self.after {
             return false;
         }
@@ -108,8 +120,27 @@ impl Check {
             }
             5 => s.command(18, tx),
             6 => s.command(18, tx),
-            7 => s.command(16, tx),
-            8 => s.command(16, tx),
+            7 => {
+                s.command(16, tx);
+                delay = 350;
+            }
+            8 => {
+                let w = s.engine.presentation_width(0).unwrap();
+                assert!(
+                    (w - s.ws.area.get().w).abs() < 1.,
+                    "zoom did not settle: {w}"
+                );
+                assert_eq!(
+                    self.midflight,
+                    s.duration() > 0.,
+                    "expected intermediate presented zoom bounds only with motion enabled"
+                );
+                eprintln!(
+                    "Zoom presentation verified, intermediate frame = {}",
+                    self.midflight
+                );
+                s.command(16, tx);
+            }
             9 => s.command(49, tx),
             10 => s.command(19, tx),
             11 => s.command(45, tx),
@@ -134,7 +165,63 @@ impl Check {
             18 => s.command(21, tx),
             19 => s.command(15, tx),
             20 => s.command(17, tx),
-            21 => s.command(15, tx),
+            21 => {
+                s.command(15, tx);
+                delay = 320;
+            }
+            22 => {
+                let rects = s.ws.tab().layout(s.ws.area.get(), s.ws.gap);
+                let (from, a) = rects[0];
+                let (to, b) = rects[1];
+                s.input(
+                    Input {
+                        code: 81,
+                        x: a.x + 60.,
+                        y: a.y + 12.,
+                    },
+                    tx,
+                );
+                s.input(
+                    Input {
+                        code: 83,
+                        x: b.x + b.w / 2.,
+                        y: b.y + b.h / 2.,
+                    },
+                    tx,
+                );
+                assert_eq!(s.ws.id(), from);
+                assert_eq!(s.ws.hint, Some((to, 5)));
+                delay = 255;
+            }
+            23 => {
+                let width = s.engine.presentation_width(s.ws.id()).unwrap();
+                let full = s.ws.tab().layout(s.ws.area.get(), s.ws.gap)[0].1.w;
+                assert_eq!(
+                    width < full * 0.95,
+                    s.duration() > 0.,
+                    "drag width {width}, resting width {full}"
+                );
+                eprintln!("Drag presentation verified, {width:.1} of {full:.1} points");
+                s.input(
+                    Input {
+                        code: 31,
+                        ..Default::default()
+                    },
+                    tx,
+                );
+                assert!(s.ws.drag.is_none() && s.ws.hint.is_none() && s.ws.lift.is_none());
+                delay = 310;
+            }
+            24 => {
+                let width = s.engine.presentation_width(s.ws.id()).unwrap();
+                let full = s.ws.tab().layout(s.ws.area.get(), s.ws.gap)[0].1.w;
+                assert!((width - full).abs() < 1., "cancel did not settle");
+                let previous = s.ws.motion;
+                for _ in 0..3 {
+                    s.command(25, tx);
+                }
+                assert_eq!(previous, s.ws.motion);
+            }
             _ => {
                 assert_eq!(parts[0], self.token);
                 assert_eq!(parts[2], "360");

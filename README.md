@@ -24,7 +24,7 @@ Press ⌘L to enter a web address or Google search. Return opens it and Escape c
 
 **Use test data only.** Sessions are temporary and use Chromium’s mock Keychain to avoid password prompts. Avoid signing in or entering real secrets. Ply leaves macOS Keychain settings alone.
 
-Split right with ⌘D, stack below with ⇧⌘D or duplicate the current URL with ⌥⌘D. Use ⌥⌘ with the arrow keys to focus a pane. Drag dividers to change the proportions. Scrolling stays inside web pages. Toggle zoom with ⇧⌘Return and overview with ⌥⌘O.
+Split right with ⌘D, stack below with ⇧⌘D or duplicate the current URL with ⌥⌘D. Use ⌥⌘ with the arrow keys to focus a pane. Drag dividers to change the proportions. Scrolling stays inside web pages. Press Escape to cancel a drag. Use ⌥⌘A to switch between normal, fast and disabled motion. Toggle zoom with ⇧⌘Return and overview with ⌥⌘O.
 
 See [M2 pane controls and measurements](docs/m2.md) and [M1 navigation](docs/m1.md).
 

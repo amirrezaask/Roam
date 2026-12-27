@@ -4,6 +4,7 @@ use super::*;
 pub struct Navigation {
     pub url: String,
     pub loading: bool,
+    pub progress: u8,
     pub back: bool,
     pub forward: bool,
     pub error: Option<String>,
@@ -45,6 +46,8 @@ pub struct Tile {
     pub header: bool,
     pub radius: i32,
     pub hint: i32,
+    pub grip: Option<[f32; 2]>,
+    pub resizing: bool,
 }
 
 unsafe extern "C" {
@@ -54,7 +57,10 @@ unsafe extern "C" {
     fn ply_float(handle: *mut c_void, floating: bool);
     fn ply_remove(handle: *mut c_void);
     fn ply_monitor();
-    fn ply_canvas(left: f32);
+    fn ply_canvas(left: f32, duration: f32);
+    fn ply_presentation_width(handle: *mut c_void) -> f32;
+    fn ply_reduce_motion() -> bool;
+    fn ply_depart(handle: *mut c_void);
     fn ply_command(output: *mut Input) -> i32;
     fn ply_focus_shell();
 }
@@ -105,6 +111,9 @@ wrap_display_handler! {
                 let mut callback = Icon::new(self.shared.clone(), page);
                 host.download_image(Some(&CefString::from(url.as_str())), 1, 32, 0, Some(&mut callback));
             }
+        }
+        fn on_loading_progress_change(&self, _browser: Option<&mut Browser>, progress: f64) {
+            self.shared.navigation.lock().unwrap().progress = (progress.clamp(0.,1.)*100.).round() as u8;
         }
         fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
             if let Some(title) = title {
@@ -277,19 +286,39 @@ impl Engine {
             self.retiring.push(p.shared);
         }
     }
-    pub fn canvas(&self, left: f32) {
+    pub fn presentation_width(&self, id: usize) -> Option<f32> {
+        let handle = self.handle(id)?;
+        // SAFETY: sample an attached live wrapper synchronously on the main thread.
+        Some(unsafe { ply_presentation_width(handle) })
+    }
+    pub fn reduce_motion(&self) -> bool {
+        // SAFETY: the Rune shell queries NSWorkspace on the main thread.
+        unsafe { ply_reduce_motion() }
+    }
+    pub fn depart(&self, id: usize) {
+        if let Some(h) = self.handle(id) {
+            // SAFETY: this wrapper remains attached until close_page or engine shutdown.
+            unsafe { ply_depart(h) }
+        }
+    }
+    pub fn canvas(&self, left: f32, duration: f32) {
         // SAFETY: the Rune view calls this on the main thread.
-        unsafe { ply_canvas(left) }
+        unsafe { ply_canvas(left, duration) }
     }
     pub fn arrange(&self, id: usize, t: &Tile) {
-        if let Some(h) = self.handle(id) {
+        if let Some(handle) = self.handle(id) {
             let flags = i32::from(t.hidden)
                 | i32::from(t.selected) << 1
                 | i32::from(t.blank) << 2
                 | i32::from(t.overview) << 3
-                | i32::from(t.header) << 4;
-            // SAFETY: handle belongs to a live main-thread tile. The call copies the four coordinates.
-            unsafe { ply_layout(h, t.rect.as_ptr(), flags, t.radius, t.hint) }
+                | i32::from(t.header) << 4
+                | i32::from(t.grip.is_some()) << 5
+                | i32::from(t.resizing) << 6;
+            let [x, y, w, h] = t.rect;
+            let [gx, gy] = t.grip.unwrap_or_default();
+            let geometry = [x, y, w, h, gx, gy];
+            // SAFETY: native code reads these six scalars synchronously on the main thread.
+            unsafe { ply_layout(handle, geometry.as_ptr(), flags, t.radius, t.hint) }
         }
     }
     pub fn label(&self, id: usize, name: &str, icon: &[u8]) {

@@ -130,22 +130,46 @@ fn poll(s: &mut Window, _: f64, tx: &mut Tx) -> bool {
     dirty
 }
 
-fn control(label: &'static str, icon: &'static str, x: f32, action: Action, enabled: bool) -> El {
+fn ease(seconds: f32) -> rune::Curve {
+    rune::Curve::tween(seconds, rune::Easing::EASE_OUT)
+}
+fn interactive(button: El, d: f32) -> El {
+    if d == 0. {
+        return button;
+    }
+    button
+        .press_scale(0.90)
+        .press_motion(ease(d * 0.32), ease(d * 0.7))
+        .hover_motion(ease(d * 0.45), ease(d * 0.65))
+        .transition(rune::Transition::scale(0.9).combined(rune::Transition::opacity()))
+        .transition_motion(ease(d * 0.65), ease(d * 0.45))
+}
+
+fn control(
+    d: f32,
+    label: &'static str,
+    icon: &'static str,
+    x: f32,
+    action: Action,
+    enabled: bool,
+) -> El {
     let t = tok::theme(true);
-    let button = el()
-        .key(label)
-        .label(label)
-        .role("button")
-        .help(label)
-        .absolute(x, 10.)
-        .size(32., 32.)
-        .radius(8.)
-        .center()
-        .child(text(icon).font(tok::type_::TITLE).color(if enabled {
-            t.text
-        } else {
-            t.indicator
-        }));
+    let button = interactive(
+        el().key(label)
+            .label(label)
+            .role("button")
+            .help(label)
+            .absolute(x, 10.)
+            .size(32., 32.)
+            .radius(8.)
+            .center()
+            .child(text(icon).font(tok::type_::TITLE).color(if enabled {
+                t.text
+            } else {
+                t.indicator
+            })),
+        d,
+    );
     if enabled {
         button
             .hover_fill(t.control_off)
@@ -156,6 +180,7 @@ fn control(label: &'static str, icon: &'static str, x: f32, action: Action, enab
 }
 
 fn view(s: &Window, cx: &mut Cx<Window>) -> El {
+    let d = s.duration();
     let (w, h) = cx.window_size();
     let t = tok::theme(true);
     let error = s.invalid.or(s.nav.error.as_deref());
@@ -164,6 +189,19 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
 
     let field = text_input(&s.field, tok::type_::BODY)
         .key("address")
+        .border(
+            1.,
+            if s.editing {
+                tok::accent(0, true)
+            } else {
+                rune::Color::TRANSPARENT
+            },
+        )
+        .motion(if d > 0. {
+            rune::Spring::new(d, 0.)
+        } else {
+            rune::Spring::NONE
+        })
         .label("Address or search")
         .single_line()
         .select_all_on_focus(true)
@@ -190,8 +228,9 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         .w_full()
         .h_full()
         .fill(t.bg)
-        .child(control("Back  ⌘[", "‹", 88., Action::Back, s.nav.back))
+        .child(control(d, "Back  ⌘[", "‹", 88., Action::Back, s.nav.back))
         .child(control(
+            d,
             "Forward  ⌘]",
             "›",
             122.,
@@ -199,22 +238,38 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
             s.nav.forward,
         ))
         .child(if s.nav.loading {
-            control("Stop", "×", 156., Action::Stop, true)
+            control(d, "Stop", "×", 156., Action::Stop, true)
         } else {
-            control("Reload  ⌘R", "↻", 156., Action::Reload, true)
+            control(d, "Reload  ⌘R", "↻", 156., Action::Reload, true)
         })
         .child(field)
         .child(control(
+            d,
             "Developer tools  ⌥⌘I",
             "‹›",
             w - 46.,
             Action::DevTools,
             true,
         ));
+    if s.nav.loading {
+        let progress = f32::from(s.nav.progress) / 100.;
+        root = root.child(
+            el().key("page-progress")
+                .absolute(211., 41.)
+                .size((w - 418.) * progress, 2.)
+                .radius(1.)
+                .fill(tok::accent(0, true))
+                .frame_motion(ease(d * 0.7))
+                .transition(rune::Transition::opacity())
+                .transition_motion(ease(d * 0.35), ease(d * 0.65)),
+        );
+    }
     if let Some(reason) = error {
         root = root.child(
             text(reason)
                 .key("error")
+                .transition(rune::Transition::opacity())
+                .transition_motion(ease(d), ease(d * 0.5))
                 .color(tok::accent(3, true))
                 .absolute(20., BAR + 3.),
         );
@@ -222,6 +277,8 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     if home && s.single() {
         root = root.child(
             el().key("home")
+                .transition(rune::Transition::scale(0.965).combined(rune::Transition::opacity()))
+                .transition_motion(ease(d), ease(d * 0.5))
                 .size(w, h - BAR)
                 .absolute(0., BAR)
                 .center()
@@ -253,20 +310,23 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     .enumerate()
     {
         root = root.child(
-            el().key(label)
-                .label(label)
-                .role("button")
-                .help(label)
-                .absolute(w - 182. + i as f32 * 34., 10.)
-                .size(32., 32.)
-                .radius(8.)
-                .center()
-                .hover_fill(t.control_off)
-                .child(text(icon).font(tok::type_::TITLE).color(t.text))
-                .on_press(move |s: &mut Window, tx: &mut Tx| s.command(code, tx)),
+            interactive(
+                el().key(label)
+                    .label(label)
+                    .role("button")
+                    .help(label)
+                    .absolute(w - 182. + i as f32 * 34., 10.)
+                    .size(32., 32.)
+                    .radius(8.)
+                    .center()
+                    .hover_fill(t.control_off),
+                d,
+            )
+            .child(text(icon).font(tok::type_::TITLE).color(t.text))
+            .on_press(move |s: &mut Window, tx: &mut Tx| s.command(code, tx)),
         );
     }
-    s.tiles(root, w, h, top)
+    s.tiles(root, w, h, top, d)
 }
 
 pub fn run() {

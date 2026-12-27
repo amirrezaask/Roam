@@ -1,7 +1,38 @@
 use super::*;
 use browser_engine::{Input, Tile};
 use multiplexer::{Canvas, Direction::*, Id, Rect};
+use std::time::Instant;
 use std::{cell::Cell, collections::BTreeMap};
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Motion {
+    Normal,
+    Fast,
+    Off,
+}
+impl Motion {
+    fn from_env() -> Self {
+        match std::env::var("PLY_MOTION").as_deref() {
+            Ok("fast") => Self::Fast,
+            Ok("off") => Self::Off,
+            _ => Self::Normal,
+        }
+    }
+    fn seconds(self) -> f32 {
+        match self {
+            Self::Normal => 0.235,
+            Self::Fast => 0.125,
+            Self::Off => 0.,
+        }
+    }
+    fn next(self) -> Self {
+        match self {
+            Self::Normal => Self::Fast,
+            Self::Fast => Self::Off,
+            Self::Off => Self::Normal,
+        }
+    }
+}
 
 fn fits_header(r: Rect) -> bool {
     r.w >= 132. && r.h >= 48.
@@ -26,6 +57,10 @@ pub(super) struct Workspace {
     area: Cell<Rect>,
     drag: Option<Drag>,
     hint: Option<(Id, i32)>,
+    lift: Option<(f32, f32)>,
+    departing: Vec<(Id, Instant)>,
+    motion: Motion,
+    badge_until: Option<Instant>,
 }
 
 fn setting(name: &str, default: f32, min: f32, max: f32) -> f32 {
@@ -57,6 +92,10 @@ impl Workspace {
             area: Cell::new(Rect::default()),
             drag: None,
             hint: None,
+            lift: None,
+            departing: Vec::new(),
+            motion: Motion::from_env(),
+            badge_until: None,
         }
     }
     fn tab(&self) -> &Canvas {
@@ -101,8 +140,26 @@ impl Workspace {
 }
 
 impl Window {
+    pub(super) fn duration(&self) -> f32 {
+        if self.engine.reduce_motion() {
+            0.
+        } else {
+            self.ws.motion.seconds()
+        }
+    }
     pub(super) fn update_pages(&mut self, tx: &mut Tx) -> bool {
-        let mut dirty = false;
+        let now = Instant::now();
+        self.ws.departing.retain(|&(id, deadline)| {
+            if now < deadline {
+                return true;
+            }
+            self.engine.close_page(id);
+            false
+        });
+        let mut dirty = self.ws.badge_until.is_some_and(|end| now >= end);
+        if dirty {
+            self.ws.badge_until = None;
+        }
         for (&id, old) in &mut self.ws.pages {
             if let Some(nav) = self
                 .engine
@@ -167,7 +224,16 @@ impl Window {
             return false;
         }
         self.ws.closed.push(self.ws.pages.remove(&id).unwrap().url);
-        self.engine.close_page(id);
+        let duration = self.duration();
+        if duration > 0. {
+            self.engine.depart(id);
+            self.ws.departing.push((
+                id,
+                Instant::now() + Duration::from_secs_f32(duration * 0.65),
+            ));
+        } else {
+            self.engine.close_page(id);
+        }
         self.select(tx);
         true
     }
@@ -210,6 +276,11 @@ impl Window {
             22 => self.ws.extract(),
             23 if n > 1 => self.ws.transfer((self.ws.active + n - 1) % n),
             24 => self.detach(),
+            25 => {
+                self.ws.motion = self.ws.motion.next();
+                self.ws.badge_until = Some(Instant::now() + Duration::from_secs(1));
+                return;
+            }
             26 | 27 => {
                 self.ws.active = (self.ws.active + if code == 26 { n - 1 } else { 1 }) % n;
                 self.select(tx);
@@ -255,9 +326,14 @@ impl Window {
     }
     pub(super) fn input(&mut self, event: Input, tx: &mut Tx) -> bool {
         let Input { code, x, y } = event;
-        if code < 80 {
+        // Escape, shortcuts and a new gesture cancel any in-flight drag.
+        if code < 80 || matches!(code, 81 | 82 | 90) {
             self.ws.drag = None;
+            self.ws.lift = None;
             self.ws.hint = None;
+        }
+        if code == 31 {
+            return true;
         }
         if let Some(a) = Engine::shortcut(code) {
             self.perform(a, tx);
@@ -360,6 +436,9 @@ impl Window {
                 }
             }
             83 | 84 => {
+                if code == 84 {
+                    self.ws.lift = None;
+                }
                 let drag = self.ws.drag.take();
                 self.ws.hint = None;
                 match drag {
@@ -378,6 +457,11 @@ impl Window {
                     Some(Drag::Header(px, py)) => {
                         if code == 83 {
                             self.ws.drag = drag;
+                            if (x - px).hypot(y - py) > 5. || self.ws.lift.is_some() {
+                                self.ws.lift = Some((x - px, y - py));
+                            } else {
+                                return false;
+                            }
                             if let Some((to, r)) = hit
                                 && to != id
                             {
@@ -415,7 +499,7 @@ impl Window {
         }
         true
     }
-    pub(super) fn tiles(&self, mut root: El, w: f32, h: f32, top: f32) -> El {
+    pub(super) fn tiles(&self, mut root: El, w: f32, h: f32, top: f32, d: f32) -> El {
         let ws = &self.ws;
         let tab = ws.tab();
         let theme = tok::theme(true);
@@ -427,12 +511,41 @@ impl Window {
             h: h - top,
         };
         ws.area.set(area);
-        self.engine.canvas(left);
+        self.engine.canvas(left, d);
+        if ws.badge_until.is_some() {
+            let name = if self.engine.reduce_motion() {
+                "Reduce Motion".to_string()
+            } else {
+                format!("Motion · {:?}", ws.motion)
+            };
+            root = root.child(
+                el().key("motion-mode")
+                    .absolute(w - 332., 11.)
+                    .size(130., 30.)
+                    .radius(8.)
+                    .fill(theme.control_off)
+                    .center()
+                    .transition(rune::Transition::opacity())
+                    .transition_motion(ease(d), ease(d))
+                    .child(text(name).font(tok::type_::BODY).color(theme.text)),
+            );
+        }
         if ws.rail {
             for (i, t) in ws.tabs.iter().enumerate() {
                 let name: String = domain(&ws.pages[&t.focused()]).chars().take(14).collect();
                 root = root.child(
-                    el().absolute(6., top + 42. * i as f32)
+                    el().key(format!("tab-{i}"))
+                        .transition(
+                            rune::Transition::move_edge(rune::Edge::Leading)
+                                .combined(rune::Transition::opacity()),
+                        )
+                        .transition_motion(ease(d), ease(d * 0.7))
+                        .motion(if d > 0. {
+                            rune::Spring::new(d, 0.)
+                        } else {
+                            rune::Spring::NONE
+                        })
+                        .absolute(6., top + 42. * i as f32)
                         .size(left - 12., 38.)
                         .radius(8.)
                         .center()
@@ -450,21 +563,69 @@ impl Window {
             }
             root = root.child(
                 text("Drop for new tab")
+                    .key("drop-tab")
+                    .transition(rune::Transition::opacity())
+                    .transition_motion(ease(d), ease(d * 0.5))
                     .absolute(14., top + 42. * ws.tabs.len() as f32 + 10.)
                     .color(theme.text_secondary),
             );
         }
         let rects = tab.layout(area, ws.gap);
+        if let Some(Drag::Divider(to, vertical, _, _)) = ws.drag
+            && let Some((_, r)) = rects.iter().find(|(i, _)| *i == to)
+        {
+            let (x, y, width, height) = if vertical {
+                (
+                    r.x + r.w + ws.gap * 0.5 - 1.5,
+                    top + ws.gap,
+                    3.,
+                    area.h - 2. * ws.gap,
+                )
+            } else {
+                (r.x, r.y + r.h + ws.gap * 0.5 - 1.5, r.w, 3.)
+            };
+            root = root.child(
+                el().key("active-divider")
+                    .absolute(x, y)
+                    .size(width, height)
+                    .fill(tok::accent(0, true))
+                    .radius(1.5)
+                    .transition(rune::Transition::opacity())
+                    .transition_motion(ease(d * 0.3), ease(d * 0.75)),
+            );
+        }
         let header = rects.len() > 1 || (ws.tabs.len() > 1 && !tab.zoom);
         for (&id, nav) in &ws.pages {
             let pos = rects.iter().find(|(i, _)| *i == id);
-            let r = pos.map(|p| p.1).unwrap_or_default();
+            let mut r = pos.map(|p| p.1).unwrap_or_default();
+            let grip = if id == tab.focused()
+                && let (Some(Drag::Header(px, py)), Some((dx, dy))) = (ws.drag, ws.lift)
+            {
+                root = root.child(
+                    el().key("drag-origin")
+                        .absolute(r.x, r.y)
+                        .size(r.w, r.h)
+                        .radius(ws.radius as f32)
+                        .fill(theme.control_off)
+                        .border(1., tok::accent(0, true).alpha(0.35))
+                        .transition(rune::Transition::opacity())
+                        .transition_motion(ease(d * 0.4), ease(d * 0.55)),
+                );
+                let grip = [px - r.x, py - r.y];
+                r.x += dx;
+                r.y += dy;
+                Some(grip)
+            } else {
+                None
+            };
             let blank = nav.url.is_empty() || nav.url == HOME;
             self.engine.arrange(
                 id,
                 &Tile {
                     rect: [r.x, r.y, r.w, r.h],
                     selected: tab.focused() == id,
+                    grip,
+                    resizing: matches!(ws.drag, Some(Drag::Divider(..))),
                     hidden: pos.is_none() || (!header && blank),
                     blank,
                     overview: tab.overview,
@@ -481,5 +642,16 @@ impl Window {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn motion_cycle_preserves_the_default() {
+        let default = Motion::Normal;
+        assert!(default.seconds() > default.next().seconds());
+        assert_eq!(default.next().next().seconds(), 0.);
+        assert_eq!(default.next().next().next(), default);
+    }
+}
 mod check;
 pub(super) use check::Check;
