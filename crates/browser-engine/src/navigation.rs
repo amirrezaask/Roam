@@ -57,6 +57,10 @@ unsafe extern "C" {
     fn ply_float(handle: *mut c_void, floating: bool);
     fn ply_remove(handle: *mut c_void);
     fn ply_monitor();
+    fn ply_address_show(bytes: *const u8, n: usize);
+    fn ply_address_hide();
+    fn ply_address_error(bytes: *const u8, n: usize);
+    fn ply_address_text() -> *const std::ffi::c_char;
     fn ply_canvas(left: f32, duration: f32);
     fn ply_presentation_width(handle: *mut c_void) -> f32;
     fn ply_reduce_motion() -> bool;
@@ -376,6 +380,29 @@ impl Engine {
             11 => Some(Action::Undo),
             12 => Some(Action::Redo),
             _ => None,
+        }
+    }
+
+    pub fn show_address(&self, value: &str) {
+        // SAFETY: AppKit copies the borrowed UTF-8 bytes synchronously on the UI thread.
+        unsafe { ply_address_show(value.as_ptr(), value.len()) }
+    }
+    pub fn address_error(&self, message: &str) {
+        // SAFETY: AppKit copies the borrowed UTF-8 bytes synchronously on the UI thread.
+        unsafe { ply_address_error(message.as_ptr(), message.len()) }
+    }
+    pub fn hide_address(&self) {
+        // SAFETY: Engine is confined to the AppKit thread.
+        unsafe { ply_address_hide() }
+    }
+    pub fn address_text(&self) -> Option<String> {
+        // SAFETY: Copy the field's NUL-terminated UTF-8 before the main run loop drains.
+        unsafe {
+            let ptr = ply_address_text();
+            if ptr.is_null() {
+                return None;
+            }
+            Some(std::ffi::CStr::from_ptr(ptr).to_str().ok()?.to_owned())
         }
     }
 

@@ -1,6 +1,6 @@
 mod workspace;
 use browser_engine::{Action, Engine, Navigation};
-use rune::{AppSpec, Cx, El, Key, KeyEvent, TextEdit, Tx, el, text, text_input, tok};
+use rune::{AppSpec, Cx, El, Tx, el, text, tok};
 use std::time::Duration;
 use url::Url;
 use workspace::Workspace;
@@ -55,36 +55,26 @@ struct Window {
     engine: Engine,
     ws: Workspace,
     nav: Navigation,
-    field: TextEdit,
     editing: bool,
     initial: Option<String>,
     check_url: Option<String>,
     check: Option<workspace::Check>,
-    invalid: Option<&'static str>,
 }
 
 impl Window {
-    fn restore(&mut self) {
-        self.invalid = None;
-        self.field = TextEdit::new(if self.nav.url == HOME {
-            ""
-        } else {
-            &self.nav.url
-        });
-    }
-
     fn perform(&mut self, action: Action, tx: &mut Tx) {
         match action {
             Action::Address => {
-                self.engine.action(self.ws.id(), action);
+                let value = if self.nav.url == HOME {
+                    ""
+                } else {
+                    &self.nav.url
+                };
+                self.edit(value);
                 self.editing = true;
-                tx.focus("address", false);
-                tx.select_all_text("address");
             }
             Action::Back | Action::Forward | Action::Reload | Action::Stop | Action::Page => {
-                if self.editing {
-                    self.restore();
-                }
+                self.engine.hide_address();
                 self.editing = false;
                 tx.blur();
                 self.engine.action(self.ws.id(), action);
@@ -93,14 +83,24 @@ impl Window {
         }
     }
 
-    fn submit(&mut self, tx: &mut Tx) {
-        match destination(&self.field.text) {
-            Err(e) => self.invalid = Some(e),
+    fn edit(&self, value: &str) {
+        self.engine.action(self.ws.id(), Action::Address);
+        self.engine.show_address(value);
+    }
+
+    fn submit(&mut self, value: &str, tx: &mut Tx) {
+        match destination(value) {
+            Err(e) => {
+                if !self.editing {
+                    self.edit(value);
+                    self.editing = true;
+                }
+                self.engine.address_error(e);
+            }
             Ok(url) => {
-                self.invalid = None;
+                self.engine.hide_address();
                 self.editing = false;
                 tx.blur();
-                self.field = TextEdit::new(if url == HOME { "" } else { &url });
                 self.engine.navigate(self.ws.id(), &url);
                 self.engine.action(self.ws.id(), Action::Page);
             }
@@ -145,10 +145,37 @@ fn interactive(button: El, d: f32) -> El {
         .transition_motion(ease(d * 0.65), ease(d * 0.45))
 }
 
+macro_rules! glyph {
+ ($name:ident,$path:literal) => {
+ static $name:rune::Icon = rune::Icon{name:stringify!($name),view:20.,body:concat!(r#"<path d=""#,$path,r#"" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>"#)};
+ };
+}
+glyph!(
+    SIDEBAR,
+    "M4 3h12q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V5q0-2 2-2M8 3v14"
+);
+glyph!(BACK, "M13 4l-6 6 6 6");
+glyph!(FORWARD, "M7 4l6 6-6 6");
+glyph!(RELOAD, "M16 8a6.6 6.6 0 1 0 0 5M16 3v5h-5");
+glyph!(STOP, "M5 5l10 10M5 15 15 5");
+glyph!(SEARCH, "M9 15a6 6 0 1 0 0-12 6 6 0 1 0 0 12m4.5-1.5L18 18");
+glyph!(TOOLS, "M7 5l-5 5 5 5m6-10 5 5-5 5");
+glyph!(
+    OVERVIEW,
+    "M3 3h5v5H3zM12 3h5v5h-5zM3 12h5v5H3zM12 12h5v5h-5z"
+);
+glyph!(
+    RIGHT,
+    "M4 3h12q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V5q0-2 2-2M10 3v14"
+);
+glyph!(
+    DOWN,
+    "M4 3h12q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V5q0-2 2-2M2 10h16"
+);
 fn control(
     d: f32,
     label: &'static str,
-    icon: &'static str,
+    icon: &'static rune::Icon,
     x: f32,
     action: Action,
     enabled: bool,
@@ -163,10 +190,10 @@ fn control(
             .size(32., 32.)
             .radius(8.)
             .center()
-            .child(text(icon).font(tok::type_::TITLE).color(if enabled {
-                t.text
+            .child(rune::icon(icon, 18.).color(if enabled {
+                t.text.alpha(0.78)
             } else {
-                t.indicator
+                t.text.alpha(0.23)
             })),
         d,
     );
@@ -185,80 +212,57 @@ static UNZOOM: rune::Icon = rune::Icon {
     body: r#"<path d="M3 3l5 5M3 8h5V3m9 14-5-5m5 0h-5v5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
 const UNZOOM_WIDTH: f32 = 32.;
-fn address_width(w: f32, zoomed: bool) -> f32 {
-    w - 400. - if zoomed { UNZOOM_WIDTH + 8. } else { 0. }
-}
-
 fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     let d = s.duration();
     let (w, h) = cx.window_size();
     let t = tok::theme(true);
-    let error = s.invalid.or(s.nav.error.as_deref());
+    let error = s.nav.error.as_deref();
     let top = BAR + if error.is_some() { 34. } else { 0. };
     let home = (s.nav.url == HOME || s.nav.url.is_empty()) && error.is_none();
 
-    let field_width = address_width(w, s.zoomed());
-    let field = text_input(&s.field, tok::type_::BODY)
-        .key("address")
-        .border(
-            1.,
-            if s.editing {
-                tok::accent(0, true)
-            } else {
-                rune::Color::TRANSPARENT
-            },
-        )
-        .motion(if d > 0. {
-            rune::Spring::new(d, 0.)
-        } else {
-            rune::Spring::NONE
-        })
-        .label("Address or search")
-        .single_line()
-        .select_all_on_focus(true)
-        .absolute(202., 9.)
-        .size(field_width, 34.)
-        .radius(10.)
-        .padding(8.)
-        .fill(t.control_off)
-        .color(t.text)
-        .placeholder("Search Google or enter a URL", t.text_secondary)
-        .on_edit(|s: &mut Window| &mut s.field)
-        .on_focus_change(|s: &mut Window, focused, _| s.editing = focused)
-        .on_input_change(|s: &mut Window, _| s.invalid = None)
-        .on_input_key(|s: &mut Window, k: &KeyEvent, tx: &mut Tx| {
-            if k.key == Key::Escape {
-                s.perform(Action::Page, tx);
-                true
-            } else {
-                false
-            }
-        })
-        .on_submit(Window::submit);
     let mut root = el()
         .w_full()
         .h_full()
         .fill(t.bg)
-        .child(control(d, "Back  ⌘[", "‹", 88., Action::Back, s.nav.back))
+        .child(
+            el().absolute(128., 17.)
+                .size(1., 18.)
+                .fill(t.text.alpha(0.13)),
+        )
+        .child(control(
+            d,
+            "Back  ⌘[",
+            &BACK,
+            138.,
+            Action::Back,
+            s.nav.back,
+        ))
         .child(control(
             d,
             "Forward  ⌘]",
-            "›",
-            122.,
+            &FORWARD,
+            168.,
             Action::Forward,
             s.nav.forward,
         ))
         .child(if s.nav.loading {
-            control(d, "Stop", "×", 156., Action::Stop, true)
+            control(d, "Stop", &STOP, 200., Action::Stop, true)
         } else {
-            control(d, "Reload  ⌘R", "↻", 156., Action::Reload, true)
+            control(d, "Reload  ⌘R", &RELOAD, 200., Action::Reload, true)
         })
-        .child(field)
+        .child(control(
+            d,
+            "Search or enter an address  ⌘L",
+            &SEARCH,
+            234.,
+            Action::Address,
+            true,
+        ))
         .child(control(
             d,
             "Developer tools  ⌥⌘I",
-            "‹›",
-            w - 46.,
+            &TOOLS,
+            w - 152.,
             Action::DevTools,
             true,
         ));
@@ -269,7 +273,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                     .label("Unzoom pane")
                     .role("button")
                     .help("Unzoom pane  ⇧⌘Return")
-                    .absolute(202. + field_width + 8., 10.)
+                    .absolute(w - 194., 10.)
                     .size(UNZOOM_WIDTH, 32.)
                     .radius(8.)
                     .fill(t.control_off)
@@ -285,8 +289,8 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         let progress = f32::from(s.nav.progress) / 100.;
         root = root.child(
             el().key("page-progress")
-                .absolute(211., 41.)
-                .size((field_width - 18.) * progress, 2.)
+                .absolute(0., BAR - 2.)
+                .size(w * progress, 2.)
                 .radius(1.)
                 .fill(tok::accent(0, true))
                 .frame_motion(ease(d * 0.7))
@@ -330,29 +334,26 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 ),
         );
     }
-    for (i, (label, icon, code)) in [
-        ("Tabs  ⌘S", "◧", 28),
-        ("Split right  ⌘D", "◫", 13),
-        ("Split down  ⇧⌘D", "⊟", 14),
-        ("Overview  ⌥⌘O", "⊞", 18),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    for (label, icon, code, x) in [
+        ("Tabs  ⌘S", &SIDEBAR, 28, 86.),
+        ("Split right  ⌘D", &RIGHT, 13, w - 78.),
+        ("Split down  ⇧⌘D", &DOWN, 14, w - 44.),
+        ("Overview  ⌥⌘O", &OVERVIEW, 18, w - 112.),
+    ] {
         root = root.child(
             interactive(
                 el().key(label)
                     .label(label)
                     .role("button")
                     .help(label)
-                    .absolute(w - 182. + i as f32 * 34., 10.)
+                    .absolute(x, 10.)
                     .size(32., 32.)
                     .radius(8.)
                     .center()
                     .hover_fill(t.control_off),
                 d,
             )
-            .child(text(icon).font(tok::type_::TITLE).color(t.text))
+            .child(rune::icon(icon, 18.).color(t.text.alpha(0.78)))
             .on_press(move |s: &mut Window, tx: &mut Tx| s.command(code, tx)),
         );
     }
@@ -367,9 +368,7 @@ pub fn run() {
         engine,
         ws: Workspace::new(),
         nav: Navigation::default(),
-        field: TextEdit::new(""),
         editing: false,
-        invalid: None,
         check: workspace::Check::new(),
         check_url: std::env::var("PLY_CHECK_URL").ok(),
         initial: Some(

@@ -20,7 +20,7 @@ scripts/check-m1              # Local redirect and scroll check, requires Python
 scripts/check-m2              # Four live panes, scrolling, state and layout checks
 ```
 
-Press ⌘L to enter a web address or Google search. Return opens it and Escape cancels editing. Use ⌘[ and ⌘] for history, ⌘R to reload and ⌥⌘I for Chromium DevTools. After building, launch again with `open target/debug/Ply.app`.
+Press ⌘L or click the magnifier to open a floating field for a web address or Google search. Return opens it and Escape cancels editing. Use ⌘[ and ⌘] for history, ⌘R to reload and ⌥⌘I for Chromium DevTools. After building, launch again with `open target/debug/Ply.app`.
 
 **Use test data only.** Sessions are temporary and use Chromium’s mock Keychain to avoid password prompts. Avoid signing in or entering real secrets. Ply leaves macOS Keychain settings alone.
 

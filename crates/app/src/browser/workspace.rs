@@ -176,19 +176,12 @@ impl Window {
         if self.initial.is_some() && self.engine.navigation(id, None).is_some() {
             self.nav.clone_from(&self.ws.pages[&id]);
             let first = self.initial.take().unwrap();
-            if first.is_empty() {
-                self.perform(Action::Address, tx);
-            } else {
-                self.field = TextEdit::new(&first);
-                self.submit(tx);
+            if !first.is_empty() {
+                self.submit(&first, tx);
             }
             dirty = true;
         } else if self.nav != self.ws.pages[&id] {
-            let moved = self.nav.url != self.ws.pages[&id].url;
             self.nav.clone_from(&self.ws.pages[&id]);
-            if moved && !self.editing {
-                self.restore();
-            }
             dirty = true;
         }
         dirty
@@ -196,7 +189,7 @@ impl Window {
     fn select(&mut self, tx: &mut Tx) {
         let id = self.ws.id();
         self.nav.clone_from(&self.ws.pages[&id]);
-        self.restore();
+        self.engine.hide_address();
         self.editing = false;
         tx.blur();
         self.engine.action(id, Action::Page);
@@ -211,9 +204,7 @@ impl Window {
             .tab_mut()
             .insert(id, if down { Down } else { Right });
         self.select(tx);
-        if url.is_empty() || url == HOME {
-            self.perform(Action::Address, tx);
-        } else {
+        if !url.is_empty() && url != HOME {
             self.engine.navigate(id, url);
         }
     }
@@ -331,6 +322,12 @@ impl Window {
             self.ws.drag = None;
             self.ws.lift = None;
             self.ws.hint = None;
+        }
+        if code == 32 {
+            if let Some(value) = self.engine.address_text() {
+                self.submit(&value, tx);
+            }
+            return true;
         }
         if code == 31 {
             return true;
@@ -512,7 +509,7 @@ impl Window {
         };
         ws.area.set(area);
         self.engine.canvas(left, d);
-        if ws.badge_until.is_some() {
+        if ws.badge_until.is_some() && w > 630. {
             let name = if self.engine.reduce_motion() {
                 "Reduce Motion".to_string()
             } else {
@@ -520,7 +517,7 @@ impl Window {
             };
             root = root.child(
                 el().key("motion-mode")
-                    .absolute(202. + address_width(w, tab.zoom) - 134., 11.)
+                    .absolute(w - 349., 11.)
                     .size(130., 30.)
                     .radius(8.)
                     .fill(theme.control_off)

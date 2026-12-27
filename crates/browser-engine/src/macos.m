@@ -1,4 +1,4 @@
-// AppKit ABI glue only. Rune owns the event loop and all shell controls.
+// AppKit ABI glue only. Rune owns the event loop and the toolbar.
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
 
@@ -496,6 +496,118 @@ void ply_focus_shell(void) {
     NSView *shell = root();
     [shell.window makeFirstResponder:shell];
 }
+// A sibling above the native CEF tiles keeps the editor visible over live pages.
+@interface PlyAddress : NSView <NSTextFieldDelegate>
+@property(nonatomic, strong) NSView *panel;
+@property(nonatomic, strong) NSTextField *field;
+@property(nonatomic, strong) NSTextField *error;
+@end
+static __weak PlyAddress *address;
+
+@implementation PlyAddress
+- (BOOL)isFlipped {
+    return YES;
+}
+- (void)layout {
+    [super layout];
+    CGFloat w = MIN(600, self.bounds.size.width - 48);
+    CGFloat h = self.error.hidden ? 60 : 88;
+    self.panel.frame = NSMakeRect(round((self.bounds.size.width - w) / 2),
+                                  round((self.bounds.size.height - h) * 0.32), w, h);
+    self.field.frame = NSMakeRect(48, h - 43, w - 96, 26);
+    self.error.frame = NSMakeRect(49, 12, w - 64, 20);
+    self.panel.subviews.firstObject.frame = NSMakeRect(18, h - 40, 20, 20);
+    self.panel.subviews.lastObject.frame = NSMakeRect(w - 34, h - 38, 16, 16);
+}
+- (void)controlTextDidChange:(NSNotification *)note {
+    self.error.hidden = YES;
+    self.needsLayout = YES;
+}
+- (BOOL)control:(NSControl *)control
+               textView:(NSTextView *)editor
+    doCommandBySelector:(SEL)selector {
+    if (selector == @selector(insertNewline:) || selector == @selector(cancelOperation:)) {
+        emit(selector == @selector(insertNewline:) ? 32 : 6, 0, 0);
+        return YES;
+    }
+    return NO;
+}
+- (void)mouseDown:(NSEvent *)event {
+    if (!NSPointInRect([self convertPoint:event.locationInWindow fromView:nil], self.panel.frame))
+        emit(6, 0, 0);
+    else
+        [self.window makeFirstResponder:self.field];
+}
+@end
+
+static NSImageView *addressSymbol(NSString *name) {
+    NSImageView *v = [NSImageView imageViewWithImage:[NSImage imageWithSystemSymbolName:name
+                                                               accessibilityDescription:nil]];
+    v.contentTintColor = NSColor.secondaryLabelColor;
+    v.imageScaling = NSImageScaleProportionallyUpOrDown;
+    return v;
+}
+
+void ply_address_show(const uint8_t *bytes, size_t n) {
+    NSView *parent = root();
+    PlyAddress *overlay = [[PlyAddress alloc] initWithFrame:parent.bounds];
+    overlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+    overlay.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    overlay.wantsLayer = YES;
+    overlay.layer.zPosition = 1000;
+    overlay.layer.backgroundColor = [NSColor colorWithWhite:0 alpha:0.22].CGColor;
+    NSView *panel = overlay.panel = [NSView new];
+    panel.wantsLayer = YES;
+    panel.layer.backgroundColor =
+        [NSColor colorWithSRGBRed:0.15 green:0.145 blue:0.19 alpha:1].CGColor;
+    panel.layer.cornerRadius = 16;
+    panel.layer.cornerCurve = kCACornerCurveContinuous;
+    panel.layer.borderColor = [NSColor colorWithWhite:1 alpha:0.16].CGColor;
+    panel.layer.borderWidth = 1;
+    panel.layer.shadowOpacity = 0.35;
+    panel.layer.shadowRadius = 26;
+    panel.layer.shadowOffset = CGSizeMake(0, -8);
+    [overlay addSubview:panel];
+    [panel addSubview:addressSymbol(@"magnifyingglass")];
+    NSTextField *field = overlay.field = [NSTextField new];
+    field.bordered = NO;
+    field.drawsBackground = NO;
+    field.focusRingType = NSFocusRingTypeNone;
+    field.usesSingleLineMode = YES;
+    field.font = [NSFont systemFontOfSize:18];
+    field.placeholderString = @"Search Google or enter an address";
+    field.accessibilityLabel = @"Address or search";
+    field.stringValue = [[NSString alloc] initWithBytes:bytes
+                                                 length:n
+                                               encoding:NSUTF8StringEncoding];
+    field.delegate = overlay;
+    [panel addSubview:field];
+    overlay.error = [NSTextField labelWithString:@""];
+    overlay.error.hidden = YES;
+    overlay.error.textColor = NSColor.systemOrangeColor;
+    [panel addSubview:overlay.error];
+    [panel addSubview:addressSymbol(@"return")];
+    address = overlay;
+    [parent addSubview:overlay];
+    overlay.needsLayout = YES;
+    [overlay layoutSubtreeIfNeeded];
+    [field selectText:nil];
+    animate(panel.layer, @"transform.scale", @0.97, @1, duration * 0.68);
+    animate(overlay.layer, @"opacity", @0, @1, duration * 0.55);
+}
+void ply_address_hide(void) {
+    [address removeFromSuperview];
+    address = nil;
+}
+void ply_address_error(const uint8_t *bytes, size_t n) {
+    address.error.stringValue = [[NSString alloc] initWithBytes:bytes
+                                                         length:n
+                                                       encoding:NSUTF8StringEncoding];
+    address.error.hidden = NO;
+    address.needsLayout = YES;
+}
+const char *ply_address_text(void) { return address.field.stringValue.UTF8String; }
+
 void ply_monitor(void) {
     commands = [NSMutableArray array];
     __weak NSView *shell = root();
@@ -510,6 +622,28 @@ void ply_monitor(void) {
       NSEventModifierFlags mods =
           event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagShift |
                                  NSEventModifierFlagControl | NSEventModifierFlagOption);
+      if (address) {
+          if (event.type == NSEventTypeKeyDown && mods == NSEventModifierFlagCommand) {
+              NSString *key = event.charactersIgnoringModifiers.lowercaseString;
+              if ([key isEqual:@"q"]) {
+                  emit(30, 0, 0);
+                  return nil;
+              }
+              NSString *edit = @{
+                  @"l" : @"selectAll:",
+                  @"a" : @"selectAll:",
+                  @"v" : @"paste:",
+                  @"c" : @"copy:",
+                  @"x" : @"cut:",
+                  @"z" : @"undo:"
+              }[key];
+              if (edit) {
+                  [NSApp sendAction:NSSelectorFromString(edit) to:nil from:nil];
+                  return nil;
+              }
+          }
+          return event;
+      }
       if (event.type != NSEventTypeKeyDown) {
           NSPoint p = [view convertPoint:event.locationInWindow fromView:nil];
           CGFloat y = view.isFlipped ? p.y : view.bounds.size.height - p.y;

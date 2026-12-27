@@ -10,7 +10,7 @@ An open-source, keyboard-first macOS browser inspired by Arc. Launch and browse 
 ## Browser window
 - Default visual direction is borderless, edge-to-edge page content. Avoid a decorative frame.
 - Offer three sidebar behaviors. Keep it visible and collapsible, hide it until hover or shortcut, or reveal it only by shortcut.
-- Offer a floating command palette as the only address entry surface or a minimal top address bar. Proposed default — keep ⌘K available in either mode.
+- Keep the toolbar free of addresses and domain chips. With a browser pane focused, ⌘L or the magnifier opens a floating address editor. Opening a pane leaves the editor hidden. Escape or an outside click cancels.
 - Use conventional, extensively customizable macOS shortcuts. Provide a polished shortcut editor in Settings. Assign alternative bindings for Bookmark and Save Page.
 
 ## Tabs and sessions

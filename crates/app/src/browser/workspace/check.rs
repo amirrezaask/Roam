@@ -37,9 +37,11 @@ impl Check {
         send(s, tx, 80, ax, y);
         assert_eq!(s.ws.id(), 0);
         s.perform(Action::Address, tx);
+        assert_eq!(s.engine.address_text().as_deref(), Some(s.nav.url.as_str()));
         send(s, tx, 80, bx, y);
         assert_eq!(s.ws.id(), 0);
         s.perform(Action::Page, tx);
+        assert!(s.engine.address_text().is_none());
         let divider = b.x - gap / 2.;
         send(s, tx, 81, divider, y);
         send(s, tx, 83, divider - 50., y);
