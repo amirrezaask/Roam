@@ -31,12 +31,13 @@ impl Workspace {
         }
         let width = self.side.width(w);
         let x = if self.side.right() { w - width } else { 0. };
-        let theme = tok::theme(true);
+        let theme = self.prefs.theme();
         root = root.child(
             el().key("rail-material")
                 .absolute(x, self.area.get().y)
                 .size(width, self.area.get().h)
-                .fill(theme.text.alpha(0.019))
+                .fill(theme.text.alpha(f32::from(self.prefs.look.tint) / 100.))
+                .backdrop_blur(f32::from(self.prefs.look.blur))
                 .transition(rune::Transition::opacity())
                 .transition_motion(ease(d), ease(d * 0.65)),
         );
@@ -54,14 +55,17 @@ impl Workspace {
         let frame = |key: String, y: f32, width: f32, left: f32| {
             el().key(key)
                 .absolute(left, y)
-                .size(width, 32.)
+                .size(width, self.prefs.row().min(32.))
                 .radius(8.)
                 .transition(rune::Transition::move_edge(edge).combined(rune::Transition::opacity()))
                 .transition_motion(ease(d), ease(d * 0.65))
                 .frame_motion(ease(d * 0.86))
         };
         for (i, &r) in rows.iter().skip(offset).take(limit).enumerate() {
-            let y = self.area.get().y + 4. + i as f32 * ROW;
+            let y = self.area.get().y
+                + 4.
+                + i as f32 * self.prefs.row()
+                + (self.prefs.row() - 34.) * 0.5;
             let mut indent = 10.;
             let mut pixels = None;
             let mut active_row = false;
@@ -78,7 +82,7 @@ impl Workspace {
                 Row::Add => ("New Group".into(), Some(&ADD)),
                 Row::Group(k) => {
                     let g = self.group(k).unwrap();
-                    color = tok::accent(g.color % 6, true);
+                    color = tok::accent(g.color % 6, self.prefs.dark);
                     arrow = Some(if g.collapsed { &FORWARD } else { &EXPAND });
                     indent = 26.;
                     active_row = g.collapsed && active.group == Some(k);
@@ -98,7 +102,7 @@ impl Workspace {
                     }
                     if let Some(g) = t.group.and_then(|id| self.group(id)) {
                         indent = 30.;
-                        color = tok::accent(g.color % 6, true).alpha(0.82);
+                        color = tok::accent(g.color % 6, self.prefs.dark).alpha(0.82);
                     }
                     let count = t.ids().count();
                     if count > 1 {
@@ -129,7 +133,7 @@ impl Workspace {
                     format!("{label}  ·  Right-click for actions")
                 })
                 .fill(if self.side.target == Some(r) {
-                    tok::accent(0, true).alpha(0.24)
+                    self.prefs.accent().alpha(0.24)
                 } else if active_row {
                     theme.text.alpha(0.115)
                 } else {
@@ -157,10 +161,20 @@ impl Workspace {
                     .w(width - indent - if accessory.is_empty() { 28. } else { 54. })
                     .truncate_fade()
                     .absolute(indent, if heading { 10. } else { 8. })
-                    .font(rune::TextStyle::new(
-                        if heading { 11.5 } else { 13. },
-                        if heading || active_row { 600. } else { 450. },
-                    ))
+                    .font({
+                        let mut style = rune::TextStyle::new(
+                            if heading {
+                                11.5
+                            } else {
+                                self.prefs.look.size.into()
+                            },
+                            if heading || active_row { 600. } else { 450. },
+                        );
+                        if self.prefs.look.mono {
+                            style.family = tok::Family::Mono;
+                        }
+                        style
+                    })
                     .color(if heading || r == Row::Add {
                         theme.text_secondary
                     } else {
@@ -209,7 +223,7 @@ impl Workspace {
                         .color(theme.text),
                 )
                 .child(
-                    text("⌘T")
+                    text(self.prefs.key(33).to_owned())
                         .absolute(width - 94., 9.)
                         .font(rune::TextStyle::new(12., 400.))
                         .color(theme.text_secondary),

@@ -99,10 +99,15 @@ int ply_command(PlyEvent *output) {
 @property int hint;
 @property CALayer *target;
 @end
+static BOOL darkUI = YES, monoUI;
+static NSColor *accent;
+static NSString *addressHint;
+static CGFloat textSize = 13;
+static NSColor *tileColor(void) { return [NSColor colorWithWhite:darkUI ? 0.145 : 0.95 alpha:1]; }
 static NSImage *symbol(NSString *name) {
     NSImage *image = [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
     NSImageSymbolConfiguration *config = [NSImageSymbolConfiguration
-        configurationWithPaletteColors:@[ [NSColor colorWithWhite:0.87 alpha:1] ]];
+        configurationWithPaletteColors:@[ [NSColor colorWithWhite:darkUI ? 0.87 : 0.22 alpha:1] ]];
     return [image imageWithSymbolConfiguration:config];
 }
 @implementation PlyTile
@@ -136,7 +141,7 @@ static NSImage *symbol(NSString *name) {
 }
 - (void)drawRect:(NSRect)dirty {
     CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
-    NSColor *primary = [NSColor colorWithWhite:0.94 alpha:1];
+    NSColor *primary = [NSColor colorWithWhite:darkUI ? 0.94 : 0.1 alpha:1];
     if (self.header && h > 28) {
         NSImage *icon = self.icon ?: symbol(@"globe");
         [icon drawInRect:NSMakeRect(11, 8, 15, 15)
@@ -149,7 +154,11 @@ static NSImage *symbol(NSString *name) {
         style.lineBreakMode = NSLineBreakByTruncatingTail;
         [self.domain drawInRect:NSMakeRect(34, 8, MAX(1, w - 133), 17)
                  withAttributes:@{
-                     NSFontAttributeName : [NSFont systemFontOfSize:12 weight:NSFontWeightMedium],
+                     NSFontAttributeName :
+                         (monoUI ? [NSFont monospacedSystemFontOfSize:textSize - 1
+                                                               weight:NSFontWeightMedium]
+                                 : [NSFont systemFontOfSize:textSize - 1
+                                                     weight:NSFontWeightMedium]),
                      NSForegroundColorAttributeName : primary,
                      NSParagraphStyleAttributeName : style
                  }];
@@ -165,7 +174,8 @@ static NSImage *symbol(NSString *name) {
         }
     }
     if (self.blank && h > 80) {
-        NSString *label = self.selected ? @"⌘L   Search or enter an address" : @"New pane";
+        NSString *label =
+            self.selected ? (addressHint ?: @"Search or enter an address") : @"New pane";
         NSDictionary *attrs = @{
             NSFontAttributeName : [NSFont systemFontOfSize:14],
             NSForegroundColorAttributeName : primary
@@ -294,10 +304,12 @@ void *ply_tile(int pane) {
     tile.target.zPosition = 100;
     tile.target.opacity = 0;
     tile.target.cornerRadius = 9;
-    tile.target.backgroundColor = [NSColor.controlAccentColor colorWithAlphaComponent:0.32].CGColor;
+    tile.target.backgroundColor =
+        [(accent ?: NSColor.controlAccentColor) colorWithAlphaComponent:0.32].CGColor;
     [tile.layer addSublayer:tile.target];
-    tile.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
-    tile.layer.backgroundColor = [NSColor colorWithWhite:0.145 alpha:1].CGColor;
+    tile.appearance =
+        [NSAppearance appearanceNamed:darkUI ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+    tile.layer.backgroundColor = tileColor().CGColor;
     [canvas addSubview:tile];
     return (__bridge void *)tile;
 }
@@ -534,7 +546,7 @@ void ply_layout(void *handle, const float *r, int flags, int radius, int hint) {
         tile.layer.cornerRadius = header ? radius : 0;
         tile.layer.borderWidth = hint ? 4 : (header ? 1.5 : 0);
         tile.layer.borderColor = (hint       ? NSColor.systemOrangeColor
-                                  : selected ? NSColor.controlAccentColor
+                                  : selected ? (accent ?: NSColor.controlAccentColor)
                                              : [NSColor colorWithWhite:0.28 alpha:1])
                                      .CGColor;
         tile.needsDisplay = YES;
@@ -612,8 +624,9 @@ static __weak PlyAddress *address;
 }
 - (void)highlight {
     for (NSButton *button in self.results.subviews)
-        button.layer.backgroundColor =
-            [NSColor colorWithWhite:1 alpha:button.tag == self.chosen ? 0.12 : 0].CGColor;
+        button.layer.backgroundColor = [NSColor colorWithWhite:darkUI ? 1 : 0
+                                                         alpha:button.tag == self.chosen ? 0.12 : 0]
+                                           .CGColor;
 }
 - (void)choose:(NSButton *)sender {
     emit(32, sender.tag, 0);
@@ -638,14 +651,19 @@ void ply_address_show(const uint8_t *bytes, size_t n) {
     NSView *parent = root();
     PlyAddress *overlay = [[PlyAddress alloc] initWithFrame:parent.bounds];
     overlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
-    overlay.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    overlay.appearance =
+        [NSAppearance appearanceNamed:darkUI ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
     overlay.wantsLayer = YES;
     overlay.layer.zPosition = 1000;
     overlay.layer.backgroundColor = [NSColor colorWithWhite:0 alpha:0.22].CGColor;
     NSView *panel = overlay.panel = [NSView new];
     panel.wantsLayer = YES;
-    panel.layer.backgroundColor =
-        [NSColor colorWithSRGBRed:0.15 green:0.145 blue:0.19 alpha:1].CGColor;
+    panel.layer.backgroundColor = (darkUI ? [NSColor colorWithSRGBRed:0.15
+                                                                green:0.145
+                                                                 blue:0.19
+                                                                alpha:1]
+                                          : NSColor.whiteColor)
+                                      .CGColor;
     panel.layer.cornerRadius = 16;
     panel.layer.cornerCurve = kCACornerCurveContinuous;
     panel.layer.borderColor = [NSColor colorWithWhite:1 alpha:0.16].CGColor;
@@ -763,7 +781,18 @@ static double linkTime;
 int ply_link_modifier(void) {
     return NSProcessInfo.processInfo.systemUptime - linkTime < 0.6 ? linkModifier : 0;
 }
+#include "settings.m"
 void ply_monitor(void) {
+    NSMenu *menu = NSApp.mainMenu.itemArray.firstObject.submenu;
+    if (menu) {
+        NSMenuItem *item = [menu insertItemWithTitle:@"Settings…"
+                                              action:@selector(sidebarAction:)
+                                       keyEquivalent:@","
+                                             atIndex:MIN(2, menu.numberOfItems)];
+        item.tag = 56;
+        item.target = NSApp;
+    }
+
     commands = [NSMutableArray array];
     __weak NSView *shell = root();
 
@@ -776,6 +805,21 @@ void ply_monitor(void) {
                        NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp;
     NSEvent * (^handler)(NSEvent *) = ^NSEvent *(NSEvent *event) {
       NSView *view = shell;
+      if (event.type == NSEventTypeKeyDown && prefs.window.keyWindow) {
+          if (prefs.recording) {
+              [prefs record:event];
+              return nil;
+          }
+          if ([chord(event) isEqual:@"⌘Q"]) {
+              emit(30, 0, 0);
+              return nil;
+          }
+          if ([chord(event) isEqual:@"⌘W"] || event.keyCode == 53) {
+              [prefs.window close];
+              return nil;
+          }
+          return event;
+      }
       if (event.type == NSEventTypeFlagsChanged) {
           if (!(event.modifierFlags & NSEventModifierFlagControl))
               emit(95, 0, 0);
@@ -794,6 +838,10 @@ void ply_monitor(void) {
       NSEventModifierFlags mods =
           event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagShift |
                                  NSEventModifierFlagControl | NSEventModifierFlagOption);
+      if (event.type == NSEventTypeKeyDown && [chord(event) isEqual:@"⌘,"]) {
+          ply_open_settings();
+          return nil;
+      }
       if (address) {
           if (event.type == NSEventTypeKeyDown && event.keyCode == 36 &&
               mods == NSEventModifierFlagCommand) {
@@ -870,59 +918,19 @@ void ply_monitor(void) {
       }
       NSString *key = event.charactersIgnoringModifiers.lowercaseString;
       const NSUInteger cmd = NSEventModifierFlagCommand, shift = NSEventModifierFlagShift,
-                       opt = NSEventModifierFlagOption, ctrl = NSEventModifierFlagControl;
-      NSNumber *code = nil;
+                       ctrl = NSEventModifierFlagControl;
+      NSNumber *code =
+          shortcuts[event.window.parentWindow ? @"inspector" : @"browser"][chord(event)];
       if (mods == cmd) {
-          code = @{
-              @"t" : @33,
-              @"k" : @36,
-              @"l" : @1,
-              @"[" : @2,
-              @"]" : @3,
-              @"r" : @4,
-              @"d" : @13,
-              @"q" : @30,
-              @"w" : @15,
-              @"s" : @28
-          }[key];
+          if ([key isEqual:@"q"])
+              code = @30;
           if (!code && event.window.firstResponder != view)
               code = @{@"c" : @7, @"v" : @8, @"x" : @9, @"a" : @10, @"z" : @11}[key];
-      } else if (mods == (cmd | shift)) {
-          code = @{@"g" : @34, @"d" : @14, @"\r" : @16, @"t" : @17, @"w" : @29}[key];
-          if ([key isEqual:@"z"] && event.window.firstResponder != view)
-              code = @12;
-      } else if (mods == (cmd | opt)) {
-          code = @{
-              @"l" : @35,
-              @"i" : @5,
-              @"o" : @18,
-              @"r" : @19,
-              @"=" : @20,
-              @"d" : @21,
-              @"t" : @22,
-              @"m" : @23,
-              @"n" : @24,
-              @"a" : @25,
-              @"[" : @26,
-              @"]" : @27
-          }[key];
       }
+      if (mods == (cmd | shift) && [key isEqual:@"z"] && event.window.firstResponder != view)
+          code = @12;
       if (event.keyCode == 48 && (mods == ctrl || mods == (ctrl | shift)))
           code = mods == ctrl ? @93 : @94;
-      if (mods == cmd && key.length == 1 && [key characterAtIndex:0] >= '1' &&
-          [key characterAtIndex:0] <= '9')
-          code = @(99 + key.integerValue);
-      if (event.keyCode >= 123 && event.keyCode <= 126) {
-          int dir = event.keyCode - 123;
-          if (mods == (cmd | opt))
-              code = @(40 + dir);
-          if (mods == (cmd | opt | shift))
-              code = @(44 + dir);
-          if (mods == (ctrl | opt))
-              code = @(48 + dir);
-          if (mods == (ctrl | opt | shift))
-              code = @(52 + dir);
-      }
       if (!code)
           return event;
 

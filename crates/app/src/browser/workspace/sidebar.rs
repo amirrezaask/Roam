@@ -188,7 +188,7 @@ impl Sidebar {
         Ok(())
     }
 }
-const ROW: f32 = 34.;
+
 const FOOT: f32 = 50.;
 impl Workspace {
     pub(super) fn snapshot(&self) -> Closed {
@@ -265,7 +265,9 @@ impl Workspace {
         rows
     }
     fn capacity(&self) -> usize {
-        ((self.area.get().h - FOOT - 6.) / ROW).floor().max(1.) as usize
+        ((self.area.get().h - FOOT - 6.) / self.prefs.row())
+            .floor()
+            .max(1.) as usize
     }
     fn displayed(&self) -> &Tab {
         self.side
@@ -302,7 +304,7 @@ impl Workspace {
                 Row::New
             });
         }
-        let i = ((y - a.y - 4.) / ROW).floor() as usize;
+        let i = ((y - a.y - 4.) / self.prefs.row()).floor() as usize;
         if i >= self.capacity() {
             return None;
         }

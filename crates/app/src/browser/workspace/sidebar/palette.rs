@@ -33,7 +33,15 @@ impl Window {
                 };
                 self.perform(Action::Page, tx);
                 match action {
-                    Choice::Command(code) => self.command(code, tx),
+                    Choice::Command(code) => {
+                        self.input(
+                            browser_engine::Input {
+                                code,
+                                ..Default::default()
+                            },
+                            tx,
+                        );
+                    }
                     Choice::Tab(i) => self.activate(i, tx),
                     Choice::Group(k) => {
                         self.ws.side.visible = true;
@@ -120,8 +128,13 @@ impl Window {
                 }
             }
             _ => {
-                for &(name, code) in COMMANDS {
-                    list.push((name.to_owned(), Choice::Command(code)))
+                list.push(("Settings…   ⌘,".into(), Choice::Command(56)));
+                let prefs = &self.ws.prefs;
+                for c in &prefs.commands {
+                    list.push((
+                        format!("{}   {}", c.name, prefs.bindings()[&c.name].join("  ")),
+                        Choice::Command(c.code),
+                    ))
                 }
             }
         }
@@ -135,20 +148,6 @@ enum Choice {
     Tab(usize),
     Group(Id),
 }
-const COMMANDS: &[(&str, i32)] = &[
-    ("New Tab   ⌘T", 33),
-    ("New Group   ⇧⌘G", 34),
-    ("Rename Tab   ⌥⌘L", 35),
-    ("Toggle Sidebar   ⌘S", 28),
-    ("Split Right   ⌘D", 13),
-    ("Split Down   ⇧⌘D", 14),
-    ("Zoom Pane   ⇧⌘Return", 16),
-    ("Overview   ⌥⌘O", 18),
-    ("Next Tab   ⌃Tab", 27),
-    ("Previous Tab   ⇧⌃Tab", 26),
-    ("Equalize Panes   ⌥⌘=", 20),
-    ("Restore Closed Pane   ⇧⌘T", 17),
-];
 fn prefix(input: &str) -> Option<(char, &str)> {
     let k = input.chars().next()?;
     matches!(k, '@' | '#' | '>').then(|| (k, input[1..].trim()))

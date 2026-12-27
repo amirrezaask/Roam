@@ -1,0 +1,451 @@
+// Included by macos.m. AppKit owns controls and recording. Rust validates and
+// persists each proposed edit, then publishes an authoritative snapshot.
+static NSDictionary *snapshot, *shortcuts;
+static NSMutableArray<NSString *> *requests;
+static NSString *lastRequest;
+static NSString *chord(NSEvent *event) {
+    NSString *base = @{
+        @36 : @"Return",
+        @48 : @"Tab",
+        @49 : @"Space",
+        @123 : @"←",
+        @124 : @"→",
+        @125 : @"↓",
+        @126 : @"↑"
+    }[@(event.keyCode)]
+                         ?: [event charactersByApplyingModifiers:0].uppercaseString;
+    NSUInteger m = event.modifierFlags;
+    return [NSString stringWithFormat:@"%@%@%@%@%@", m & NSEventModifierFlagControl ? @"⌃" : @"",
+                                      m & NSEventModifierFlagOption ? @"⌥" : @"",
+                                      m & NSEventModifierFlagShift ? @"⇧" : @"",
+                                      m & NSEventModifierFlagCommand ? @"⌘" : @"", base];
+}
+bool ply_dark_mode(void) {
+    return [[NSApp.effectiveAppearance
+        bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]]
+        isEqual:NSAppearanceNameDarkAqua];
+}
+const char *ply_settings_request(void) {
+    if (!requests.count)
+        return NULL;
+    lastRequest = requests.firstObject;
+    [requests removeObjectAtIndex:0];
+    return lastRequest.UTF8String;
+}
+static NSColor *hexColor(NSString *hex) {
+    unsigned int v = 0;
+    [[NSScanner scannerWithString:[hex substringFromIndex:1]] scanHexInt:&v];
+    return [NSColor colorWithSRGBRed:(v >> 16) / 255.
+                               green:((v >> 8) & 255) / 255.
+                                blue:(v & 255) / 255.
+                               alpha:1];
+}
+@interface PlySheet : NSView
+@end
+@implementation PlySheet
+- (BOOL)isFlipped {
+    return YES;
+}
+@end
+@interface PlyButton : NSButton
+@property(copy) void (^performBlock)(PlyButton *);
+@end
+@implementation PlyButton
+- (void)fire:(id)sender {
+    self.performBlock(self);
+}
+@end
+static PlyButton *button(NSView *parent, NSRect frame, NSString *title,
+                         void (^action)(PlyButton *)) {
+    PlyButton *b = [[PlyButton alloc] initWithFrame:frame];
+    b.title = title;
+    b.bezelStyle = NSBezelStyleRounded;
+    b.target = b;
+    b.action = @selector(fire:);
+    b.performBlock = action;
+    [parent addSubview:b];
+    return b;
+}
+static NSTextField *label(NSView *parent, NSRect frame, NSString *title, BOOL muted) {
+    NSTextField *l = [NSTextField labelWithString:title];
+    l.frame = frame;
+    l.lineBreakMode = NSLineBreakByTruncatingTail;
+    if (muted) {
+        l.textColor = NSColor.secondaryLabelColor;
+        l.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
+    }
+    [parent addSubview:l];
+    return l;
+}
+@interface PlySettings : NSObject <NSSearchFieldDelegate, NSWindowDelegate>
+@property(strong) NSWindow *window;
+@property(strong) NSSegmentedControl *tabs, *scope;
+@property(strong) NSSearchField *search;
+@property(strong) NSScrollView *list;
+@property(strong) NSTextField *status;
+@property(strong) PlyButton *recording;
+@property(copy) NSString *command, *previous;
+@property(strong) NSMutableDictionary *look;
+- (void)render;
+@end
+static PlySettings *prefs;
+@implementation PlySettings
+- (instancetype)init {
+    if (!(self = [super init]))
+        return nil;
+    _window =
+        [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 620, 600)
+                                    styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                                              NSWindowStyleMaskMiniaturizable
+                                      backing:NSBackingStoreBuffered
+                                        defer:NO];
+    _window.title = @"Ply Settings";
+    _window.releasedWhenClosed = NO;
+    _window.delegate = self;
+    [_window center];
+    NSView *v = [[PlySheet alloc] initWithFrame:NSMakeRect(0, 0, 620, 600)];
+    _window.contentView = v;
+    _tabs = [NSSegmentedControl segmentedControlWithLabels:@[ @"Appearance", @"Shortcuts" ]
+                                              trackingMode:NSSegmentSwitchTrackingSelectOne
+                                                    target:self
+                                                    action:@selector(section:)];
+    _tabs.frame = NSMakeRect(181, 14, 258, 32);
+    _tabs.selectedSegment = 0;
+    [v addSubview:_tabs];
+    _scope = [NSSegmentedControl segmentedControlWithLabels:@[ @"Browser", @"Inspector" ]
+                                               trackingMode:NSSegmentSwitchTrackingSelectOne
+                                                     target:self
+                                                     action:@selector(section:)];
+    _scope.frame = NSMakeRect(24, 56, 208, 29);
+    _scope.selectedSegment = 0;
+    [v addSubview:_scope];
+    _search = [[NSSearchField alloc] initWithFrame:NSMakeRect(294, 56, 300, 26)];
+    _search.placeholderString = @"Find a command or shortcut";
+    _search.delegate = self;
+    [v addSubview:_search];
+    _list = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+    _list.drawsBackground = NO;
+    _list.hasVerticalScroller = YES;
+    _list.autohidesScrollers = YES;
+    [v addSubview:_list];
+    _status = label(v, NSMakeRect(28, 516, 563, 22), @"", YES);
+    button(v, NSMakeRect(20, 550, 120, 32), @"Reset All…", ^(__unused PlyButton *b) {
+      [prefs confirm:@"Restore defaults for this entire section?"
+              accept:@"Reset"
+               block:^{
+                 [prefs send:@"reset" value:nil path:nil];
+               }];
+    });
+    button(v, NSMakeRect(374, 550, 105, 32), @"Import…", ^(__unused PlyButton *b) {
+      [prefs transfer:YES];
+    });
+    button(v, NSMakeRect(489, 550, 110, 32), @"Export…", ^(__unused PlyButton *b) {
+      [prefs transfer:NO];
+    });
+    return self;
+}
+- (NSString *)context {
+    return _scope.selectedSegment ? @"inspector" : @"browser";
+}
+- (void)confirm:(NSString *)message accept:(NSString *)accept block:(void (^)(void))action {
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = message;
+    [alert addButtonWithTitle:accept];
+    [alert addButtonWithTitle:@"Cancel"];
+    [alert beginSheetModalForWindow:_window
+                  completionHandler:^(NSModalResponse result) {
+                    if (result == NSAlertFirstButtonReturn)
+                        action();
+                    else
+                        [prefs render];
+                  }];
+}
+- (void)send:(NSString *)action value:(id)value path:(NSString *)path {
+    NSDictionary *r = @{
+        @"action" : action,
+        @"section" : _tabs.selectedSegment ? @"keys" : @"look",
+        @"value" : value ?: NSNull.null,
+        @"path" : path ?: NSNull.null
+    };
+    NSData *data = [NSJSONSerialization dataWithJSONObject:r options:0 error:nil];
+    if (!requests)
+        requests = [NSMutableArray array];
+    [requests addObject:[[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding]];
+}
+- (void)transfer:(BOOL)load {
+    NSSavePanel *panel = load ? NSOpenPanel.openPanel : NSSavePanel.savePanel;
+    panel.nameFieldStringValue = _tabs.selectedSegment ? @"keybindings.toml" : @"theme.toml";
+    [panel beginSheetModalForWindow:_window
+                  completionHandler:^(NSModalResponse result) {
+                    if (result == NSModalResponseOK)
+                        [prefs send:load ? @"import" : @"export" value:nil path:panel.URL.path];
+                  }];
+}
+- (void)section:(id)sender {
+    [_list.contentView scrollToPoint:NSZeroPoint];
+    [self render];
+    if (![snapshot[@"look"][@"motion"] isEqual:@"Off"] &&
+        !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+        _list.alphaValue = 0.25;
+        [NSAnimationContext
+            runAnimationGroup:^(NSAnimationContext *ctx) {
+              ctx.duration = [snapshot[@"look"][@"motion"] isEqual:@"Fast"] ? 0.09 : 0.16;
+              self.list.animator.alphaValue = 1;
+            }
+            completionHandler:nil];
+    }
+}
+- (void)controlTextDidChange:(NSNotification *)note {
+    [_list.contentView scrollToPoint:NSZeroPoint];
+    [self render];
+}
+- (void)windowWillClose:(NSNotification *)note {
+    _recording = nil;
+}
+- (void)windowDidResignKey:(NSNotification *)note {
+    if (_recording)
+        [self render];
+}
+- (void)change:(NSControl *)control {
+    NSString *key = control.identifier;
+    if ([control isKindOfClass:NSColorWell.class]) {
+        NSColor *c =
+            [[(NSColorWell *)control color] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+        _look[key] = [NSString stringWithFormat:@"#%02X%02X%02X", (int)round(c.redComponent * 255),
+                                                (int)round(c.greenComponent * 255),
+                                                (int)round(c.blueComponent * 255)];
+    } else {
+        NSString *v = [(NSPopUpButton *)control titleOfSelectedItem];
+        _look[key] = [key isEqual:@"mono"]
+                         ? @([v isEqual:@"Monospaced"])
+                         : ([_look[key] isKindOfClass:NSNumber.class] ? @(v.intValue) : v);
+    }
+    [self send:@"edit" value:_look path:nil];
+}
+- (CGFloat)appearance:(NSView *)doc {
+    _look = [snapshot[@"look"] mutableCopy];
+    CGFloat y = 4;
+    for (NSArray *row in @[
+             @[ @"Mode", @"mode", @[ @"System", @"Light", @"Dark" ] ], @[ @"Accent", @"accent" ],
+             @[ @"Background", @"background" ],
+             @[ @"Interface font", @"mono", @[ @"System", @"Monospaced" ] ],
+             @[ @"Text size", @"size", @11, @17 ],
+             @[ @"Sidebar density", @"density", @[ @"Compact", @"Regular", @"Relaxed" ] ],
+             @[ @"Sidebar tint (%)", @"tint", @0, @20 ], @[ @"Sidebar blur", @"blur", @0, @32 ],
+             @[ @"Pane gap", @"gap", @4, @24 ], @[ @"Corner radius", @"radius", @0, @24 ],
+             @[ @"Motion", @"motion", @[ @"Normal", @"Fast", @"Off" ] ]
+         ]) {
+        NSString *key = row[1];
+        label(doc, NSMakeRect(32, y + 8, 260, 21), row[0], NO);
+        NSControl *control;
+        if (row.count == 2) {
+            NSColorWell *well = [[NSColorWell alloc] initWithFrame:NSMakeRect(533, y + 3, 53, 28)];
+            well.color = [_look[key] length] ? hexColor(_look[key])
+                                             : (darkUI ? NSColor.blackColor : NSColor.whiteColor);
+            control = well;
+            if ([key isEqual:@"background"])
+                button(doc, NSMakeRect(396, y, 122, 32), @"Automatic", ^(__unused PlyButton *b) {
+                  prefs.look[@"background"] = @"";
+                  [prefs send:@"edit" value:prefs.look path:nil];
+                });
+        } else {
+            NSPopUpButton *pop =
+                [[NSPopUpButton alloc] initWithFrame:NSMakeRect(389, y + 2, 203, 29) pullsDown:NO];
+            if (row.count == 3)
+                [pop addItemsWithTitles:row[2]];
+            else
+                for (int i = [row[2] intValue]; i <= [row[3] intValue]; i++)
+                    [pop addItemWithTitle:@(i).stringValue];
+            [pop selectItemWithTitle:[key isEqual:@"mono"]
+                                         ? ([_look[key] boolValue] ? @"Monospaced" : @"System")
+                                         : [_look[key] description]];
+            control = pop;
+        }
+        control.identifier = key;
+        control.target = self;
+        control.action = @selector(change:);
+        [control setAccessibilityLabel:row[0]];
+        [doc addSubview:control];
+        y += 40;
+    }
+    return y;
+}
+- (void)assign:(NSDictionary *)updates confirm:(BOOL)reset {
+    NSMutableDictionary *keys = [snapshot[@"keys"] mutableCopy],
+                        *map = [keys[self.context] mutableCopy];
+    NSMutableSet *claimed = [NSMutableSet set];
+    for (NSArray *list in updates.allValues)
+        [claimed addObjectsFromArray:list];
+    NSMutableArray *owners = [NSMutableArray array];
+    for (NSString *name in map.allKeys) {
+        if (updates[name])
+            continue;
+        NSMutableArray *list = [map[name] mutableCopy];
+        [list removeObjectsInArray:claimed.allObjects];
+        if (list.count != [map[name] count]) {
+            [owners addObject:name];
+            map[name] = list;
+        }
+    }
+    [map addEntriesFromDictionary:updates];
+    keys[self.context] = map;
+    void (^apply)(void) = ^{
+      [prefs send:@"edit" value:keys path:nil];
+    };
+    if (owners.count)
+        [self confirm:[NSString stringWithFormat:@"Reassign shortcuts from %@?",
+                                                 [owners componentsJoinedByString:@", "]]
+               accept:@"Reassign"
+                block:apply];
+    else if (reset)
+        [self confirm:@"Restore this category’s shortcuts?" accept:@"Reset" block:apply];
+    else
+        apply();
+}
+- (void)record:(NSEvent *)event {
+    if (event.keyCode == 53) {
+        [self render];
+        return;
+    }
+    NSMutableArray *keys = [snapshot[@"keys"][self.context][_command] mutableCopy];
+    if (_previous)
+        [keys removeObject:_previous];
+    if (event.keyCode != 51 && event.keyCode != 117) {
+        NSString *key = chord(event);
+        if (![keys containsObject:key])
+            [keys addObject:key];
+    }
+    _recording = nil;
+    [self assign:@{_command : keys} confirm:NO];
+}
+- (CGFloat)bindings:(NSView *)doc {
+    CGFloat y = 0;
+    NSString *q = _search.stringValue;
+    NSDictionary *map = snapshot[@"keys"][self.context];
+    for (NSString *category in @[ @"Tabs", @"Navigation", @"Panes", @"Layout" ]) {
+        BOOL shown = NO;
+        NSMutableDictionary *defaults = [NSMutableDictionary dictionary];
+        for (NSDictionary *item in snapshot[@"commands"]) {
+            if (![category isEqual:item[@"category"]])
+                continue;
+            NSString *name = item[@"name"], *key = item[@"default"];
+            NSArray *keys = map[name];
+            defaults[name] = key.length ? @[ key ] : @[];
+            if (q.length && ![name localizedCaseInsensitiveContainsString:q] &&
+                ![[keys componentsJoinedByString:@" "] localizedCaseInsensitiveContainsString:q])
+                continue;
+            if (!shown) {
+                label(doc, NSMakeRect(28, y + 9, 240, 20), category, YES);
+                button(doc, NSMakeRect(451, y, 145, 30), @"Reset Category…",
+                       ^(__unused PlyButton *b) {
+                         [prefs assign:defaults confirm:YES];
+                       })
+                    .bordered = NO;
+                y += 35;
+                shown = YES;
+            }
+            label(doc, NSMakeRect(29, y + 7, 200, 22), name, NO);
+            NSInteger i = 0;
+            for (NSString *binding in [keys arrayByAddingObject:@""]) {
+                if (i && i % 3 == 0)
+                    y += 32;
+                PlyButton *btn = button(
+                    doc, NSMakeRect(221 + (i % 3) * 109, y, 102, 32),
+                    binding.length ? binding : @"+", ^(PlyButton *b) {
+                      [prefs.window makeFirstResponder:nil];
+                      if (prefs.recording)
+                          prefs.recording.title = prefs.previous ?: @"+";
+                      prefs.command = name;
+                      prefs.previous = binding.length ? binding : nil;
+                      prefs.recording = b;
+                      b.title = @"Press keys…";
+                      prefs.status.stringValue =
+                          @"Press a shortcut    ·    Delete removes a binding    ·    Esc cancels";
+                    });
+                [btn setAccessibilityLabel:[NSString stringWithFormat:@"%@ %@", name,
+                                                                      binding.length
+                                                                          ? binding
+                                                                          : @"Add shortcut"]];
+                i++;
+            }
+            PlyButton *reset =
+                button(doc, NSMakeRect(552, y, 40, 32), @"↺", ^(__unused PlyButton *b) {
+                  [prefs assign:@{name : defaults[name]} confirm:NO];
+                });
+            reset.toolTip = [@"Reset " stringByAppendingString:name];
+            reset.enabled = ![keys isEqual:defaults[name]];
+            y += 36;
+        }
+    }
+    if (!y)
+        label(doc, NSMakeRect(28, 30, 500, 24), @"No matching commands", YES);
+    return y + 16;
+}
+- (void)render {
+    _recording = nil;
+    BOOL keyboard = _tabs.selectedSegment == 1;
+    _scope.hidden = _search.hidden = !keyboard;
+    _list.frame = keyboard ? NSMakeRect(0, 94, 620, 410) : NSMakeRect(0, 58, 620, 446);
+    NSPoint origin = _list.contentView.bounds.origin;
+    PlySheet *doc = [[PlySheet alloc] initWithFrame:NSZeroRect];
+    CGFloat h = keyboard ? [self bindings:doc] : [self appearance:doc];
+    doc.frame = NSMakeRect(0, 0, 600, MAX(h, _list.frame.size.height));
+    _list.documentView = doc;
+    [doc scrollPoint:origin];
+    NSString *error = snapshot[@"error"];
+    _status.stringValue = error.length
+                              ? error
+                              : (keyboard ? @"Click a shortcut to change it, or + to add another."
+                                          : @"Changes apply immediately.");
+    _status.toolTip = error;
+    _status.textColor = error.length ? NSColor.systemOrangeColor : NSColor.secondaryLabelColor;
+}
+@end
+void ply_open_settings(void) {
+    if (!snapshot)
+        return;
+    if (!prefs)
+        prefs = [PlySettings new];
+    prefs.window.appearance = root().window.appearance;
+    [prefs render];
+    [prefs.window makeKeyAndOrderFront:nil];
+}
+void ply_settings_sync(const unsigned char *bytes, size_t len) {
+    snapshot = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:bytes length:len]
+                                               options:0
+                                                 error:nil];
+    NSMutableDictionary *maps = [NSMutableDictionary dictionary];
+    for (NSString *context in snapshot[@"keys"]) {
+        NSMutableDictionary *map = [NSMutableDictionary dictionary];
+        for (NSDictionary *item in snapshot[@"commands"])
+            for (NSString *key in snapshot[@"keys"][context][item[@"name"]])
+                map[key] = item[@"code"];
+        maps[context] = map;
+    }
+    shortcuts = maps;
+    NSString *key = [snapshot[@"keys"][@"browser"][@"Open Address"] firstObject];
+    addressHint = key ? [key stringByAppendingString:@"   Search or enter an address"] : nil;
+    darkUI = [snapshot[@"dark"] boolValue];
+    accent = hexColor(snapshot[@"look"][@"accent"]);
+    textSize = [snapshot[@"look"][@"size"] doubleValue];
+    monoUI = [snapshot[@"look"][@"mono"] boolValue];
+    NSAppearance *style =
+        [NSAppearance appearanceNamed:darkUI ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+    root().window.appearance = style;
+    prefs.window.appearance = style;
+    for (PlyTile *tile in canvas.subviews) {
+        tile.appearance = style;
+        tile.layer.backgroundColor = tileColor().CGColor;
+        tile.target.backgroundColor = [accent colorWithAlphaComponent:0.32].CGColor;
+        tile.needsDisplay = YES;
+    }
+    // Keep an active color well connected while the user drags in the picker.
+    if (prefs.window.visible) {
+        for (NSView *v in [prefs.list.documentView subviews]) {
+            if ([v isKindOfClass:NSColorWell.class] && [(NSColorWell *)v isActive] &&
+                [prefs.look isEqual:snapshot[@"look"]] && ![snapshot[@"error"] length])
+                return;
+        }
+        [prefs render];
+    }
+}

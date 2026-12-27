@@ -1,0 +1,483 @@
+use rune::{Color, tok};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::{Path, PathBuf},
+    time::{Duration, Instant, SystemTime},
+};
+
+#[derive(Serialize)]
+pub struct Command {
+    pub name: String,
+    pub code: i32,
+    category: &'static str,
+    default: String,
+}
+fn commands() -> Vec<Command> {
+    let mut rows = Vec::new();
+    let mut add = |category, name: String, code, default: String| {
+        rows.push(Command {
+            category,
+            name,
+            code,
+            default,
+        })
+    };
+    for (category, items) in [
+        (
+            "Tabs",
+            &[
+                ("New Tab", 33, "⌘T"),
+                ("New Group", 34, "⇧⌘G"),
+                ("Rename Tab", 35, "⌥⌘L"),
+                ("Toggle Sidebar", 28, "⌘S"),
+                ("Next Tab", 27, "⌥⌘]"),
+                ("Previous Tab", 26, "⌥⌘["),
+                ("Close Tab", 29, "⇧⌘W"),
+                ("Find Tab", 37, ""),
+                ("Find Group", 38, ""),
+            ][..],
+        ),
+        (
+            "Navigation",
+            &[
+                ("Command Palette", 36, "⌘K"),
+                ("Open Address", 1, "⌘L"),
+                ("Back", 2, "⌘["),
+                ("Forward", 3, "⌘]"),
+                ("Reload", 4, "⌘R"),
+                ("Developer Tools", 5, "⌥⌘I"),
+            ],
+        ),
+        (
+            "Panes",
+            &[
+                ("Split Right", 13, "⌘D"),
+                ("Split Down", 14, "⇧⌘D"),
+                ("Zoom Pane", 16, "⇧⌘Return"),
+                ("Close Pane", 15, "⌘W"),
+                ("Restore Closed Pane", 17, "⇧⌘T"),
+                ("Overview", 18, "⌥⌘O"),
+                ("Rotate", 19, "⌥⌘R"),
+                ("Equalize Panes", 20, "⌥⌘="),
+                ("Duplicate Pane", 21, "⌥⌘D"),
+                ("Extract Pane", 22, "⌥⌘T"),
+                ("Merge", 23, "⌥⌘M"),
+                ("Detach Pane", 24, "⌥⌘N"),
+                ("Cycle Motion", 25, "⌥⌘A"),
+            ],
+        ),
+    ] {
+        for &(name, code, key) in items {
+            add(category, name.into(), code, key.into());
+        }
+    }
+    for (verb, base, prefix) in [
+        ("Focus", 40, "⌥⌘"),
+        ("Move", 44, "⌥⇧⌘"),
+        ("Swap", 48, "⌃⌥"),
+        ("Resize", 52, "⌃⌥⇧"),
+    ] {
+        for (i, (direction, key)) in ["Left", "Right", "Down", "Up"]
+            .into_iter()
+            .zip("←→↓↑".chars())
+            .enumerate()
+        {
+            add(
+                "Layout",
+                format!("{verb} {direction}"),
+                base + i as i32,
+                format!("{prefix}{key}"),
+            );
+        }
+    }
+    for i in 1..=9 {
+        add("Tabs", format!("Tab {i}"), 99 + i, format!("⌘{i}"));
+    }
+    rows
+}
+
+#[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
+#[serde(default, deny_unknown_fields)]
+pub struct Appearance {
+    mode: String,
+    accent: String,
+    background: String,
+    pub mono: bool,
+    pub size: u8,
+    density: String,
+    pub tint: u8,
+    pub blur: u8,
+    pub gap: u8,
+    pub radius: u8,
+    pub motion: String,
+}
+impl Default for Appearance {
+    fn default() -> Self {
+        Self {
+            mode: "Dark".into(),
+            accent: "#0A84FF".into(),
+            background: String::new(),
+            mono: false,
+            size: 13,
+            density: "Regular".into(),
+            tint: 2,
+            blur: 0,
+            gap: 8,
+            radius: 10,
+            motion: "Normal".into(),
+        }
+    }
+}
+fn rgb(s: &str) -> Option<u32> {
+    s.strip_prefix('#')
+        .filter(|v| v.len() == 6 && v.bytes().all(|b| b.is_ascii_hexdigit()))
+        .and_then(|v| u32::from_str_radix(v, 16).ok())
+}
+impl Appearance {
+    fn validate(&self) -> Result<(), String> {
+        if !matches!(self.mode.as_str(), "System" | "Light" | "Dark")
+            || !matches!(self.motion.as_str(), "Normal" | "Fast" | "Off")
+            || !matches!(self.density.as_str(), "Compact" | "Regular" | "Relaxed")
+            || rgb(&self.accent).is_none()
+            || (!self.background.is_empty() && rgb(&self.background).is_none())
+            || !(11..=17).contains(&self.size)
+            || self.tint > 20
+            || self.blur > 32
+            || !(4..=24).contains(&self.gap)
+            || self.radius > 24
+        {
+            return Err("Invalid theme option, range or #RRGGBB color".into());
+        }
+        Ok(())
+    }
+}
+type Bindings = BTreeMap<String, Vec<String>>;
+#[derive(Default, Clone, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+struct Keymap {
+    browser: Bindings,
+    inspector: Bindings,
+}
+fn valid(key: &str) -> bool {
+    if matches!(
+        key,
+        "⌘," | "⌘Q" | "⌘C" | "⌘V" | "⌘X" | "⌘A" | "⌘Z" | "⇧⌘Z" | "⌃Tab" | "⌃⇧Tab"
+    ) {
+        return false;
+    }
+    let mut rest = key;
+    for m in "⌃⌥⇧⌘".chars() {
+        rest = rest.strip_prefix(m).unwrap_or(rest)
+    }
+    (key.contains('⌘') || key.contains('⌃') || key.contains('⌥'))
+        && (matches!(rest, "Return" | "Tab" | "Space" | "←" | "→" | "↓" | "↑")
+            || (rest.len() == 1
+                && rest.as_bytes()[0].is_ascii_graphic()
+                && !rest.as_bytes()[0].is_ascii_lowercase()))
+}
+impl Keymap {
+    fn complete(&mut self, commands: &[Command]) -> Result<(), String> {
+        for map in [&mut self.browser, &mut self.inspector] {
+            for c in commands {
+                map.entry(c.name.clone()).or_insert_with(|| {
+                    (!c.default.is_empty())
+                        .then(|| c.default.clone())
+                        .into_iter()
+                        .collect()
+                });
+            }
+            if map.len() != commands.len() {
+                return Err("Unknown command in keymap".into());
+            }
+            let mut seen = BTreeSet::new();
+            for key in map.values().flatten() {
+                if !valid(key) || !seen.insert(key) {
+                    return Err(format!("Reserved, invalid or duplicate shortcut {key}"));
+                }
+            }
+        }
+        Ok(())
+    }
+}
+#[derive(Deserialize)]
+struct Request {
+    section: String,
+    action: String,
+    path: Option<PathBuf>,
+    value: Option<serde_json::Value>,
+}
+type Stamp = Option<(SystemTime, u64)>;
+#[derive(Default)]
+pub struct Preferences {
+    dir: Option<PathBuf>,
+    pub commands: Vec<Command>,
+    pub look: Appearance,
+    keys: Keymap,
+    pub dark: bool,
+    pub inspector: bool,
+    checked: Option<Instant>,
+    stamp: [Stamp; 2],
+    error: String,
+}
+const FILES: [&str; 2] = ["config.toml", "keybindings.toml"];
+fn read<T: serde::de::DeserializeOwned + Default>(
+    path: &Path,
+    optional: bool,
+) -> Result<T, String> {
+    match fs::read_to_string(path) {
+        Ok(s) => toml::from_str(&s).map_err(|e| {
+            format!(
+                "{} · {}",
+                path.file_name().unwrap_or_default().to_string_lossy(),
+                e.message()
+            )
+        }),
+        Err(e) if optional && e.kind() == std::io::ErrorKind::NotFound => Ok(T::default()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+fn write(path: &Path, value: &impl Serialize) -> Result<(), String> {
+    let data = toml::to_string_pretty(value).map_err(|e| e.to_string())?;
+    let tmp = path.with_extension(format!("{}.tmp", std::process::id()));
+    let mut f = fs::File::create_new(&tmp).map_err(|e| e.to_string())?;
+    use std::io::Write;
+    let result = f
+        .write_all(data.as_bytes())
+        .and_then(|()| fs::rename(&tmp, path));
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    result.map_err(|e| e.to_string())
+}
+impl Preferences {
+    pub fn new() -> Self {
+        let dir = std::env::var_os("PLY_CONFIG_DIR")
+            .map(PathBuf::from)
+            .or_else(|| {
+                if cfg!(test) || std::env::var_os("PLY_CHECK_URL").is_some() {
+                    None
+                } else {
+                    Some(
+                        PathBuf::from(std::env::var_os("HOME")?)
+                            .join("Library/Application Support/Ply"),
+                    )
+                }
+            });
+        let mut p = Self {
+            dir,
+            commands: commands(),
+            dark: true,
+            ..Default::default()
+        };
+        p.keys
+            .complete(&p.commands)
+            .expect("valid default shortcuts");
+        p
+    }
+    pub fn theme(&self) -> tok::Theme {
+        let mut t = tok::theme(self.dark);
+        if let Some(c) = rgb(&self.look.background) {
+            t.bg = Color::srgb(c)
+        }
+        t
+    }
+    pub fn accent(&self) -> Color {
+        Color::srgb(rgb(&self.look.accent).unwrap_or_default())
+    }
+    pub fn row(&self) -> f32 {
+        match self.look.density.as_str() {
+            "Compact" => 30.,
+            "Relaxed" => 40.,
+            _ => 34.,
+        }
+    }
+    pub fn key(&self, code: i32) -> &str {
+        self.commands
+            .iter()
+            .find(|c| c.code == code)
+            .and_then(|c| self.bindings()[&c.name].first())
+            .map_or("", String::as_str)
+    }
+    pub fn hint(&self, label: &str, code: i32) -> String {
+        let key = self.key(code);
+        if key.is_empty() {
+            label.into()
+        } else {
+            format!("{label}  {key}")
+        }
+    }
+    pub fn bindings(&self) -> &Bindings {
+        if self.inspector {
+            &self.keys.inspector
+        } else {
+            &self.keys.browser
+        }
+    }
+    fn stamps(dir: &Path) -> [Stamp; 2] {
+        FILES.map(|file| {
+            let m = fs::metadata(dir.join(file)).ok()?;
+            Some((m.modified().ok()?, m.len()))
+        })
+    }
+    fn load(&mut self, dir: &Path) -> Result<(), String> {
+        let look: Appearance = read(&dir.join(FILES[0]), true)?;
+        look.validate()?;
+        let mut keys: Keymap = read(&dir.join(FILES[1]), true)?;
+        keys.complete(&self.commands)?;
+        self.look = look;
+        self.keys = keys;
+        Ok(())
+    }
+    fn apply(&mut self, dir: &Path, r: Request) -> Result<(), String> {
+        let index = match r.section.as_str() {
+            "look" => 0,
+            "keys" => 1,
+            _ => return Err("Unknown section".into()),
+        };
+        let path = dir.join(FILES[index]);
+        let transfer = || r.path.as_deref().ok_or("Choose a TOML file".to_owned());
+        if r.action == "export" {
+            return if index == 0 {
+                write(transfer()?, &self.look)
+            } else {
+                write(transfer()?, &self.keys)
+            };
+        }
+        if r.action != "reset" && self.stamp != Self::stamps(dir) {
+            return Err("Files changed or invalid. Reload or reset the affected section.".into());
+        }
+        if r.action != "reset" {
+            self.load(dir)?;
+        }
+        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        macro_rules! edit {
+            ($ty:ty) => {
+                match r.action.as_str() {
+                    "import" => read::<$ty>(transfer()?, false)?,
+                    "reset" => <$ty>::default(),
+                    "edit" => serde_json::from_value::<$ty>(r.value.unwrap_or_default())
+                        .map_err(|e| e.to_string())?,
+                    _ => return Err("Unknown edit".into()),
+                }
+            };
+        }
+        if index == 0 {
+            let a = edit!(Appearance);
+            a.validate()?;
+            write(&path, &a)?
+        } else {
+            let mut keys = edit!(Keymap);
+            keys.complete(&self.commands)?;
+            write(&path, &keys)?
+        }
+        self.stamp = Self::stamps(dir);
+        self.load(dir)
+    }
+    fn reload(&mut self, dir: &Path, first: bool) -> bool {
+        let stamp = Self::stamps(dir);
+        if !first && stamp == self.stamp {
+            return false;
+        }
+        self.stamp = stamp;
+        self.error = self.load(dir).err().unwrap_or_default();
+        true
+    }
+    pub fn poll(&mut self, engine: &browser_engine::Engine, inspector: bool) -> bool {
+        let request = engine.settings_request();
+        let first = self.checked.is_none();
+        let mut changed = first;
+        if let Some(raw) = request {
+            let result = self
+                .dir
+                .clone()
+                .ok_or("No settings directory".to_string())
+                .and_then(|dir| {
+                    self.apply(&dir, serde_json::from_str(&raw).map_err(|e| e.to_string())?)
+                });
+            self.error = result.err().unwrap_or_default();
+            changed = true;
+        }
+        if changed
+            || self
+                .checked
+                .is_none_or(|t| t.elapsed() >= Duration::from_millis(450))
+        {
+            self.checked = Some(Instant::now());
+            if let Some(dir) = self.dir.clone() {
+                changed |= self.reload(&dir, first);
+            }
+            let dark = match self.look.mode.as_str() {
+                "Dark" => true,
+                "Light" => false,
+                _ => engine.dark_mode(),
+            };
+            changed |= dark != self.dark;
+            self.dark = dark;
+        }
+        if changed {
+            engine.settings_sync(&serde_json::json!({"look":self.look,"keys":self.keys,"commands":self.commands,"dark":self.dark,"error":self.error}).to_string());
+        }
+        self.inspector = inspector;
+        changed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn shortcuts_are_unique_and_contextual() {
+        let mut p = Preferences::new();
+        p.keys.browser.insert("New Tab".into(), vec!["⌘L".into()]);
+        assert!(p.keys.complete(&p.commands).is_err());
+        p.keys
+            .browser
+            .insert("Open Address".into(), vec!["⌥⌘U".into(), "⌃L".into()]);
+        p.keys.complete(&p.commands).unwrap();
+        assert_eq!(p.bindings()["New Tab"], ["⌘L"]);
+        assert_eq!(p.hint("Address", 1), "Address  ⌥⌘U");
+        p.inspector = true;
+        assert_eq!(p.hint("Address", 1), "Address  ⌘L");
+        assert_eq!(p.bindings()["New Tab"], ["⌘T"]);
+        for k in ["A", "⇧F", "⌘Q", "⌃Tab", "⌘,", "⌘⌘A"] {
+            assert!(!valid(k));
+        }
+    }
+    #[test]
+    fn transfer_reset_and_invalid_reload() {
+        let dir = std::env::temp_dir().join(format!("ply-prefs-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let mut p = Preferences::new();
+        let action = |section: &str, action: &str, value| Request {
+            section: section.into(),
+            action: action.into(),
+            path: Some(dir.join(section)),
+            value,
+        };
+        for section in ["keys", "look"] {
+            p.apply(&dir, action(section, "export", None)).unwrap();
+            p.apply(&dir, action(section, "reset", None)).unwrap();
+            p.apply(&dir, action(section, "import", None)).unwrap();
+        }
+        let path = dir.join(FILES[0]);
+        fs::write(&path, "mode = 'Light'").unwrap();
+        assert!(p.reload(&dir, false));
+        assert!(!p.reload(&dir, false));
+        for bad in ["mode =", "size = 0", "accent = 'green'", "unknown = 1"] {
+            fs::write(&path, bad).unwrap();
+            assert!(p.reload(&dir, false));
+            assert!(!p.error.is_empty());
+            assert_eq!(p.look.mode, "Light");
+            assert_eq!(fs::read_to_string(&path).unwrap(), bad);
+        }
+        fs::write(&path, "mode = 'System'").unwrap();
+        assert!(p.reload(&dir, false));
+        assert!(p.error.is_empty());
+        assert_eq!(p.look.mode, "System");
+        p.apply(&dir, action("look", "reset", None)).unwrap();
+        assert_eq!(p.look, Appearance::default());
+        fs::remove_dir_all(dir).unwrap();
+    }
+}

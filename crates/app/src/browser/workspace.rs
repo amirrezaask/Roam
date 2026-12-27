@@ -47,6 +47,7 @@ enum Drag {
 }
 
 pub(super) struct Workspace {
+    pub(super) prefs: preferences::Preferences,
     tabs: Vec<Tab>,
     active: usize,
     next: Id,
@@ -83,6 +84,7 @@ fn domain(nav: &Navigation) -> String {
 impl Workspace {
     pub(super) fn new() -> Self {
         Self {
+            prefs: preferences::Preferences::new(),
             tabs: vec![Tab::new(0, 0)],
             active: 0,
             next: 1,
@@ -412,8 +414,29 @@ impl Window {
         }
         self.select(tx);
     }
+    pub(super) fn preferences(&mut self) -> bool {
+        let inspector = self.focused_kind() == PaneKind::Inspector;
+        if !self.ws.prefs.poll(&self.engine, inspector) {
+            return false;
+        }
+        let a = &self.ws.prefs.look;
+        self.ws.gap = setting("PLY_GAP", a.gap.into(), 4., 24.);
+        self.ws.radius = setting("PLY_RADIUS", a.radius.into(), 0., 24.) as i32;
+        if std::env::var_os("PLY_MOTION").is_none() {
+            self.ws.motion = match a.motion.as_str() {
+                "Fast" => Motion::Fast,
+                "Off" => Motion::Off,
+                _ => Motion::Normal,
+            };
+        }
+        true
+    }
     pub(super) fn input(&mut self, event: Input, tx: &mut Tx) -> bool {
         let Input { code, x, y } = event;
+        if code == 56 {
+            self.engine.open_settings();
+            return true;
+        }
         // Escape, shortcuts and a new gesture cancel any in-flight drag.
         if code < 80 || matches!(code, 81 | 82 | 90) {
             self.ws.drag = None;
@@ -573,7 +596,7 @@ impl Window {
     pub(super) fn tiles(&self, mut root: El, w: f32, h: f32, top: f32, d: f32) -> El {
         let ws = &self.ws;
         let tab = ws.tab();
-        let theme = tok::theme(true);
+        let theme = self.ws.prefs.theme();
         let width = ws.side.width(w);
         ws.side.measured.set(width);
         let left = if ws.side.right() { 0. } else { width };
@@ -623,7 +646,7 @@ impl Window {
                 el().key("active-divider")
                     .absolute(x, y)
                     .size(width, height)
-                    .fill(tok::accent(0, true))
+                    .fill(ws.prefs.accent())
                     .radius(1.5)
                     .transition(rune::Transition::opacity())
                     .transition_motion(ease(d * 0.3), ease(d * 0.75)),
@@ -642,7 +665,7 @@ impl Window {
                         .size(r.w, r.h)
                         .radius(ws.radius as f32)
                         .fill(theme.control_off)
-                        .border(1., tok::accent(0, true).alpha(0.35))
+                        .border(1., ws.prefs.accent().alpha(0.35))
                         .transition(rune::Transition::opacity())
                         .transition_motion(ease(d * 0.4), ease(d * 0.55)),
                 );

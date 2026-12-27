@@ -120,6 +120,7 @@ fn poll(s: &mut Window, _: f64, tx: &mut Tx) -> bool {
     tx.wake_after(Duration::from_millis(8));
     s.engine.pump();
     let mut dirty = s.update_pages(tx);
+    dirty |= s.preferences();
     if let Some(mut check) = s.check.take() {
         dirty |= check.run(s, tx);
         s.check = Some(check);
@@ -158,6 +159,7 @@ macro_rules! glyph {
  static $name:rune::Icon = rune::Icon{name:stringify!($name),view:20.,body:concat!(r#"<path d=""#,$path,r#"" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>"#)};
  };
 }
+mod preferences;
 mod workspace;
 glyph!(
     SIDEBAR,
@@ -182,6 +184,7 @@ glyph!(
     "M4 3h12q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V5q0-2 2-2M2 10h16"
 );
 fn control(
+    s: &Window,
     d: f32,
     label: &'static str,
     icon: &'static rune::Icon,
@@ -189,12 +192,22 @@ fn control(
     action: Action,
     enabled: bool,
 ) -> El {
-    let t = tok::theme(true);
+    let t = s.ws.prefs.theme();
     let button = interactive(
         el().key(label)
             .label(label)
             .role("button")
-            .help(label)
+            .help(s.ws.prefs.hint(
+                label,
+                match action {
+                    Action::Address => 1,
+                    Action::Back => 2,
+                    Action::Forward => 3,
+                    Action::Reload => 4,
+                    Action::DevTools => 5,
+                    _ => 0,
+                },
+            ))
             .absolute(x, 10.)
             .size(32., 32.)
             .radius(8.)
@@ -223,11 +236,12 @@ static UNZOOM: rune::Icon = rune::Icon {
 const UNZOOM_WIDTH: f32 = 32.;
 // Keep window controls stable. Every new pane kind chooses its own actions here.
 fn pane_toolbar(s: &Window, root: El, w: f32, d: f32) -> El {
-    let t = tok::theme(true);
+    let t = s.ws.prefs.theme();
     match s.focused_kind() {
         PaneKind::Inspector => root.child(control(
+            s,
             d,
-            "Close Developer Tools  ⌥⌘I",
+            "Close Developer Tools",
             &STOP,
             w - 152.,
             Action::DevTools,
@@ -239,38 +253,34 @@ fn pane_toolbar(s: &Window, root: El, w: f32, d: f32) -> El {
                     .size(1., 18.)
                     .fill(t.text.alpha(0.13)),
             )
+            .child(control(s, d, "Back", &BACK, 138., Action::Back, s.nav.back))
             .child(control(
+                s,
                 d,
-                "Back  ⌘[",
-                &BACK,
-                138.,
-                Action::Back,
-                s.nav.back,
-            ))
-            .child(control(
-                d,
-                "Forward  ⌘]",
+                "Forward",
                 &FORWARD,
                 168.,
                 Action::Forward,
                 s.nav.forward,
             ))
             .child(if s.nav.loading {
-                control(d, "Stop", &STOP, 200., Action::Stop, true)
+                control(s, d, "Stop", &STOP, 200., Action::Stop, true)
             } else {
-                control(d, "Reload  ⌘R", &RELOAD, 200., Action::Reload, true)
+                control(s, d, "Reload", &RELOAD, 200., Action::Reload, true)
             })
             .child(control(
+                s,
                 d,
-                "Search or enter an address  ⌘L",
+                "Search or enter an address",
                 &SEARCH,
                 234.,
                 Action::Address,
                 true,
             ))
             .child(control(
+                s,
                 d,
-                "Developer tools  ⌥⌘I",
+                "Developer tools",
                 &TOOLS,
                 w - 152.,
                 Action::DevTools,
@@ -282,7 +292,7 @@ fn pane_toolbar(s: &Window, root: El, w: f32, d: f32) -> El {
 fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     let d = s.duration();
     let (w, h) = cx.window_size();
-    let t = tok::theme(true);
+    let t = s.ws.prefs.theme();
     let error = s.nav.error.as_deref();
     let top = BAR + if error.is_some() { 34. } else { 0. };
     let home = s.focused_kind() == PaneKind::Browser
@@ -296,7 +306,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 el().key("unzoom")
                     .label("Unzoom pane")
                     .role("button")
-                    .help("Unzoom pane  ⇧⌘Return")
+                    .help(s.ws.prefs.hint("Unzoom pane", 16))
                     .absolute(w - 194., 10.)
                     .size(UNZOOM_WIDTH, 32.)
                     .radius(8.)
@@ -316,7 +326,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 .absolute(0., BAR - 2.)
                 .size(w * progress, 2.)
                 .radius(1.)
-                .fill(tok::accent(0, true))
+                .fill(s.ws.prefs.accent())
                 .frame_motion(ease(d * 0.7))
                 .transition(rune::Transition::opacity())
                 .transition_motion(ease(d * 0.35), ease(d * 0.65)),
@@ -351,7 +361,10 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                                 .font(rune::TextStyle::new(54., 600.))
                                 .color(t.text),
                         )
-                        .child(text("⌘L   Search or enter an address").color(t.text_secondary))
+                        .child(
+                            text(s.ws.prefs.hint("Search or enter an address", 1))
+                                .color(t.text_secondary),
+                        )
                         .child(
                             text("Temporary session")
                                 .font(rune::TextStyle::new(12., 400.))
@@ -361,17 +374,17 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         );
     }
     for (label, icon, code, x) in [
-        ("Tabs  ⌘S", &SIDEBAR, 28, 86.),
-        ("Split right  ⌘D", &RIGHT, 13, w - 78.),
-        ("Split down  ⇧⌘D", &DOWN, 14, w - 44.),
-        ("Overview  ⌥⌘O", &OVERVIEW, 18, w - 112.),
+        ("Tabs", &SIDEBAR, 28, 86.),
+        ("Split right", &RIGHT, 13, w - 78.),
+        ("Split down", &DOWN, 14, w - 44.),
+        ("Overview", &OVERVIEW, 18, w - 112.),
     ] {
         root = root.child(
             interactive(
                 el().key(label)
                     .label(label)
                     .role("button")
-                    .help(label)
+                    .help(s.ws.prefs.hint(label, code))
                     .absolute(x, 10.)
                     .size(32., 32.)
                     .radius(8.)

@@ -29,7 +29,7 @@ Press ⌘L or click the magnifier to open a floating field for a web address or 
 
 Split right with ⌘D, stack below with ⇧⌘D or duplicate the current URL with ⌥⌘D. Click a pane or use ⌥⌘ with the arrow keys to focus it. Its tools appear in the toolbar. Drag dividers to change the proportions. Scrolling stays inside web pages. Press Escape to cancel a drag. Use ⌥⌘A to switch between normal, fast and disabled motion. Toggle zoom with ⇧⌘Return and overview with ⌥⌘O.
 
-See [M3 sidebar and groups](docs/m3.md), [M2 pane controls and measurements](docs/m2.md) and [M1 navigation](docs/m1.md).
+Press **⌘,** for [Settings and keyboard shortcuts](docs/m4.md). See [M3 sidebar and groups](docs/m3.md), [M2 pane controls and measurements](docs/m2.md) and [M1 navigation](docs/m1.md).
 
 ## Run the M0 probe
 

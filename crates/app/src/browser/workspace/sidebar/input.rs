@@ -92,8 +92,8 @@ impl Window {
         }
         if code == 87 {
             self.ws.side.wheel -= x;
-            let steps = (self.ws.side.wheel / ROW).trunc();
-            self.ws.side.wheel -= steps * ROW;
+            let steps = (self.ws.side.wheel / self.ws.prefs.row()).trunc();
+            self.ws.side.wheel -= steps * self.ws.prefs.row();
             let offset = self
                 .ws
                 .side

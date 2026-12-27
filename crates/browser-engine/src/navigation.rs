@@ -52,6 +52,10 @@ pub struct Tile {
 }
 
 unsafe extern "C" {
+    fn ply_settings_sync(bytes: *const u8, len: usize);
+    fn ply_settings_request() -> *const std::ffi::c_char;
+    fn ply_open_settings();
+    fn ply_dark_mode() -> bool;
     fn ply_tile(id: i32) -> *mut c_void;
     fn ply_layout(handle: *mut c_void, rect: *const f32, flags: i32, radius: i32, hint: i32);
     fn ply_label(handle: *mut c_void, bytes: *const u8, n: usize, png: *const u8, len: usize);
@@ -347,6 +351,32 @@ wrap_client! {
 }
 
 impl Engine {
+    // Engine and AppKit share the main thread. The host copies snapshots
+    // synchronously and retains each returned string until the next dequeue.
+    pub fn settings_sync(&self, data: &str) {
+        // SAFETY: The host copies the valid byte slice before returning.
+        unsafe { ply_settings_sync(data.as_ptr(), data.len()) }
+    }
+    pub fn settings_request(&self) -> Option<String> {
+        // SAFETY: The host retains the NUL-terminated buffer until the next dequeue.
+        unsafe {
+            let p = ply_settings_request();
+            if p.is_null() {
+                None
+            } else {
+                Some(std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned())
+            }
+        }
+    }
+    pub fn open_settings(&self) {
+        // SAFETY: Engine runs on the AppKit main thread.
+        unsafe { ply_open_settings() }
+    }
+    pub fn dark_mode(&self) -> bool {
+        // SAFETY: Appearance is queried on the AppKit main thread.
+        unsafe { ply_dark_mode() }
+    }
+
     pub fn click_id(&self, id: usize, x: i32, y: i32) {
         if let Some(i) = self.pages.iter().position(|p| p.id == id) {
             self.click(i, x, y);
