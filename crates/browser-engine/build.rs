@@ -4,6 +4,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/downloads.m");
     println!("cargo:rerun-if-changed=src/permissions.m");
     println!("cargo:rerun-if-changed=src/shield.m");
+    println!("cargo:rerun-if-changed=src/git.m");
     cc::Build::new()
         .file("src/macos.m")
         .flag("-fobjc-arc")

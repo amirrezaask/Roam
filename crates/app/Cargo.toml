@@ -17,3 +17,5 @@ serde.workspace = true
 serde_json.workspace = true
 toml.workspace = true
 rusqlite.workspace = true
+privacy.workspace = true
+sync.workspace = true

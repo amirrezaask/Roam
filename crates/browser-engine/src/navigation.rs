@@ -686,3 +686,21 @@ mod tests {
         );
     }
 }
+
+unsafe extern "C" {
+    fn ply_git_panel(data: *const u8, len: usize, open: bool);
+    fn ply_git_request() -> *const std::ffi::c_char;
+}
+impl Engine {
+    pub fn git_panel(&self, data: &str, open: bool) {
+        // SAFETY: the main-thread sheet copies the bytes before returning.
+        unsafe { ply_git_panel(data.as_ptr(), data.len(), open) }
+    }
+    pub fn git_request(&self) -> Option<String> {
+        // SAFETY: AppKit retains the NUL-terminated request until the next poll.
+        unsafe {
+            let p = ply_git_request();
+            (!p.is_null()).then(|| std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned())
+        }
+    }
+}

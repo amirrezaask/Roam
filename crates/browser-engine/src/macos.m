@@ -948,3 +948,4 @@ void ply_check_close(void) {
 
 #include "permissions.m"
 #include "shield.m"
+#include "git.m"

@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/app", "crates/browser-engine", "crates/multiplexer", "crates/privacy"]
+members = ["crates/app", "crates/browser-engine", "crates/multiplexer", "crates/privacy", "crates/sync"]
 resolver = "3"
 
 [workspace.package]
@@ -9,6 +9,8 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
+sync = { path = "crates/sync" }
+libc = "0.2"
 privacy = { path = "crates/privacy" }
 adblock = { version = "0.14", default-features = false, features = ["embedded-domain-resolver","full-regex-handling"] }
 multiplexer = { path = "crates/multiplexer" }
@@ -42,3 +44,7 @@ assigning_clones = "warn"
 # The OSR probe converts full Retina frames inside CEF’s UI callback.
 [profile.dev.package.browser-engine]
 opt-level = 2
+
+# Keep the development binary within the macOS compact unwind table limit.
+[profile.dev.package.adblock]
+opt-level = 1

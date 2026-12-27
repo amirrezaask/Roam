@@ -163,6 +163,7 @@ impl Window {
                             .saved
                             .retain(|(g, _)| g.name != group.name);
                         self.ws.side.library.saved.push((group, links));
+                        self.ws.side.saved_groups_changed();
                         self.ws.persist();
                     }
                     5 | 6 => {

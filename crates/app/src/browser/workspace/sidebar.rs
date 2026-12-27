@@ -51,21 +51,21 @@ impl std::ops::DerefMut for Tab {
 }
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
-struct Group {
-    id: Id,
-    name: String,
-    color: usize,
-    icon: usize,
-    collapsed: bool,
+pub(super) struct Group {
+    pub(super) id: Id,
+    pub(super) name: String,
+    pub(super) color: usize,
+    pub(super) icon: usize,
+    pub(super) collapsed: bool,
 }
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
-struct Link {
-    name: String,
-    url: String,
+pub(super) struct Link {
+    pub(super) name: String,
+    pub(super) url: String,
 }
 #[derive(Clone, Default, Serialize, Deserialize)]
-struct Library {
-    saved: Vec<(Group, Vec<Link>)>,
+pub(super) struct Library {
+    pub(super) saved: Vec<(Group, Vec<Link>)>,
     pinned: Vec<(bool, Link)>,
     #[serde(default)]
     session: Option<session::Session>,
@@ -112,7 +112,8 @@ pub(super) enum Editor {
 pub(super) struct Sidebar {
     groups: Vec<Group>,
     next: Id,
-    library: Library,
+    pub(super) library: Library,
+    revision: Cell<u64>,
     path: Option<PathBuf>,
     history: Option<session::History>,
     session_synced: Option<Instant>,
@@ -151,6 +152,7 @@ impl Sidebar {
             next: 1,
             visible: library.mode == Mode::Fixed,
             library,
+            revision: Cell::new(0),
             path,
             history,
             session_synced: None,
@@ -191,7 +193,10 @@ impl Sidebar {
     pub(super) fn hover(&self) -> bool {
         self.library.mode == Mode::Hover
     }
-    fn save(&self) -> std::io::Result<()> {
+    pub(super) fn revision(&self) -> u64 {
+        self.revision.get()
+    }
+    pub(super) fn save(&self) -> std::io::Result<()> {
         if let Some(p) = &self.path {
             std::fs::create_dir_all(p.parent().unwrap())?;
             let tmp = p.with_extension(format!("{}.tmp", std::process::id()));
@@ -206,6 +211,9 @@ impl Sidebar {
             std::fs::rename(tmp, p)?;
         }
         Ok(())
+    }
+    fn saved_groups_changed(&self) {
+        self.revision.set(self.revision.get().wrapping_add(1));
     }
 }
 

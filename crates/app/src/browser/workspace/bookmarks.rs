@@ -3,6 +3,7 @@ use rusqlite::{Connection, params};
 pub(super) struct Bookmarks {
     db: Option<Connection>,
     pub pending: Option<(String, String)>,
+    revision: std::cell::Cell<u64>,
 }
 impl Bookmarks {
     pub fn new() -> Self {
@@ -22,10 +23,17 @@ impl Bookmarks {
         Self {
             db: db.filter(|db| db.execute_batch(schema).is_ok()),
             pending: None,
+            revision: std::cell::Cell::new(0),
         }
     }
-    fn connection(&self) -> rusqlite::Result<&Connection> {
+    pub(super) fn connection(&self) -> rusqlite::Result<&Connection> {
         self.db.as_ref().ok_or(rusqlite::Error::InvalidQuery)
+    }
+    pub(super) fn revision(&self) -> u64 {
+        self.revision.get()
+    }
+    pub(super) fn changed(&self) {
+        self.revision.set(self.revision.get().wrapping_add(1));
     }
     pub fn tags(&self, url: &str) -> rusqlite::Result<Option<String>> {
         use rusqlite::OptionalExtension;
@@ -50,14 +58,19 @@ impl Bookmarks {
             "INSERT OR REPLACE INTO bookmarks(url,title,tags) VALUES (?,?,?)",
             params![url, title, tags.join(", ")],
         )?;
+        self.changed();
         self.pending = None;
         Ok(())
     }
     pub fn remove(&self, url: &str) -> rusqlite::Result<bool> {
-        Ok(self
+        let removed = self
             .connection()?
             .execute("DELETE FROM bookmarks WHERE url=?", [url])?
-            > 0)
+            > 0;
+        if removed {
+            self.changed();
+        }
+        Ok(removed)
     }
     pub fn search(&self, query: &str) -> rusqlite::Result<Vec<(String, String)>> {
         let mut stmt = self

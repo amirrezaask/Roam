@@ -58,6 +58,7 @@ fn commands() -> Vec<Command> {
                 ("Command Palette", 36, "⌘K"),
                 ("Open Address", 1, "⌘L"),
                 ("Privacy", 65, "⌥⌘P"),
+                ("Git Sync", 66, ""),
                 ("Back", 2, "⌘["),
                 ("Forward", 3, "⌘]"),
                 ("Reload", 4, "⌘R"),
@@ -296,6 +297,38 @@ impl Preferences {
             .complete(&p.commands)
             .expect("valid default shortcuts");
         p
+    }
+    pub(super) fn pending_edit(&self) -> bool {
+        self.dir
+            .as_ref()
+            .is_some_and(|dir| Self::stamps(dir) != self.stamp)
+    }
+    pub(super) fn portable(&self) -> Result<[Vec<u8>; 2], String> {
+        if self.dir.is_none() || !self.error.is_empty() {
+            return Err("Check local settings before syncing".into());
+        }
+        let encode = |v: Result<String, toml::ser::Error>| {
+            v.map(String::into_bytes).map_err(|e| e.to_string())
+        };
+        Ok([
+            encode(toml::to_string_pretty(&self.look))?,
+            encode(toml::to_string_pretty(&self.keys))?,
+        ])
+    }
+    pub(super) fn install(&mut self, data: &sync::Snapshot) -> Result<(), String> {
+        let dir = self.dir.as_ref().ok_or("Settings unavailable")?;
+        let text = |i: usize| std::str::from_utf8(&data[i]).map_err(|_| "Invalid UTF-8");
+        let look: Appearance = toml::from_str(text(0)?).map_err(|_| "Invalid theme")?;
+        look.validate()?;
+        let mut keys: Keymap = toml::from_str(text(1)?).map_err(|_| "Invalid keymap")?;
+        keys.complete(&self.commands)?;
+        fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+        write(&dir.join(FILES[0]), &look)?;
+        write(&dir.join(FILES[1]), &keys)?;
+        self.look = look;
+        self.keys = keys;
+        self.checked = None;
+        Ok(())
     }
     pub fn theme(&self) -> tok::Theme {
         let mut t = tok::theme(self.dark);

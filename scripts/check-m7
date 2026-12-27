@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""Exercise real Ply settings changes with two disposable Git stores and no external remote."""
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import threading
+from local_fixture import launch
+
+
+def git(repo, *args):
+    return subprocess.check_output(
+        ["/usr/bin/git", "-C", repo, *args], text=True, stderr=subprocess.DEVNULL
+    )
+
+
+class Site(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        if self.path == "/ready":
+            self.wfile.write(b"yes" if self.ready() else b"no")
+            return
+        if self.path != "/":
+            return
+        self.wfile.write(b"""<title>Checking settings</title><script>
+            setInterval(async()=>{if(await (await fetch('/ready')).text()==='yes')
+            document.title='Ply local fixture'},200)</script>""")
+
+    def ready(self):
+        try:
+            if stage == "edit":
+                config = profile / "config.toml"
+                committed = git(remote, "show", "ply:config.toml")
+                if not config.exists():
+                    config.write_text('gap = 14\n# PRIVATE_SENTINEL\n')
+                return "gap = 14" in committed
+            return ("gap = 14" in (profile / "config.toml").read_text()
+                    and git(store, "rev-parse", "ply") == git(remote, "rev-parse", "ply"))
+        except (FileNotFoundError, subprocess.CalledProcessError):
+            return False
+
+    def log_message(self, *_):
+        pass
+
+
+subprocess.run(["scripts/ply", "--build-only"], check=True)
+exe = Path(os.getenv("CARGO_TARGET_DIR", "target")) / "debug/Ply.app/Contents/MacOS/Ply"
+with tempfile.TemporaryDirectory() as temp, HTTPServer(("127.0.0.1", 0), Site) as server:
+    root = Path(temp)
+    remote = root / "origin.git"
+    git(root, "init", "--bare", "--quiet", str(remote))
+    url = f"http://127.0.0.1:{server.server_port}/"
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    for stage in ("edit", "pull"):
+        profile = root / stage
+        profile.mkdir()
+        store = profile / "sync-1.git"
+        git(profile, "init", "--bare", "--quiet", "--initial-branch=ply", str(store))
+        if stage == "pull":
+            git(store, "fetch", str(remote), "ply")
+            git(store, "update-ref", "refs/heads/ply", "FETCH_HEAD^")
+        (profile / "git.json").write_text(json.dumps(
+            {"store": 1, "remote": str(remote), "auto": stage == "edit"}))
+        (profile / "cookies").write_text("PRIVATE_SENTINEL")
+        (profile / "startup.toml").write_text("restore = false\n# PRIVATE_SENTINEL\n")
+        launch(exe, profile, url, url)
+    assert git(remote, "rev-list", "--count", "ply").strip() == "2"
+    for rev in git(remote, "rev-list", "ply").splitlines():
+        files = git(remote, "ls-tree", "--name-only", rev).splitlines()
+        assert files == ["config.toml", "filters.json", "keybindings.toml", "library.json"]
+        for name in files:
+            text = git(remote, "show", f"{rev}:{name}")
+            assert "PRIVATE_SENTINEL" not in text and url not in text
+    server.shutdown()
+print("M7 verified automatic commits, push, startup pull and committed contents")

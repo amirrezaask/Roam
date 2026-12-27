@@ -1,4 +1,6 @@
 mod bookmarks;
+mod git;
+mod portable;
 mod sidebar;
 use super::*;
 use browser_engine::{Input, Tile};
@@ -60,6 +62,7 @@ pub(super) struct Workspace {
     radius: i32,
     side: Sidebar,
     bookmarks: bookmarks::Bookmarks,
+    git: git::Client,
     area: Cell<Rect>,
     drag: Option<Drag>,
     hint: Option<(Id, i32)>,
@@ -98,6 +101,7 @@ impl Workspace {
             radius: setting("PLY_RADIUS", 10., 0., 24.) as i32,
             side: Sidebar::new(),
             bookmarks: bookmarks::Bookmarks::new(),
+            git: git::Client::new(),
             area: Cell::new(Rect::default()),
             drag: None,
             hint: None,
@@ -345,6 +349,7 @@ impl Window {
         let area = self.ws.area.get();
         let n = self.ws.tabs.len();
         match code {
+            66 => return self.ws.git.show(&self.engine),
             65 => return self.engine.privacy(id),
             57..=64 => return self.library_command(code, tx),
             33..=38 => return self.sidebar_command(code, tx),
@@ -428,7 +433,9 @@ impl Window {
     }
     pub(super) fn preferences(&mut self) -> bool {
         let inspector = self.focused_kind() == PaneKind::Inspector;
-        if !self.ws.prefs.poll(&self.engine, inspector) {
+        let changed = self.ws.prefs.poll(&self.engine, inspector);
+        self.ws.poll_git(&self.engine, changed);
+        if !changed {
             return false;
         }
         let a = &self.ws.prefs.look;

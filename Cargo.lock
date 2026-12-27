@@ -874,10 +874,12 @@ version = "0.1.0"
 dependencies = [
  "browser-engine",
  "multiplexer",
+ "privacy",
  "rune",
  "rusqlite",
  "serde",
  "serde_json",
+ "sync",
  "toml",
  "url",
 ]
@@ -1990,6 +1992,16 @@ dependencies = [
  "proc-macro2",
  "quote",
  "unicode-ident",
+]
+
+[[package]]
+name = "sync"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "url",
 ]
 
 [[package]]

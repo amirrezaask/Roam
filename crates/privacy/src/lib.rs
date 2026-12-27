@@ -11,6 +11,43 @@ use std::{
 use url::Url;
 
 const BASE: &str = include_str!("default.txt");
+// Only these public presets may cross the Git boundary. Custom sources can
+// contain credentials in any URL component, including the host or path.
+const PORTABLE_LISTS: [&str; 2] = [
+    "https://easylist.to/easylist/easylist.txt",
+    "https://easylist.to/easylist/easyprivacy.txt",
+];
+const MAX_PORTABLE_BYTES: usize = 4096;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PortableFilters {
+    version: u8,
+    lists: Vec<String>,
+}
+
+impl PortableFilters {
+    fn parse(bytes: &[u8]) -> Result<Self, String> {
+        if bytes.len() > MAX_PORTABLE_BYTES {
+            return Err("Portable filter settings exceed the size limit".into());
+        }
+        let filters: Self = serde_json::from_slice(bytes)
+            .map_err(|_| "Invalid portable filter settings".to_owned())?;
+        if filters.version != 1
+            || !valid_sources(&filters.lists)
+            || filters.lists.iter().enumerate().any(|(index, source)| {
+                !is_portable(source) || filters.lists[..index].contains(source)
+            })
+        {
+            return Err("Invalid portable filter settings".into());
+        }
+        Ok(filters)
+    }
+}
+
+fn is_portable(source: &str) -> bool {
+    PORTABLE_LISTS.contains(&source)
+}
 #[derive(Default, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Exceptions {
@@ -215,16 +252,59 @@ impl Guard {
         if !valid_sources(&change.lists) {
             return Err("Use up to eight HTTPS URLs or absolute file paths".into());
         }
-        let mut config = self.state.read().unwrap().config.clone();
-        if !change.host.is_empty() {
-            if change.exceptions == Exceptions::default() {
-                config.sites.remove(&change.host);
-            } else {
-                config.sites.insert(change.host, change.exceptions);
+        self.update_config(change.force, |config| {
+            if !change.host.is_empty() {
+                if change.exceptions == Exceptions::default() {
+                    config.sites.remove(&change.host);
+                } else {
+                    config.sites.insert(change.host, change.exceptions);
+                }
             }
+            config.lists = change.lists;
+        })
+    }
+
+    /// Process-local revision of the selected lists, including private sources.
+    pub fn filter_revision(&self) -> u64 {
+        self.state.read().unwrap().generation
+    }
+
+    /// Export only known public presets. Site exceptions and custom sources stay local.
+    pub fn export_filters(&self) -> Result<Vec<u8>, String> {
+        let state = self.state.read().unwrap();
+        let filters = PortableFilters {
+            version: 1,
+            lists: PORTABLE_LISTS
+                .iter()
+                .filter(|source| state.config.lists.iter().any(|list| list == **source))
+                .map(|source| (*source).to_owned())
+                .collect(),
+        };
+        serde_json::to_vec(&filters).map_err(|e| e.to_string())
+    }
+
+    /// Validate a portable file without changing local settings.
+    pub fn validate_filters(bytes: &[u8]) -> Result<(), String> {
+        PortableFilters::parse(bytes).map(|_| ())
+    }
+
+    /// Replace public presets while retaining local sources and site exceptions.
+    pub fn import_filters(&self, bytes: &[u8]) -> Result<(), String> {
+        let filters = PortableFilters::parse(bytes)?;
+        self.update_config(false, |config| {
+            config.lists.retain(|source| !is_portable(source));
+            config.lists.extend(filters.lists);
+        })
+    }
+
+    fn update_config(&self, force: bool, update: impl FnOnce(&mut Config)) -> Result<(), String> {
+        let mut state = self.state.write().unwrap();
+        let mut config = state.config.clone();
+        update(&mut config);
+        if !valid_sources(&config.lists) {
+            return Err("Use up to eight HTTPS URLs or absolute file paths".into());
         }
-        let changed = config.lists != change.lists;
-        config.lists = change.lists;
+        let changed = config.lists != state.config.lists;
         if let Some(dir) = &self.dir {
             let save = || -> std::io::Result<()> {
                 std::fs::create_dir_all(dir)?;
@@ -234,7 +314,6 @@ impl Guard {
             };
             save().map_err(|e| e.to_string())?;
         }
-        let mut state = self.state.write().unwrap();
         state.config = config;
         if changed {
             state.generation += 1;
@@ -244,7 +323,7 @@ impl Guard {
             }
         }
         drop(state);
-        if changed || change.force {
+        if changed || force {
             self.update.lock().unwrap().force = true;
         }
         Ok(())
@@ -297,6 +376,112 @@ impl Guard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn set_filters(g: &Guard, sources: &[&str]) {
+        g.apply(
+            &serde_json::json!({
+                "host": "private-sentinel.example",
+                "exceptions": {"ads": true, "cookies": true, "http": true},
+                "lists": sources,
+                "force": false
+            })
+            .to_string(),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn portable_filters_exclude_private_data_and_preserve_local_settings() {
+        let g = Guard::new(None);
+        let private = [
+            "/private/sentinel-list.txt",
+            "https://example.org/list?token=sentinel-secret",
+            "https://sentinel-secret.example/list",
+            "https://example.org/sentinel-secret/list",
+        ];
+        set_filters(
+            &g,
+            &[
+                PORTABLE_LISTS[0],
+                private[0],
+                private[1],
+                private[2],
+                private[3],
+            ],
+        );
+        let revision = g.filter_revision();
+        let exported = g.export_filters().unwrap();
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&exported).unwrap(),
+            serde_json::json!({"version": 1, "lists": [PORTABLE_LISTS[0]]})
+        );
+        assert!(!String::from_utf8_lossy(&exported).contains("sentinel"));
+        assert!(Guard::validate_filters(&exported).is_ok());
+
+        let imported = serde_json::to_vec(&serde_json::json!({
+            "version": 1, "lists": [PORTABLE_LISTS[1]]
+        }))
+        .unwrap();
+        g.import_filters(&imported).unwrap();
+        assert!(g.filter_revision() > revision);
+        let state = g.state.read().unwrap();
+        assert!(state.config.sites["private-sentinel.example"].ads);
+        for source in private {
+            assert!(state.config.lists.iter().any(|list| list == source));
+        }
+        assert!(
+            !state
+                .config
+                .lists
+                .iter()
+                .any(|list| list == PORTABLE_LISTS[0])
+        );
+        drop(state);
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&g.export_filters().unwrap()).unwrap(),
+            serde_json::from_slice::<serde_json::Value>(&imported).unwrap()
+        );
+    }
+
+    #[test]
+    fn invalid_portable_filters_do_not_mutate_settings() {
+        let g = Guard::new(None);
+        set_filters(&g, &[PORTABLE_LISTS[0], "/private/sentinel"]);
+        let before = g.export_filters().unwrap();
+        let revision = g.filter_revision();
+        let invalid = [
+            r#"{"version":2,"lists":[]}"#.to_owned(),
+            r#"{"version":1,"lists":["/private/sentinel"]}"#.to_owned(),
+            r#"{"version":1,"lists":["https://example.org/list?token=sentinel"]}"#.to_owned(),
+            r#"{"version":1,"lists":[],"token":"sentinel"}"#.to_owned(),
+            serde_json::json!({"version": 1, "lists": [PORTABLE_LISTS[0], PORTABLE_LISTS[0]]})
+                .to_string(),
+            " ".repeat(MAX_PORTABLE_BYTES + 1),
+        ];
+        for raw in invalid {
+            assert!(Guard::validate_filters(raw.as_bytes()).is_err());
+            assert!(g.import_filters(raw.as_bytes()).is_err());
+            assert_eq!(g.export_filters().unwrap(), before);
+            assert_eq!(g.filter_revision(), revision);
+        }
+    }
+
+    #[test]
+    fn import_does_not_discard_private_sources_to_fit_limit() {
+        let g = Guard::new(None);
+        let sources: Vec<String> = (0..8).map(|i| format!("/private/source-{i}")).collect();
+        let sources: Vec<&str> = sources.iter().map(String::as_str).collect();
+        set_filters(&g, &sources);
+        let revision = g.filter_revision();
+        let bytes =
+            serde_json::to_vec(&serde_json::json!({"version": 1, "lists": [PORTABLE_LISTS[0]]}))
+                .unwrap();
+        assert!(Guard::validate_filters(&bytes).is_ok());
+        assert!(g.import_filters(&bytes).is_err());
+        assert_eq!(g.filter_revision(), revision);
+        assert_eq!(g.state.read().unwrap().config.lists.len(), 8);
+    }
+
     #[test]
     fn scoped_exceptions() {
         let g = Guard::new(None);
