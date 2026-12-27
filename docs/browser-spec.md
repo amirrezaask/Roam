@@ -34,7 +34,7 @@ Aim for Rex-style keyboard-driven tiling, including multi-pane layouts, directio
 - ⌘W closes the focused pane. Its sibling expands to fill the gap. Closing the last pane closes the tab.
 
 ## Layout and interaction
-- Use a manually arranged, unbounded horizontal sequence of columns. Stack panes vertically within each column. This supersedes arbitrary recursive splits. No automatic layout presets.
+- Use manually arranged columns that always fit the available window width. Stack panes vertically within each column. This supersedes arbitrary recursive splits. No automatic layout presets.
 - Support swap, move, rotate, equalize, zoom, extract to tab, merge from tab, detach to window, duplicate URL and undo pane close. Zoom fills the content area and hides siblings until restored.
 - Resize by dragging dividers or using incremental keyboard commands. Double-click a divider to equalize.
 - Drag a header onto a pane to split or swap, onto a sidebar tab to merge, into empty sidebar space to create a tab, or outside the window to create a window.
@@ -50,7 +50,7 @@ Aim for Rex-style keyboard-driven tiling, including multi-pane layouts, directio
 - Default bindings are ⌘T new tab palette, ⌘L edit focused URL, ⌘K commands, ⌘⇧T restore closed tab or pane, ⌘D split right, ⌘⇧D split down, ⌘⇧Enter toggle zoom, ⌘W close focused pane, ⌘⇧W close tab and ⌘S toggle sidebar.
 
 ## Canvas and shortcuts
-- Give new columns a fixed, user-configurable width. Smoothly center an offscreen pane when focused, respecting animation settings. Scroll the canvas with ⌥ + two-finger scrolling. Wrap directional focus at boundaries. Provide a Mission Control-style overview of every pane in the active tab. Keep offscreen panes fully active without application-imposed suspension. Measure resource costs and verify CEF behavior. Restore the exact layout and previous focused pane when switching back to a tab.
+- Distribute available space proportionally across columns and within each stack. Allow arbitrarily small splits. Preserve manual proportions on window resize. Keep all tiles in view and send scrolling directly to the page. Wrap directional focus at boundaries. Provide a Mission Control-style overview of every pane in the active tab. Keep inactive panes fully active without application-imposed suspension. Measure resource costs and verify CEF behavior. Restore the exact layout and previous focused pane when switching back to a tab.
 - Shortcut settings support recording by pressing keys, search by command or chord, conflict detection and resolution, multiple bindings per command, resets by command or category and full reset, keymap import and export, and context-specific bindings. Display shortcuts in palette results.
 
 ## Privacy and blocking
@@ -65,7 +65,7 @@ Let the user connect a Git repository and automatically commit every settings ch
 Follow Rex for typography, spacing, materials and animation. Provide a dedicated native-style Settings window backed by TOML. Support system, light and dark modes, accents, custom color schemes, fonts and sizes, sidebar blur and transparency, density, pane geometry, motion speed and theme import/export.
 
 ## Performance and delivery
-Prioritize input latency, display-rate motion and scrolling, fast tab and pane changes, startup, memory, battery and bundle size in that order. Offer optional timed suspension for inactive tabs only. Keep offscreen panes of the active tab running.
+Prioritize input latency, display-rate motion and scrolling, fast tab and pane changes, startup, memory, battery and bundle size in that order. Offer optional timed suspension for inactive tabs only. Keep inactive panes of the active tab running.
 Distribute a DMG via GitHub Releases. Use MIT for original code and retain third-party licenses and notices. Target Apple Silicon only on macOS 26 Tahoe or later. Updates are manual. No updater or update notifications in the initial release.
 
 ## Third-party Wasm extensions — deferred entirely

@@ -1,7 +1,11 @@
 use super::*;
 use browser_engine::{Input, Tile};
 use multiplexer::{Canvas, Direction::*, Id, Rect};
-use std::{cell::Cell, collections::BTreeMap, time::Instant};
+use std::{cell::Cell, collections::BTreeMap};
+
+fn fits_header(r: Rect) -> bool {
+    r.w >= 132. && r.h >= 48.
+}
 
 #[derive(Clone, Copy)]
 enum Drag {
@@ -16,16 +20,12 @@ pub(super) struct Workspace {
     closed: Vec<String>,
     floating: Vec<Id>,
     pages: BTreeMap<Id, Navigation>,
-    width: f32,
     gap: f32,
     radius: i32,
     rail: bool,
     area: Cell<Rect>,
-    last_width: f32,
     drag: Option<Drag>,
     hint: Option<(Id, i32)>,
-    motion: usize,
-    last: Instant,
 }
 
 fn setting(name: &str, default: f32, min: f32, max: f32) -> f32 {
@@ -44,28 +44,19 @@ fn domain(nav: &Navigation) -> String {
 }
 impl Workspace {
     pub(super) fn new() -> Self {
-        let width = setting("PLY_WIDTH", 578., 240., 2400.);
         Self {
-            tabs: vec![Canvas::new(0, width)],
+            tabs: vec![Canvas::new(0)],
             active: 0,
             next: 1,
             closed: vec![],
             floating: vec![],
             pages: BTreeMap::from([(0, Navigation::default())]),
-            width,
             gap: setting("PLY_GAP", 8., 4., 24.),
             radius: setting("PLY_RADIUS", 10., 0., 24.) as i32,
             rail: false,
             area: Cell::new(Rect::default()),
-            last_width: 0.,
             drag: None,
             hint: None,
-            motion: match std::env::var("PLY_MOTION").as_deref() {
-                Ok("fast") => 1,
-                Ok("off") => 2,
-                _ => 0,
-            },
-            last: Instant::now(),
         }
     }
     fn tab(&self) -> &Canvas {
@@ -76,11 +67,6 @@ impl Workspace {
     }
     pub(super) fn id(&self) -> Id {
         self.tab().focused()
-    }
-    fn reveal(&mut self) {
-        let w = self.area.get().w;
-        let g = self.gap;
-        self.tab_mut().reveal(w, g);
     }
     fn remove(&mut self, id: Id) -> bool {
         if self.tab_mut().remove(id) {
@@ -96,7 +82,7 @@ impl Workspace {
     fn extract(&mut self) {
         let id = self.id();
         if self.tab_mut().remove(id) {
-            self.tabs.push(Canvas::new(id, self.width));
+            self.tabs.push(Canvas::new(id));
             self.active = self.tabs.len() - 1;
             self.rail = true;
         }
@@ -112,27 +98,11 @@ impl Workspace {
         self.active = to - usize::from(old < to && n != self.tabs.len());
         self.tab_mut().insert(id, Right);
     }
-    fn tick(&mut self) -> bool {
-        let now = Instant::now();
-        let dt = (now - self.last).as_secs_f32();
-        self.last = now;
-        let w = self.area.get().w;
-        if w != self.last_width {
-            self.last_width = w;
-            self.reveal();
-        }
-        let factor = match self.motion {
-            0 => 1. - (-17. * dt).exp(),
-            1 => 1. - (-35. * dt).exp(),
-            _ => 1.,
-        };
-        self.tab_mut().tick(factor)
-    }
 }
 
 impl Window {
     pub(super) fn update_pages(&mut self, tx: &mut Tx) -> bool {
-        let mut dirty = self.ws.tick();
+        let mut dirty = false;
         for (&id, old) in &mut self.ws.pages {
             if let Some(nav) = self
                 .engine
@@ -166,10 +136,7 @@ impl Window {
         }
         dirty
     }
-    fn select(&mut self, tx: &mut Tx, reveal: bool) {
-        if reveal {
-            self.ws.reveal();
-        }
+    fn select(&mut self, tx: &mut Tx) {
         let id = self.ws.id();
         self.nav.clone_from(&self.ws.pages[&id]);
         self.restore();
@@ -186,7 +153,7 @@ impl Window {
         self.ws
             .tab_mut()
             .insert(id, if down { Down } else { Right });
-        self.select(tx, true);
+        self.select(tx);
         if url.is_empty() || url == HOME {
             self.perform(Action::Address, tx);
         } else {
@@ -201,7 +168,7 @@ impl Window {
         }
         self.ws.closed.push(self.ws.pages.remove(&id).unwrap().url);
         self.engine.close_page(id);
-        self.select(tx, true);
+        self.select(tx);
         true
     }
     fn detach(&mut self) {
@@ -243,13 +210,9 @@ impl Window {
             22 => self.ws.extract(),
             23 if n > 1 => self.ws.transfer((self.ws.active + n - 1) % n),
             24 => self.detach(),
-            25 => {
-                self.ws.motion = (self.ws.motion + 1) % 3;
-                return;
-            }
             26 | 27 => {
                 self.ws.active = (self.ws.active + if code == 26 { n - 1 } else { 1 }) % n;
-                self.select(tx, false);
+                self.select(tx);
                 return;
             }
             28 => {
@@ -267,6 +230,7 @@ impl Window {
             }
             30 => tx.quit(),
             40..=55 => {
+                let gap = self.ws.gap;
                 let dir = [Left, Right, Down, Up][code as usize % 4];
                 let tab = self.ws.tab_mut();
                 let to = tab.neighbor(dir);
@@ -281,13 +245,13 @@ impl Window {
                             Up => (0., -32.),
                             Down => (0., 32.),
                         };
-                        tab.resize(id, dx, dy, area.h);
+                        tab.resize(id, dx, dy, area, gap);
                     }
                 }
             }
             _ => return,
         }
-        self.select(tx, true);
+        self.select(tx);
     }
     pub(super) fn input(&mut self, event: Input, tx: &mut Tx) -> bool {
         let Input { code, x, y } = event;
@@ -311,13 +275,7 @@ impl Window {
                 self.ws.floating.remove(i);
                 self.engine.float(id, false);
                 self.ws.tab_mut().insert(id, Right);
-                self.select(tx, true);
-            }
-            return true;
-        }
-        if code == 85 {
-            if !self.ws.tab().zoom && !self.ws.tab().overview {
-                self.ws.tab_mut().scroll(x, a.w, g);
+                self.select(tx);
             }
             return true;
         }
@@ -342,7 +300,7 @@ impl Window {
                     && to != id
                 {
                     self.ws.tab_mut().focus(to);
-                    self.select(tx, false);
+                    self.select(tx);
                     return true;
                 }
                 return false;
@@ -353,7 +311,7 @@ impl Window {
                     let i = ((y - a.y) / 42.) as usize;
                     if i < self.ws.tabs.len() {
                         self.ws.active = i;
-                        self.select(tx, false);
+                        self.select(tx);
                     }
                     return true;
                 }
@@ -361,9 +319,10 @@ impl Window {
                     let grid = self.ws.tab().overview;
                     self.ws.tab_mut().focus(to);
                     self.ws.tab_mut().overview = false;
-                    self.select(tx, grid);
+                    self.select(tx);
                     if !grid
                         && (rects.len() > 1 || (self.ws.tabs.len() > 1 && !self.ws.tab().zoom))
+                        && fits_header(r)
                         && y < r.y + 31.
                     {
                         let right = r.x + r.w - x;
@@ -379,10 +338,16 @@ impl Window {
                     }
                 } else {
                     for (to, r) in rects {
-                        let vertical =
-                            x >= r.x + r.w && x <= r.x + r.w + g && y >= r.y && y <= r.y + r.h;
-                        let horizontal =
-                            y >= r.y + r.h && y <= r.y + r.h + g && x >= r.x && x <= r.x + r.w;
+                        let vertical = r.x + r.w < a.x + a.w - g - 0.1
+                            && x >= r.x + r.w
+                            && x <= r.x + r.w + g
+                            && y >= r.y
+                            && y <= r.y + r.h;
+                        let horizontal = r.y + r.h < a.y + a.h - g - 0.1
+                            && y >= r.y + r.h
+                            && y <= r.y + r.h + g
+                            && x >= r.x
+                            && x <= r.x + r.w;
                         if vertical || horizontal {
                             if code == 82 {
                                 self.command(20, tx);
@@ -403,7 +368,8 @@ impl Window {
                             to,
                             if vertical { x - px } else { 0. },
                             if vertical { 0. } else { y - py },
-                            a.h,
+                            a,
+                            g,
                         );
                         if code == 83 {
                             self.ws.drag = Some(Drag::Divider(to, vertical, x, y));
@@ -439,7 +405,7 @@ impl Window {
                             } else if let Some((to, r)) = hit {
                                 self.ws.tab_mut().place(to, r.edge(x, y));
                             }
-                            self.select(tx, true);
+                            self.select(tx);
                         }
                     }
                     _ => {}
@@ -502,7 +468,7 @@ impl Window {
                     hidden: pos.is_none() || (!header && blank),
                     blank,
                     overview: tab.overview,
-                    header,
+                    header: header && fits_header(r),
                     radius: ws.radius,
                     hint: ws.hint.filter(|(to, _)| *to == id).map_or(0, |(_, k)| k),
                 },

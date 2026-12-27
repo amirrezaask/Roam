@@ -275,7 +275,7 @@ void ply_layout(void *handle, const float *r, int flags, int radius, int hint) {
     }
     tile.hidden = NO;
     BOOL selected = flags & 2, blank = flags & 4, grid = flags & 8, header = flags & 16;
-    CGFloat w = round(r[2]), h = round(r[3]);
+    CGFloat w = round(r[0]+r[2])-round(r[0]), h = round(r[1]+r[3])-round(r[1]);
     CGFloat y =
         tile.superview.isFlipped ? round(r[1]) : root().bounds.size.height - round(r[1]) - h;
     NSRect frame = NSMakeRect(round(r[0]) - canvas.frame.origin.x, y, w, h);
@@ -336,8 +336,7 @@ void ply_monitor(void) {
     __block NSPoint pointer = NSEvent.mouseLocation;
     shell.window.acceptsMouseMovedEvents = YES;
     NSEventMask mask = NSEventMaskKeyDown | NSEventMaskLeftMouseDown | NSEventMaskMouseMoved |
-                       NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp |
-                       NSEventMaskScrollWheel;
+                       NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp;
     NSEvent * (^handler)(NSEvent *) = ^NSEvent *(NSEvent *event) {
       NSView *view = shell;
       if (!view || event.window != view.window)
@@ -345,14 +344,6 @@ void ply_monitor(void) {
       NSEventModifierFlags mods =
           event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagShift |
                                  NSEventModifierFlagControl | NSEventModifierFlagOption);
-      if (event.type == NSEventTypeScrollWheel) {
-          if (!(mods & NSEventModifierFlagOption))
-              return event;
-          CGFloat dx = event.scrollingDeltaX, dy = event.scrollingDeltaY;
-          emit(85, -(fabs(dx) > fabs(dy) ? dx : dy) * (event.hasPreciseScrollingDeltas ? 1 : 24),
-               0);
-          return nil;
-      }
       if (event.type != NSEventTypeKeyDown) {
           NSPoint p = [view convertPoint:event.locationInWindow fromView:nil];
           CGFloat y = view.isFlipped ? p.y : view.bounds.size.height - p.y;
@@ -402,7 +393,6 @@ void ply_monitor(void) {
               @"t" : @22,
               @"m" : @23,
               @"n" : @24,
-              @"a" : @25,
               @"[" : @26,
               @"]" : @27
           }[key];

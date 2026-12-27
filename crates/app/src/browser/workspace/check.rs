@@ -1,5 +1,6 @@
 //! Only enabled by the loopback integration fixture in scripts/check-m2.
 use super::*;
+use std::time::Instant;
 
 pub(crate) struct Check {
     url: String,
@@ -27,8 +28,6 @@ impl Check {
         let send = |s: &mut Window, tx: &mut Tx, code, x, y| {
             s.input(Input { code, x, y }, tx);
         };
-        // Freeze at a known offset before testing hit regions in window points.
-        s.ws.tab_mut().tick(1.);
         let tiles = s.ws.tab().layout(area, gap);
         let a = tiles[0].1;
         let b = tiles[1].1;
@@ -58,9 +57,6 @@ impl Check {
         assert_eq!(s.ws.tab().neighbor(Up), 0);
         s.command(45, tx);
         assert_eq!(s.ws.id(), 1);
-        for _ in 0..3 {
-            s.command(25, tx);
-        }
     }
     pub(crate) fn run(&mut self, s: &mut Window, tx: &mut Tx) -> bool {
         if Instant::now() < self.after {
@@ -88,8 +84,14 @@ impl Check {
             }
             3 => {
                 let area = s.ws.area.get();
-                let (_, r) = s.ws.tab().layout(area, s.ws.gap)[0];
-                assert!(r.x + r.w <= area.x, "first pane should be fully offscreen");
+                let tiles = s.ws.tab().layout(area, s.ws.gap);
+                assert_eq!(tiles.len(), 4);
+                for (_, r) in &tiles {
+                    assert!(r.x >= area.x && r.x + r.w <= area.x + area.w);
+                    assert!(r.y >= area.y && r.y + r.h <= area.y + area.h);
+                }
+                let last = tiles.last().unwrap().1;
+                assert!((area.x + area.w - last.x - last.w - s.ws.gap).abs() < 0.01);
                 self.count = count;
             }
             4 => {
@@ -100,7 +102,7 @@ impl Check {
                     return false;
                 }
                 println!("{result}");
-                eprintln!("Offscreen timer progressed {} ticks", count - self.count);
+                eprintln!("Sibling timer progressed {} ticks", count - self.count);
                 s.command(41, tx);
                 assert_eq!(s.ws.id(), 0);
             }
@@ -140,7 +142,7 @@ impl Check {
                 assert_eq!(s.ws.tabs.len(), 1);
                 assert!(s.ws.floating.is_empty());
                 println!(
-                    "M2 verified live form and scroll state, offscreen timer, layout and lifecycle"
+                    "M2 verified live form and scroll state, visible tiles and sibling timer, layout and lifecycle"
                 );
                 tx.quit();
             }

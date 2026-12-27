@@ -1,4 +1,4 @@
 #!/bin/bash
 set -euo pipefail
-export PLY_CHECK_M2=1 PLY_WIDTH=680 PLY_MOTION=normal
+export PLY_CHECK_M2=1
 exec "$(dirname "$0")/check-m1"

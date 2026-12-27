@@ -8,7 +8,7 @@ Each milestone ends with a working demonstration and regression checks. The HTML
 | --- | --- |
 | M0 · Integration | Run a packaged Apple Silicon test app on macOS 26. Prove the checks below and record the rendering decision before building the full UI. |
 | M1 · Browser | Open a URL in one live Chromium pane. Verify redirects, back, forward, reload, keyboard input, clipboard, errors and standard DevTools. |
-| M2 · Multiplexer | Create columns and vertical stacks. Exercise every layout operation, wraparound focus, motion controls, pointer focus, zoom, drag targets and overview. Confirm that page state survives moves and offscreen activity. |
+| M2 · Multiplexer | Create columns and vertical stacks. Exercise every layout operation, wraparound focus, proportional sizing, pointer focus, zoom, drag targets and overview. Confirm that page state survives moves and window resizes. |
 | M3 · Browser shell | Demonstrate all sidebar modes, groups, custom tab labels, tab switching, palette prefixes, duplicate URL handling and same-site versus external link behavior. |
 | M4 · Preferences | Change a theme and record conflicting shortcuts in the dedicated Settings window. Verify resets, keymap transfer, TOML reload and recovery from invalid input. |
 | M5 · Local data | Verify fresh startup, optional restore, tagged bookmarks, saved groups, private windows and downloads through both the popover and manager. Prove that private activity leaves no normal session records. |

@@ -1,6 +1,6 @@
 # Ply
 
-Ply is a keyboard-first browser for Apple Silicon Macs running macOS 26 or later. Each tab owns a horizontally scrolling canvas of columns with vertically stacked panes.
+Ply is a keyboard-first browser for Apple Silicon Macs running macOS 26 or later. Each tab owns a window-filling layout of columns with vertically stacked panes.
 
 ## Design
 
@@ -24,7 +24,7 @@ Press ⌘L to enter a web address or Google search. Return opens it and Escape c
 
 **Use test data only.** Sessions are temporary and use Chromium’s mock Keychain to avoid password prompts. Avoid signing in or entering real secrets. Ply leaves macOS Keychain settings alone.
 
-Split right with ⌘D, stack below with ⇧⌘D or duplicate the current URL with ⌥⌘D. Use ⌥⌘ with the arrow keys to focus a pane. Hold Option while scrolling to pan the canvas. Toggle zoom with ⇧⌘Return and overview with ⌥⌘O.
+Split right with ⌘D, stack below with ⇧⌘D or duplicate the current URL with ⌥⌘D. Use ⌥⌘ with the arrow keys to focus a pane. Drag dividers to change the proportions. Scrolling stays inside web pages. Toggle zoom with ⇧⌘Return and overview with ⌥⌘O.
 
 See [M2 pane controls and measurements](docs/m2.md) and [M1 navigation](docs/m1.md).
 
