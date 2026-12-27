@@ -397,6 +397,10 @@ static PlySettings *prefs;
              @[
                  @"remember", @"Keep website logins between launches",
                  @"Uses macOS Keychain after restarting Ply. Rebuilds may prompt again."
+             ],
+             @[
+                 @"suspend", @"Suspend inactive tabs after 15 minutes",
+                 @"Pauses page timers until you return. All panes in your active tab stay live."
              ]
          ]) {
         NSButton *toggle = [NSButton checkboxWithTitle:row[1]

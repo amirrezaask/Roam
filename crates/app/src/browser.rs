@@ -127,6 +127,7 @@ fn poll(s: &mut Window, _: f64, tx: &mut Tx) -> bool {
     let mut dirty = s.preferences();
     dirty |= s.update_pages(tx);
     if s.last_tick.elapsed() >= Duration::from_millis(300) {
+        s.lifecycle(std::time::Instant::now());
         s.local_tick(s.ws.prefs.startup.restore, false);
         s.last_tick = std::time::Instant::now();
     }
@@ -367,6 +368,8 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         root = root.child(
             text(reason)
                 .key("error")
+                .role("alert")
+                .label(reason.to_owned())
                 .transition(rune::Transition::opacity())
                 .transition_motion(ease(d), ease(d * 0.5))
                 .color(tok::accent(3, true))

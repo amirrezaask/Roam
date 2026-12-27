@@ -1,0 +1,279 @@
+#!/usr/bin/env python3
+"""Generate release notices from the locked Apple Silicon dependency graph."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parent.parent
+SUPPLEMENTS = ROOT / "scripts/licenses"
+PLATFORM = "aarch64-apple-darwin"
+
+# Version and source revision prevent applying old license evidence to new code.
+OVERRIDES = {
+    ("cef", "158.1.1+158.0.7"): (
+        "6c4b3df07387a600a2dc77e0a8cf2f4c87cdcb46", ("cef-rs-MIT.txt",), False),
+    ("cef-dll-sys", "158.1.1+158.0.7"): (
+        "6c4b3df07387a600a2dc77e0a8cf2f4c87cdcb46", ("cef-rs-MIT.txt",), False),
+    ("flatbuffers", "25.12.19"): (
+        "7e163021e59cca4f8e1e35a7c828b5c6b7915953", ("flatbuffers-Apache-2.0.txt",), False),
+    ("objc2", "0.6.5"): (
+        "d7d2fa23ceaa5e6096c923b081040e5d81b3b9df", ("objc2-LICENSE.md", "MIT-SPDX.txt"), True),
+    ("objc2-encode", "4.1.0"): (
+        "8d214f5477365ffcbcbb7de058c86ed9a518efb7", ("objc2-LICENSE.md", "MIT-SPDX.txt"), True),
+    ("seahash", "4.1.0"): (
+        "94b632aeac099031c373599313d5b5f0acbbaec0", ("MIT-SPDX.txt",), True),
+}
+HASHES = {
+    "cef-rs-MIT.txt": "968a067d2458015543add393bbde51ef3f330ea122cf7b3380ea62e5a8945aee",
+    "flatbuffers-Apache-2.0.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "objc2-LICENSE.md": "7f976f7e9cb2d87df7230606feb932c3f21ac0e664045a775b600046ff850c54",
+    "MIT-SPDX.txt": "9645fb6e878aebd5e959be648a71973a108d4aa0d18eee478d0579066ad99958",
+    "BSD-3-Clause-SPDX.txt": "801b4bb590b85704aeea2d1b3933ce3ef9a106874f4395623f4f7661b08b00b0",
+}
+LICENSE_NAME = re.compile(
+    r"(^|[-_])(licen[cs]e|copying|copyright|notice|unlicense|ofl|third[-_ ]?party[-_ ]?notices)"
+    r"($|[._ -])", re.I)
+SKIP_DIRS = {".git", "target", "tests", "test", "examples", "benches", "benchmarks"}
+
+
+def read_text(path):
+    if not path.is_file():
+        raise ValueError(f"missing file: {path}")
+    data = path.read_text(encoding="utf-8")
+    if not data.strip():
+        raise ValueError(f"empty file: {path}")
+    return data
+
+
+def supplement(name):
+    path = SUPPLEMENTS / name
+    data = read_text(path)
+    if hashlib.sha256(path.read_bytes()).hexdigest() != HASHES[name]:
+        raise ValueError(f"supplement hash mismatch: {name}")
+    return data
+
+
+def package_files(directory):
+    result = []
+    for base, dirs, files in os.walk(directory, followlinks=False):
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
+        for name in sorted(files):
+            if LICENSE_NAME.search(name) and not name.lower().endswith((".rs", ".toml", ".json")):
+                path = Path(base) / name
+                result.append((str(path.relative_to(directory)), read_text(path)))
+    return result
+
+
+def git_root(directory):
+    for path in (directory, *directory.parents):
+        if (path / ".git").exists():
+            return path
+    raise ValueError(f"cannot locate Git checkout for {directory}")
+
+
+def license_kinds(text):
+    """Recognize full license terms, so a link or declaration alone cannot pass."""
+    text = " ".join(text.lower().split())
+    found = set()
+    for name, needles in {
+        "MIT": ("permission is hereby granted, free of charge", "the software is provided"),
+        "Apache-2.0": ("apache license", "version 2.0", "limitations under the license"),
+        "MPL-2.0": ("mozilla public license", "2.0", "covered software"),
+        "Unicode-3.0": ("unicode", "permission", "copyright"),
+        "OFL-1.1": ("open font license", "1.1", "permission"),
+        "BSD-3-Clause": ("redistribution and use in source and binary forms", "endorse", "disclaimer"),
+        "ISC": ("permission to use, copy, modify", "with or without fee", "as is"),
+        "Zlib": ("this software is provided", "the origin of this software must not be misrepresented"),
+        "Unlicense": ("free and unencumbered software released into the public domain",),
+    }.items():
+        if all(n in text for n in needles):
+            found.add(name)
+    return found
+
+
+def satisfies(expression, available):
+    # Parse SPDX AND/OR with standard precedence. Legacy MIT/Apache-2.0 is OR.
+    expression = expression.replace("MIT/Apache-2.0", "(MIT OR Apache-2.0)")
+    tokens = re.findall(r"\(|\)|[A-Za-z0-9][A-Za-z0-9.+-]*", expression)
+    if "".join(tokens) != re.sub(r"\s+", "", expression):
+        raise ValueError(f"unsupported license expression: {expression}")
+    pos = 0
+
+    def atom():
+        nonlocal pos
+        if pos >= len(tokens):
+            raise ValueError(f"invalid license expression: {expression}")
+        token = tokens[pos]
+        pos += 1
+        if token == "(":
+            value = disjunction()
+            if pos >= len(tokens) or tokens[pos] != ")":
+                raise ValueError(f"invalid license expression: {expression}")
+            pos += 1
+            return value
+        if token in {"AND", "OR", ")", "WITH"}:
+            raise ValueError(f"invalid license expression: {expression}")
+        return token in available
+
+    def conjunction():
+        nonlocal pos
+        value = atom()
+        while pos < len(tokens) and tokens[pos] == "AND":
+            pos += 1
+            other = atom()
+            value = value and other
+        return value
+
+    def disjunction():
+        nonlocal pos
+        value = conjunction()
+        while pos < len(tokens) and tokens[pos] == "OR":
+            pos += 1
+            other = conjunction()
+            value = value or other
+        return value
+
+    value = disjunction()
+    if pos != len(tokens):
+        raise ValueError(f"unsupported license expression: {expression}")
+    return value
+
+
+def metadata():
+    command = ["cargo", "metadata", "--locked", "--offline", "--format-version", "1",
+               "--filter-platform", PLATFORM]
+    return json.loads(subprocess.check_output(command, cwd=ROOT, text=True))
+
+
+def shipped_packages(meta):
+    packages = {p["id"]: p for p in meta["packages"]}
+    nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
+    roots = [p["id"] for p in packages.values()
+             if p["name"] == "ply" and p["id"] in meta["workspace_members"]]
+    if len(roots) != 1:
+        raise ValueError("expected one workspace package named ply")
+    seen = set()
+    pending = list(roots)
+    while pending:
+        ident = pending.pop()
+        if ident in seen:
+            continue
+        package = packages[ident]
+        if any("proc-macro" in t["kind"] for t in package["targets"]):
+            continue
+        seen.add(ident)
+        pending.extend(d["pkg"] for d in nodes[ident]["deps"]
+                       if any(k["kind"] is None for k in d["dep_kinds"]))
+    return sorted((packages[i] for i in seen), key=lambda p: (p["name"], p["version"], p["id"]))
+
+
+def collect(meta):
+    sections = []
+    texts = {}
+    reviews = []
+    errors = []
+
+    def reference(label, content):
+        digest = hashlib.sha256(content.encode("utf-8")).hexdigest()
+        if digest not in texts:
+            texts[digest] = (len(texts) + 1, content)
+        return f"  {label} [text {texts[digest][0]}]"
+
+    for package in shipped_packages(meta):
+        if package["id"] in meta["workspace_members"]:
+            continue
+        name, version = package["name"], package["version"]
+        directory = Path(package["manifest_path"]).parent
+        expression = package["license"]
+        try:
+            if not expression:
+                raise ValueError("missing license declaration")
+            files = package_files(directory)
+            if package.get("license_file"):
+                path = Path(package["license_file"])
+                path = path if path.is_absolute() else directory / path
+                files.append(("declared license file", read_text(path)))
+            if (package["source"] or "").startswith("git+"):
+                root = git_root(directory)
+                files.append(("Git root LICENSE", read_text(root / "LICENSE")))
+                if (root / "THIRD_PARTY_NOTICES.md").is_file():
+                    files.append(("Git root THIRD_PARTY_NOTICES.md", read_text(root / "THIRD_PARTY_NOTICES.md")))
+            override = OVERRIDES.get((name, version))
+            if override:
+                rev, names, review = override
+                vcs = json.loads(read_text(directory / ".cargo_vcs_info.json"))
+                if vcs["git"]["sha1"] != rev:
+                    raise ValueError("supplement revision mismatch")
+                files.extend((f"supplement {n}", supplement(n)) for n in names)
+                if review:
+                    authors = ", ".join(package["authors"]) or "not supplied"
+                    reviews.append(f"{name} {version} — original copyright notice absent from package; "
+                                   f"Cargo authors: {authors}. Review before publication.")
+            available = set()
+            for _, content in files:
+                available.update(license_kinds(content))
+            if not files or not satisfies(expression, available):
+                raise ValueError(f"no complete license terms for {expression!r}; found {sorted(available)}")
+            lines = [f"{name} {version} ({expression})"]
+            lines.extend(reference(label, content) for label, content in files)
+            sections.append("\n".join(lines))
+        except (ValueError, KeyError, OSError, UnicodeError) as error:
+            errors.append(f"{name} {version}: {error}")
+    if errors:
+        raise ValueError("dependency license audit failed:\n  " + "\n  ".join(errors))
+
+    # Rune's accesskit/Chromium adaptations carry notices in its checkout.
+    # Supply the corresponding standard license texts alongside those notices.
+    for name in ("MIT-SPDX.txt", "flatbuffers-Apache-2.0.txt", "BSD-3-Clause-SPDX.txt"):
+        reference(f"Standard license {name}", supplement(name))
+    output = ["Ply third-party notices", f"Target: {PLATFORM}",
+              "Rust runtime dependencies are selected from the locked Cargo graph. "
+              "CEF license and Chromium credits are included separately.",
+              "", "Release review"]
+    output.extend(reviews or ["No missing copyright notices flagged."])
+    output.extend(["", "Packages", "", "\n\n".join(sections), "", "License and notice texts", ""])
+    for number, content in texts.values():
+        output.extend([f"===== Text {number} =====", content.rstrip(), ""])
+    return "\n".join(output), reviews
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("sdk_dir", type=Path)
+    parser.add_argument("resources_dir", type=Path)
+    args = parser.parse_args()
+    try:
+        # Validate all inputs before changing the destination.
+        cef_license = args.sdk_dir / "LICENSE.txt"
+        cef_credits = args.sdk_dir / "CREDITS.html"
+        read_text(cef_license)
+        read_text(cef_credits)
+        ply_license = ROOT / "LICENSE"
+        read_text(ply_license)
+        notices, reviews = collect(metadata())
+        args.resources_dir.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=args.resources_dir) as temporary:
+            stage = Path(temporary)
+            (stage / "THIRD_PARTY_NOTICES.txt").write_text(notices, encoding="utf-8")
+            shutil.copyfile(cef_license, stage / "CEF-LICENSE.txt")
+            shutil.copyfile(cef_credits, stage / "CEF-CREDITS.html")
+            shutil.copyfile(ply_license, stage / "PLY-LICENSE.txt")
+            for path in stage.iterdir():
+                os.replace(path, args.resources_dir / path.name)
+        for review in reviews:
+            print(f"review: {review}", file=sys.stderr)
+    except (ValueError, KeyError, OSError, UnicodeError, subprocess.CalledProcessError) as error:
+        print(f"notices: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

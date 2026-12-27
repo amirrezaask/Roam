@@ -43,6 +43,7 @@ struct Shared {
     blocked: std::sync::atomic::AtomicUsize,
     surface: Mutex<Surface>,
     closed: AtomicBool,
+    renderer_crashed: AtomicBool,
     title: Mutex<String>,
     navigation: Mutex<Navigation>,
     links: Mutex<std::collections::VecDeque<(Placement, String)>>,

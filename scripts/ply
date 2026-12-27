@@ -5,22 +5,34 @@ cd "$(dirname "$0")/.."
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
 export CARGO_PROFILE_DEV_DEBUG=0
 export CEF_PATH="${CEF_PATH:-$CARGO_TARGET_DIR/m0/sdk}"
-cargo build --locked --workspace -j 4
-bin="$CARGO_TARGET_DIR/debug"
+if [[ "${1:-}" == "--stage-release" ]]; then
+    bin="$2"
+    profile=release
+    identifier=org.ply.browser
+    cargo build --locked --release --workspace -j 4
+else
+    bin="$CARGO_TARGET_DIR/debug"
+    profile=debug
+    identifier=local.ply.probe
+    cargo build --locked --workspace -j 4
+fi
+execdir="$CARGO_TARGET_DIR/$profile"
+version="$("$execdir/ply" --version | cut -d' ' -f2)"
 framework='Chromium Embedded Framework.framework'
 source=$(find "$CEF_PATH" -type d -name "$framework" -print -quit)
 test -n "$source"
 bundle() {
     local dir="$1/$2.app/Contents"
     mkdir -p "$dir/MacOS" "$dir/Resources"
-    cp -c "$bin/$3" "$dir/MacOS/$2"
+    cp -c "$execdir/$3" "$dir/MacOS/$2"
     cat > "$dir/Info.plist" <<PLIST
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>$2</string>
-<key>CFBundleIdentifier</key><string>local.ply.probe$4</string>
+<key>CFBundleIdentifier</key><string>$identifier$4</string>
 <key>CFBundleName</key><string>$2</string>
 <key>CFBundlePackageType</key><string>APPL</string>
-<key>CFBundleVersion</key><string>1</string>
+<key>CFBundleVersion</key><string>$version</string>
+<key>CFBundleShortVersionString</key><string>$version</string>
 <key>NSCameraUsageDescription</key><string>Use the camera for websites you allow.</string>
 <key>NSMicrophoneUsageDescription</key><string>Use the microphone for websites you allow.</string>
 <key>NSHighResolutionCapable</key><true/>
@@ -38,6 +50,6 @@ fi
 for role in '' GPU Renderer Plugin Alerts; do
     bundle "$fw" "Ply Helper${role:+ ($role)}" ply-helper ".helper${role:+.$role}" true
 done
-if [[ "${1:-}" != "--build-only" ]]; then
+if [[ "$profile" == debug && "${1:-}" != "--build-only" ]]; then
     exec "$bin/Ply.app/Contents/MacOS/Ply" "$@"
 fi

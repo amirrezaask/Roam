@@ -229,6 +229,7 @@ type Stamp = Option<(SystemTime, u64)>;
 pub struct Startup {
     pub restore: bool,
     pub remember: bool,
+    pub suspend: bool,
 }
 #[derive(Default)]
 pub struct Preferences {

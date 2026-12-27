@@ -338,6 +338,33 @@ impl Check {
                 println!(
                     "M3 verified sidebar, tab groups, palette, URL reuse, same-site and external links"
                 );
+                if std::env::var_os("PLY_CHECK_M8").is_some() {
+                    s.ws.prefs.startup.suspend = true;
+                    s.create_tab(&self.url, None, String::new(), tx);
+                    s.ws.tabs[0].inactive_since = Some(Instant::now() - Duration::from_secs(901));
+                    s.lifecycle(Instant::now());
+                    assert!(s.ws.frozen.contains(&0));
+                    assert!(!s.ws.frozen.contains(&s.ws.id()));
+                    delay = 450;
+                } else {
+                    s.engine.check_close_button();
+                    delay = 2000;
+                }
+            }
+            33 => {
+                self.count = count;
+                delay = 650;
+            }
+            34 => {
+                assert_eq!(self.count, count, "inactive timer ran while suspended");
+                s.activate(0, tx);
+                assert!(s.ws.frozen.is_empty());
+                delay = 650;
+            }
+            35 => {
+                assert!(count > self.count, "timer failed to resume");
+                assert_eq!(parts[0], self.token);
+                println!("M8 verified suspension and in-place resume");
                 s.engine.check_close_button();
                 delay = 2000;
             }

@@ -13,6 +13,33 @@ pub struct Navigation {
     pub favicon: Option<(u32, u32, Arc<[u8]>)>,
 }
 
+impl Shared {
+    fn renderer_terminated(&self) {
+        let mut nav = self.navigation.lock().unwrap();
+        self.renderer_crashed.store(true, Ordering::Release);
+        nav.loading = false;
+        nav.progress = 0;
+        nav.error = Some("Page crashed. Reload to try again.".into());
+    }
+
+    fn begin_navigation(&self) {
+        // Only a user-initiated navigation clears the crash latch. CEF may
+        // deliver trailing load callbacks after the renderer has terminated.
+        let _nav = self.navigation.lock().unwrap();
+        self.renderer_crashed.store(false, Ordering::Release);
+    }
+
+    fn loading_changed(&self, loading: i32, back: i32, forward: i32) {
+        let mut nav = self.navigation.lock().unwrap();
+        nav.loading = loading != 0 && !self.renderer_crashed.load(Ordering::Acquire);
+        nav.back = back != 0;
+        nav.forward = forward != 0;
+        if nav.loading {
+            nav.error = None;
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Action {
     Address,
@@ -137,7 +164,10 @@ wrap_display_handler! {
             }
         }
         fn on_loading_progress_change(&self, _browser: Option<&mut Browser>, progress: f64) {
-            self.shared.navigation.lock().unwrap().progress = (progress.clamp(0.,1.)*100.).round() as u8;
+            let mut nav = self.shared.navigation.lock().unwrap();
+            if !self.shared.renderer_crashed.load(Ordering::Acquire) {
+                nav.progress = (progress.clamp(0.,1.)*100.).round() as u8;
+            }
         }
         fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
             if let Some(title) = title {
@@ -154,7 +184,7 @@ wrap_load_handler! {
     }
     impl LoadHandler {
         fn on_load_end(&self,_browser:Option<&mut Browser>,frame:Option<&mut cef::Frame>,_status:i32){
-            if let Some(frame)=frame{protection::cosmetics(&self.shared,frame);}
+            if !self.shared.renderer_crashed.load(Ordering::Acquire) && let Some(frame)=frame{protection::cosmetics(&self.shared,frame);}
         }
         fn on_loading_state_change(
             &self,
@@ -163,13 +193,7 @@ wrap_load_handler! {
             back: i32,
             forward: i32,
         ) {
-            let mut state = self.shared.navigation.lock().unwrap();
-            state.loading = loading != 0;
-            state.back = back != 0;
-            state.forward = forward != 0;
-            if state.loading {
-                state.error = None;
-            }
+            self.shared.loading_changed(loading, back, forward);
         }
         fn on_load_error(
             &self,
@@ -181,6 +205,9 @@ wrap_load_handler! {
         ) {
             if code != Errorcode::ABORTED && frame.is_some_and(|f| f.is_main() != 0) {
                 let mut state = self.shared.navigation.lock().unwrap();
+                if self.shared.renderer_crashed.load(Ordering::Acquire) {
+                    return;
+                }
                 state.error = Some(
                     detail
                         .map(ToString::to_string)
@@ -249,6 +276,17 @@ fn route(shared: &Shared, to: String, disposition: WindowOpenDisposition, popup:
 wrap_request_handler! {
     struct Links{shared:Arc<Shared>,}
     impl RequestHandler{
+        fn on_render_process_terminated(
+            &self,
+            _browser: Option<&mut Browser>,
+            _status: TerminationStatus,
+            _error_code: i32,
+            _error_string: Option<&CefString>,
+        ) {
+            // Recovery is explicit. Automatically reloading a page that crashes
+            // on startup can otherwise repeatedly terminate the renderer.
+            self.shared.renderer_terminated();
+        }
         fn resource_request_handler(&self,_browser:Option<&mut Browser>,_frame:Option<&mut cef::Frame>,_request:Option<&mut Request>,_nav:i32,_download:i32,_origin:Option<&CefString>,_disable:Option<&mut i32>)->Option<ResourceRequestHandler>{
             Some(protection::filter(self.shared.clone()))
         }
@@ -560,7 +598,10 @@ impl Engine {
         self.page(id)?.shared.links.lock().unwrap().pop_front()
     }
     pub fn navigate(&self, id: usize, url: &str) {
-        if let Some(frame) = self.page(id).and_then(|p| p.browser.main_frame()) {
+        if let Some(page) = self.page(id)
+            && let Some(frame) = page.browser.main_frame()
+        {
+            page.shared.begin_navigation();
             frame.load_url(Some(&CefString::from(url)));
         }
     }
@@ -634,9 +675,22 @@ impl Engine {
                 unsafe { ply_focus_shell() };
             }
             Action::Page => host.set_focus(1),
-            Action::Back => b.go_back(),
-            Action::Forward => b.go_forward(),
-            Action::Reload => b.reload(),
+            Action::Back => {
+                if b.can_go_back() != 0 {
+                    p.shared.begin_navigation();
+                    b.go_back();
+                }
+            }
+            Action::Forward => {
+                if b.can_go_forward() != 0 {
+                    p.shared.begin_navigation();
+                    b.go_forward();
+                }
+            }
+            Action::Reload => {
+                p.shared.begin_navigation();
+                b.reload();
+            }
             Action::Stop => b.stop_load(),
             Action::DevTools => unreachable!("workspace owns inspector placement"),
             edit => {
@@ -666,9 +720,72 @@ pub(super) fn undock(handle: *mut c_void) {
     unsafe { ply_undock(handle) }
 }
 
+// Use Chromium's document lifecycle so a suspended tab keeps its DOM and history.
+impl Engine {
+    pub fn set_frozen(&self, id: usize, frozen: bool) -> bool {
+        let Some(host) = self
+            .pages
+            .iter()
+            .find(|p| p.id == id)
+            .and_then(|p| p.browser.host())
+        else {
+            return false;
+        };
+        let Some(mut params) = dictionary_value_create() else {
+            return false;
+        };
+        let state = if frozen { "frozen" } else { "active" };
+        params.set_string(
+            Some(&CefString::from("state")),
+            Some(&CefString::from(state)),
+        ) != 0
+            && host.execute_dev_tools_method(
+                0,
+                Some(&CefString::from("Page.setWebLifecycleState")),
+                Some(&mut params),
+            ) != 0
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn renderer_crash_waits_for_explicit_navigation() {
+        let shared = Shared::default();
+        {
+            let mut nav = shared.navigation.lock().unwrap();
+            nav.url = "https://example.org/".into();
+            nav.loading = true;
+            nav.progress = 75;
+        }
+        shared.renderer_terminated();
+        shared.loading_changed(1, 1, 0);
+        shared.loading_changed(0, 1, 0);
+        {
+            let nav = shared.navigation.lock().unwrap();
+            assert_eq!(nav.url, "https://example.org/");
+            assert!(!nav.loading);
+            assert_eq!(nav.progress, 0);
+            assert_eq!(
+                nav.error.as_deref(),
+                Some("Page crashed. Reload to try again.")
+            );
+            assert!(nav.back);
+        }
+        shared.begin_navigation();
+        shared.loading_changed(1, 1, 0);
+        {
+            let nav = shared.navigation.lock().unwrap();
+            assert!(nav.loading);
+            assert!(nav.error.is_none());
+        }
+        shared.renderer_terminated();
+        shared.loading_changed(1, 0, 0);
+        assert!(shared.navigation.lock().unwrap().error.is_some());
+        assert!(!shared.navigation.lock().unwrap().loading);
+    }
+
     #[test]
     fn routing() {
         use Placement::*;

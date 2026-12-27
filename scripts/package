@@ -1,0 +1,47 @@
+#!/bin/bash
+# Produces a local test image by default. A Developer ID build requires an explicit identity.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
+export CEF_PATH="${CEF_PATH:-$CARGO_TARGET_DIR/m0/sdk}"
+mkdir -p "$CARGO_TARGET_DIR/dist"
+work=$(mktemp -d "$CARGO_TARGET_DIR/dist/stage.XXXXXXXX")
+trap 'rm -rf "$work"' EXIT
+stage="$work/image"
+mkdir "$stage"
+scripts/ply --stage-release "$stage"
+app="$stage/Ply.app"
+contents="$app/Contents"
+scripts/notices "$CEF_PATH" "$contents/Resources"
+cp docs/upgrade.md "$stage/Installation.txt"
+ln -s /Applications "$stage/Applications"
+version=$(plutil -extract CFBundleShortVersionString raw "$contents/Info.plist")
+identity="${PLY_SIGN_IDENTITY:--}"
+flags=(--force --sign "$identity")
+suffix=-local
+if [[ "$identity" != - ]]; then
+    [[ "$identity" == "Developer ID Application: "* ]] || exit 2
+    flags+=(--timestamp --options runtime)
+    suffix=
+fi
+fw="$contents/Frameworks/Chromium Embedded Framework.framework"
+for library in "$fw"/Libraries/*.dylib; do
+    codesign "${flags[@]}" "$library"
+done
+codesign "${flags[@]}" "$fw"
+for helper in "$contents"/Frameworks/*.app; do
+    if [[ "$helper" == *" (Renderer).app" ]]; then
+        codesign "${flags[@]}" --entitlements scripts/renderer.plist "$helper"
+    else
+        codesign "${flags[@]}" "$helper"
+    fi
+done
+codesign "${flags[@]}" "$app"
+codesign --verify --deep --strict --verbose=2 "$app"
+out="$CARGO_TARGET_DIR/dist/Ply-$version-arm64$suffix.dmg"
+hdiutil create -quiet -volname Ply -srcfolder "$stage" -format UDZO -fs HFS+ "$work/Ply.dmg"
+if [[ "$identity" != - ]]; then
+    codesign --sign "$identity" --timestamp "$work/Ply.dmg"
+fi
+mv "$work/Ply.dmg" "$out"
+echo "$out"

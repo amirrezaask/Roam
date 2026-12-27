@@ -40,6 +40,12 @@ Split right with ⌘D, stack below with ⇧⌘D or duplicate the current URL wit
 
 Press **⌘,** for [Settings and keyboard shortcuts](docs/m4.md). See [M3 sidebar and groups](docs/m3.md), [M2 pane controls and measurements](docs/m2.md) and [M1 navigation](docs/m1.md).
 
+## Release build
+
+Run `scripts/package` for a local Apple Silicon disk image. See the [release checklist](docs/m8.md) and [manual upgrade guide](docs/upgrade.md).
+
+In Settings → Startup you can suspend inactive tabs after 15 minutes. This is off by default. A crashed renderer can be restarted with ⌘R.
+
 ## Run the M0 probe
 
 ```sh

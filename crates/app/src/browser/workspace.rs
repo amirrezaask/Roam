@@ -63,6 +63,7 @@ pub(super) struct Workspace {
     side: Sidebar,
     bookmarks: bookmarks::Bookmarks,
     git: git::Client,
+    frozen: std::collections::BTreeSet<Id>,
     area: Cell<Rect>,
     drag: Option<Drag>,
     hint: Option<(Id, i32)>,
@@ -102,6 +103,7 @@ impl Workspace {
             side: Sidebar::new(),
             bookmarks: bookmarks::Bookmarks::new(),
             git: git::Client::new(),
+            frozen: Default::default(),
             area: Cell::new(Rect::default()),
             drag: None,
             hint: None,
@@ -229,7 +231,44 @@ impl Window {
         }
         self.links(tx) || dirty || hide
     }
+    pub(super) fn lifecycle(&mut self, now: Instant) {
+        let ws = &mut self.ws;
+        if !ws.prefs.startup.suspend && ws.frozen.is_empty() {
+            for tab in &mut ws.tabs {
+                tab.inactive_since = None;
+            }
+            return;
+        }
+        ws.frozen.retain(|id| ws.pages.contains_key(id));
+        for (index, tab) in ws.tabs.iter_mut().enumerate() {
+            let pause = if index == ws.active || !ws.prefs.startup.suspend {
+                tab.inactive_since = None;
+                false
+            } else {
+                let since = *tab.inactive_since.get_or_insert(now);
+                now.saturating_duration_since(since) >= Duration::from_secs(900)
+            };
+            for id in tab.ids() {
+                if pause == ws.frozen.contains(&id) || ws.inspectors.contains_key(&id) {
+                    continue;
+                }
+                if pause
+                    && (ws.pages[&id].loading || ws.inspectors.values().any(|target| *target == id))
+                {
+                    continue;
+                }
+                if self.engine.set_frozen(id, pause) {
+                    if pause {
+                        ws.frozen.insert(id);
+                    } else {
+                        ws.frozen.remove(&id);
+                    }
+                }
+            }
+        }
+    }
     fn select(&mut self, tx: &mut Tx) {
+        self.lifecycle(Instant::now());
         let id = self.ws.id();
         self.nav.clone_from(&self.ws.pages[&id]);
         self.ws.side.editor = Editor::Address;

@@ -25,6 +25,7 @@ pub(super) struct Tab {
     group: Option<Id>,
     pub(super) pinned: bool,
     favorite: bool,
+    pub(super) inactive_since: Option<Instant>,
 }
 impl Tab {
     pub(super) fn new(key: Id, pane: Id) -> Self {
@@ -35,6 +36,7 @@ impl Tab {
             group: None,
             pinned: false,
             favorite: false,
+            inactive_since: None,
         }
     }
 }

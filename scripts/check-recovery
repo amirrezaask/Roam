@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""Terminate a disposable Ply instance after its session checkpoint, then reopen it."""
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+import os
+from pathlib import Path
+import signal
+import subprocess
+import tempfile
+import threading
+import time
+from local_fixture import launch
+
+
+class Page(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        if self.path == "/recovery":
+            self.wfile.write(b"<title>Ply local fixture</title>")
+            visits.append(self.path)
+
+
+exe = Path(os.environ["PLY_TEST_APP"]) / "Contents/MacOS/Ply"
+with tempfile.TemporaryDirectory() as temp, HTTPServer(("127.0.0.1", 0), Page) as server:
+    root = Path(temp)
+    visits = []
+    url = f"http://127.0.0.1:{server.server_port}/recovery"
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    (root / "startup.toml").write_text("restore = true\n")
+    env = dict(os.environ, PLY_CONFIG_DIR=temp, PLY_DATA_DIR=temp, TMPDIR=temp)
+    with subprocess.Popen([exe, url], env=env, start_new_session=True) as proc:
+        try:
+            start = time.monotonic()
+            while proc.poll() is None:
+                rows = subprocess.check_output(["ps", "-axo", "pgid=,rss="], text=True)
+                rss = sum(int(k) for g, k in map(str.split, rows.splitlines()) if int(g) == proc.pid)
+                if rss > 6 * 1024**2 or time.monotonic() - start > 20:
+                    raise RuntimeError("Session checkpoint exceeded test limits")
+                sidebar = root / "sidebar.json"
+                if visits and sidebar.exists():
+                    session = json.loads(sidebar.read_text()).get("session")
+                    if session and session["tabs"] and session["tabs"][0]["link"]["url"] == url:
+                        break
+                time.sleep(0.15)
+            else:
+                raise RuntimeError("Ply exited before checkpoint")
+        finally:
+            if proc.poll() is None:
+                os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait()
+    visits.clear()
+    launch(exe, root, url)
+    assert visits == ["/recovery"], visits
+    server.shutdown()
+print("M8 restored the last checkpoint after an abrupt exit")
