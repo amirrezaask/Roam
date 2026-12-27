@@ -1,4 +1,13 @@
 use super::*;
+const LIBRARY_ACTIONS: &[(&str, i32)] = &[
+    ("Bookmark Page…", 57),
+    ("Search Bookmarks…", 58),
+    ("Search History…", 59),
+    ("New Private Window", 60),
+    ("Downloads", 61),
+    ("Downloads Manager", 62),
+    ("Save Page…", 63),
+];
 impl Window {
     pub(super) fn show_menu(&mut self, row: Row) {
         self.ws.side.menu = Some(row);
@@ -78,6 +87,7 @@ impl Window {
                     label.into()
                 });
             }
+
             items.extend(
                 self.ws
                     .side
@@ -86,6 +96,7 @@ impl Window {
                     .iter()
                     .map(|(g, _)| format!("Open Saved · {}", g.name)),
             );
+            items.extend(LIBRARY_ACTIONS.iter().map(|(name, _)| (*name).to_owned()));
         }
         self.engine.menu(&items.join("\n"));
     }
@@ -190,6 +201,14 @@ impl Window {
                         self.ws.side.library.switching =
                             [Switching::Immediate, Switching::Preview, Switching::Recent][i - 5]
                     }
+                    _ if i >= 8 + self.ws.side.library.saved.len() => {
+                        if let Some(&(_, code)) =
+                            LIBRARY_ACTIONS.get(i - 8 - self.ws.side.library.saved.len())
+                        {
+                            self.library_command(code, tx);
+                        }
+                        return;
+                    }
                     _ => {
                         if let Some((mut g, links)) = self.ws.side.library.saved.get(i - 8).cloned()
                         {
@@ -217,6 +236,7 @@ impl Window {
         let result = std::env::current_exe().and_then(|exe| {
             Command::new(exe)
                 .arg("--open-group")
+                .envs(browser_engine::private_window().then_some(("PLY_PRIVATE", "1")))
                 .stdin(Stdio::piped())
                 .spawn()
         });

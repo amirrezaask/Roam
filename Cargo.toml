@@ -15,6 +15,7 @@ psl = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "1.1"
+rusqlite = { version = "0.43", default-features = false }
 cc = "1"
 rune = { git = "https://github.com/anomalyco/rune", rev = "0d3b016b85bc78ebecd6634d0bed019a9b364b83" }
 cef = { version = "=158.1.1", default-features = false, features = ["sandbox"] }

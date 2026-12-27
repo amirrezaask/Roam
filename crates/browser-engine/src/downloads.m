@@ -1,0 +1,303 @@
+// Download UI is owned by AppKit. Rust owns transfer state and persistence.
+typedef struct {
+    uint64_t id;
+    const char *path;
+} PlyDownloadResult;
+typedef struct {
+    uint64_t id;
+    int action;
+} PlyDownloadCommand;
+
+static NSMutableArray<NSDictionary *> *downloadPrompts, *downloadResults;
+static NSMutableArray<NSValue *> *downloadCommands;
+static NSArray<NSDictionary *> *downloadRecords;
+static NSString *downloadResultPath;
+static BOOL downloadPromptOpen;
+
+static NSString *downloadString(const unsigned char *bytes, size_t len) {
+    return [[NSString alloc] initWithBytes:bytes length:len encoding:NSUTF8StringEncoding] ?: @"";
+}
+static void downloadNextPrompt(void) {
+    if (downloadPromptOpen || !downloadPrompts.count)
+        return;
+    NSDictionary *request = downloadPrompts.firstObject;
+    [downloadPrompts removeObjectAtIndex:0];
+    NSNumber *identifier = request[@"id"];
+    NSWindow *window = root().window;
+    if (!window) {
+        if (!downloadResults)
+            downloadResults = [NSMutableArray array];
+        [downloadResults addObject:@{@"id" : identifier, @"path" : @""}];
+        downloadNextPrompt();
+        return;
+    }
+    NSSavePanel *panel = NSSavePanel.savePanel;
+    panel.title = @"Save Download";
+    NSString *name = [request[@"name"] lastPathComponent];
+    panel.nameFieldStringValue =
+        (!name.length || [name isEqual:@"."] || [name isEqual:@".."]) ? @"Download" : name;
+    panel.directoryURL = [NSFileManager.defaultManager URLsForDirectory:NSDownloadsDirectory
+                                                              inDomains:NSUserDomainMask]
+                             .firstObject;
+    downloadPromptOpen = YES;
+    [panel beginSheetModalForWindow:window
+                  completionHandler:^(NSModalResponse result) {
+                    NSString *path = result == NSModalResponseOK ? panel.URL.path : @"";
+                    if (!downloadResults)
+                        downloadResults = [NSMutableArray array];
+                    [downloadResults addObject:@{@"id" : identifier, @"path" : path ?: @""}];
+                    downloadPromptOpen = NO;
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                      downloadNextPrompt();
+                    });
+                  }];
+}
+void ply_download_prompt(uint64_t identifier, const unsigned char *bytes, size_t len) {
+    if (!downloadPrompts)
+        downloadPrompts = [NSMutableArray array];
+    [downloadPrompts addObject:@{@"id" : @(identifier), @"name" : downloadString(bytes, len)}];
+    downloadNextPrompt();
+}
+bool ply_download_result(PlyDownloadResult *result) {
+    NSDictionary *entry = downloadResults.firstObject;
+    if (!entry)
+        return false;
+    result->id = [entry[@"id"] unsignedLongLongValue];
+    downloadResultPath = entry[@"path"];
+    result->path = downloadResultPath.UTF8String;
+    [downloadResults removeObjectAtIndex:0];
+    return true;
+}
+bool ply_download_command(PlyDownloadCommand *command) {
+    NSValue *entry = downloadCommands.firstObject;
+    if (!entry)
+        return false;
+    [entry getValue:command size:sizeof(*command)];
+    [downloadCommands removeObjectAtIndex:0];
+    return true;
+}
+static void downloadEnqueue(uint64_t identifier, int action) {
+    if (!downloadCommands)
+        downloadCommands = [NSMutableArray array];
+    PlyDownloadCommand command = {identifier, action};
+    [downloadCommands addObject:[NSValue valueWithBytes:&command
+                                               objCType:@encode(PlyDownloadCommand)]];
+}
+void ply_download_reveal(const unsigned char *bytes, size_t len) {
+    NSString *path = downloadString(bytes, len);
+    if (path.length)
+        [NSWorkspace.sharedWorkspace
+            activateFileViewerSelectingURLs:@[ [NSURL fileURLWithPath:path] ]];
+}
+
+void ply_download_show(bool manager);
+
+@interface PlyDownloadDocument : NSView
+@end
+@implementation PlyDownloadDocument
+- (BOOL)isFlipped {
+    return YES;
+}
+@end
+
+@interface PlyDownloadView : NSView
+@property(nonatomic) BOOL manager;
+@property(nonatomic, strong) NSScrollView *scroll;
+@property(nonatomic, strong) NSTextField *heading;
+- (void)render;
+@end
+static NSPopover *downloadPopover;
+static NSWindow *downloadWindow;
+static PlyDownloadView *downloadPopoverView, *downloadManagerView;
+
+static NSTextField *downloadLabel(NSView *parent, NSRect frame, NSString *text, BOOL secondary) {
+    NSTextField *label = [NSTextField labelWithString:text];
+    label.frame = frame;
+    label.lineBreakMode = NSLineBreakByTruncatingMiddle;
+    if (secondary) {
+        label.font = [NSFont systemFontOfSize:11];
+        label.textColor = NSColor.secondaryLabelColor;
+    }
+    [parent addSubview:label];
+    return label;
+}
+static NSButton *downloadButton(NSView *parent, NSRect frame, NSString *title, id target,
+                                SEL action) {
+    NSButton *button = [[NSButton alloc] initWithFrame:frame];
+    button.title = title;
+    button.bezelStyle = NSBezelStyleRounded;
+    button.controlSize = NSControlSizeSmall;
+    button.target = target;
+    button.action = action;
+    [parent addSubview:button];
+    return button;
+}
+@implementation PlyDownloadView
+- (BOOL)isFlipped {
+    return YES;
+}
+- (instancetype)initWithFrame:(NSRect)frame {
+    if (!(self = [super initWithFrame:frame]))
+        return nil;
+    _scroll = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+    _scroll.hasVerticalScroller = YES;
+    _scroll.autohidesScrollers = YES;
+    _scroll.drawsBackground = NO;
+    [self addSubview:_scroll];
+    return self;
+}
+- (void)manage:(id)sender {
+    ply_download_show(true);
+}
+- (void)performDownload:(NSButton *)sender {
+    downloadEnqueue((uint64_t)sender.tag, [sender.identifier isEqual:@"cancel"] ? 1 : 2);
+}
+- (void)render {
+    CGFloat width = self.bounds.size.width;
+    CGFloat height = self.bounds.size.height;
+    if (width < 200 || height < 100)
+        return;
+    NSPoint origin = self.scroll.contentView.bounds.origin;
+    for (NSView *child in self.subviews.copy) {
+        if (child != self.scroll)
+            [child removeFromSuperview];
+    }
+    NSTextField *title = downloadLabel(self, NSMakeRect(18, 14, width - 36, 27), @"Downloads", NO);
+    title.font = [NSFont systemFontOfSize:19 weight:NSFontWeightSemibold];
+    CGFloat footer = self.manager ? 12 : 43;
+    self.scroll.frame = NSMakeRect(0, 49, width, height - 49 - footer);
+    if (!self.manager)
+        downloadButton(self, NSMakeRect(width - 147, height - 34, 132, 26), @"Show All Downloads",
+                       self, @selector(manage:));
+    PlyDownloadDocument *doc = [[PlyDownloadDocument alloc] initWithFrame:NSZeroRect];
+    CGFloat y = 0;
+    for (NSDictionary *record in downloadRecords) {
+        NSString *status = record[@"status"];
+        BOOL active = [status isEqual:@"active"];
+        BOOL complete = [status isEqual:@"complete"];
+        BOOL failed = [status isEqual:@"failed"];
+        if ([status isEqual:@"choosing"])
+            continue;
+        NSString *name = record[@"name"];
+        if (complete && [record[@"path"] length])
+            name = [record[@"path"] lastPathComponent];
+        CGFloat right = (active || complete) ? 86 : 18;
+        NSTextField *nameLabel = downloadLabel(doc, NSMakeRect(18, y + 9, width - right - 22, 21),
+                                               name.length ? name : @"Download", NO);
+        nameLabel.toolTip = name;
+        long long received = [record[@"received"] longLongValue];
+        long long total = [record[@"total"] longLongValue];
+        NSString *detail =
+            complete ? @"Completed"
+                     : (failed ? @"Failed"
+                               : ([status isEqual:@"canceled"] ? @"Canceled" : @"Downloading"));
+        if (active && total > 0) {
+            double progress = MIN(1, MAX(0, (double)received / (double)total));
+            detail = [NSString stringWithFormat:@"%.0f%%", progress * 100];
+            NSProgressIndicator *bar =
+                [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(18, y + 54, width - 36, 5)];
+            bar.style = NSProgressIndicatorStyleBar;
+            bar.indeterminate = NO;
+            bar.minValue = 0;
+            bar.maxValue = 1;
+            bar.doubleValue = progress;
+            [doc addSubview:bar];
+        }
+        downloadLabel(doc, NSMakeRect(18, y + 31, width - right - 22, 19), detail, YES);
+        if (active || complete) {
+            NSButton *button =
+                downloadButton(doc, NSMakeRect(width - 81, y + 13, 65, 26),
+                               active ? @"Cancel" : @"Show", self, @selector(performDownload:));
+            button.tag = [record[@"id"] integerValue];
+            button.identifier = active ? @"cancel" : @"show";
+            button.toolTip = active ? @"Cancel download" : @"Show in Finder";
+        }
+        NSBox *line = [[NSBox alloc] initWithFrame:NSMakeRect(18, y + 65, width - 36, 1)];
+        line.boxType = NSBoxSeparator;
+        [doc addSubview:line];
+        y += 70;
+    }
+    if (!y) {
+        downloadLabel(doc, NSMakeRect(18, 14, width - 36, 25), @"No downloads yet", YES);
+        y = 50;
+    }
+    doc.frame = NSMakeRect(0, 0, width, MAX(y, self.scroll.contentSize.height));
+    self.scroll.documentView = doc;
+    [self.scroll.contentView scrollToPoint:origin];
+    [self.scroll reflectScrolledClipView:self.scroll.contentView];
+}
+@end
+
+@interface PlyDownloadWindowDelegate : NSObject <NSWindowDelegate>
+@end
+static PlyDownloadWindowDelegate *downloadWindowDelegate;
+@implementation PlyDownloadWindowDelegate
+- (void)windowDidResize:(NSNotification *)note {
+    [downloadManagerView render];
+}
+@end
+
+void ply_download_sync(const unsigned char *bytes, size_t len) {
+    id parsed = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:bytes length:len]
+                                                options:0
+                                                  error:nil];
+    if (![parsed isKindOfClass:NSArray.class])
+        return;
+    downloadRecords = parsed;
+    if (downloadPopover.isShown)
+        [downloadPopoverView render];
+    if (downloadWindow.isVisible)
+        [downloadManagerView render];
+}
+void ply_download_show(bool manager) {
+    if (manager) {
+        [downloadPopover close];
+        if (!downloadWindow) {
+            downloadWindow = [[NSWindow alloc]
+                initWithContentRect:NSMakeRect(0, 0, 620, 480)
+                          styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+                                    NSWindowStyleMaskResizable | NSWindowStyleMaskMiniaturizable
+                            backing:NSBackingStoreBuffered
+                              defer:NO];
+            downloadWindow.title = @"Ply Downloads";
+            downloadWindow.releasedWhenClosed = NO;
+            downloadWindow.minSize = NSMakeSize(360, 240);
+            downloadManagerView =
+                [[PlyDownloadView alloc] initWithFrame:NSMakeRect(0, 0, 620, 480)];
+            downloadManagerView.manager = YES;
+            downloadManagerView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+            downloadWindow.contentView = downloadManagerView;
+            downloadWindowDelegate = [PlyDownloadWindowDelegate new];
+            downloadWindow.delegate = downloadWindowDelegate;
+            [downloadWindow center];
+        }
+        [downloadManagerView render];
+        downloadWindow.appearance = root().window.appearance;
+        [downloadWindow makeKeyAndOrderFront:nil];
+        return;
+    }
+    NSView *anchor = root();
+    if (!anchor.window)
+        return;
+    if (downloadPopover.isShown) {
+        [downloadPopoverView render];
+        return;
+    }
+    if (!downloadPopover) {
+        downloadPopover = [NSPopover new];
+        downloadPopover.behavior = NSPopoverBehaviorTransient;
+        NSViewController *controller = [NSViewController new];
+        downloadPopoverView = [[PlyDownloadView alloc] initWithFrame:NSMakeRect(0, 0, 370, 340)];
+        controller.view = downloadPopoverView;
+        downloadPopover.contentViewController = controller;
+        downloadPopover.contentSize = NSMakeSize(370, 340);
+    }
+    [downloadPopoverView render];
+    NSRect bounds = anchor.bounds;
+    NSRect rect = NSMakeRect(NSMaxX(bounds) - 184,
+                             anchor.isFlipped ? NSMinY(bounds) : NSMaxY(bounds) - 24, 24, 24);
+    downloadPopover.appearance = anchor.window.appearance;
+    [downloadPopover showRelativeToRect:rect
+                                 ofView:anchor
+                          preferredEdge:anchor.isFlipped ? NSRectEdgeMaxY : NSRectEdgeMinY];
+}

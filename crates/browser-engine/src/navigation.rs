@@ -299,6 +299,9 @@ wrap_client! {
         shared: Arc<Shared>,
     }
     impl Client {
+        fn download_handler(&self) -> Option<DownloadHandler> {
+            Some(downloads::Downloads::new())
+        }
         fn request_handler(&self)->Option<RequestHandler>{Some(Links::new(self.shared.clone()))}
         fn display_handler(&self) -> Option<DisplayHandler> {
             Some(Location::new(self.shared.clone()))
@@ -424,15 +427,19 @@ impl Engine {
         let shared = Arc::new(Shared::default());
         let mut client = WebClient::new(shared.clone());
         let info = tile_info(parent);
-        // Empty cache path keeps cookies and site storage in memory for M1.
+        // Only normal windows with persistent storage may use the disk-backed global context.
         let mut context = self
             .pages
             .first()
             .and_then(|p| p.browser.host()?.request_context())
             .or_else(|| {
-                request_context_create_context(Some(&RequestContextSettings::default()), None)
+                if self.runtime.profile.temporary() {
+                    request_context_create_context(Some(&RequestContextSettings::default()), None)
+                } else {
+                    request_context_get_global_context()
+                }
             })
-            .expect("in-memory web context");
+            .expect("web request context");
         let browser = browser_host_create_browser_sync(
             Some(&info),
             Some(&mut client),

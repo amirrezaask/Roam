@@ -1,4 +1,7 @@
-//! CEF and Rune share the main thread. Profiles are disposable during development.
+//! CEF and Rune share the main thread.
+mod profile;
+pub use profile::{data_dir, private_window};
+mod downloads;
 mod navigation;
 use cef::{args::Args, library_loader::LibraryLoader, *};
 pub use navigation::{Action, Input, Navigation, Placement, Tile};
@@ -131,9 +134,9 @@ wrap_client! {
         }
     }
 }
-// Test-only CEF application. Never use these settings with a real browsing profile.
+// Mock Keychain is restricted to disposable storage.
 wrap_app! {
-    struct ProbeApp;
+    struct BrowserApp { temporary: bool }
     impl App {
         fn on_before_command_line_processing(
             &self,
@@ -141,8 +144,10 @@ wrap_app! {
             cmd: Option<&mut CommandLine>,
         ) {
             if let Some(cmd) = cmd {
+                if self.temporary {
+                    cmd.append_switch(Some(&CefString::from("use-mock-keychain")));
+                }
                 for name in [
-                    "use-mock-keychain",
                     "disable-background-networking",
                     "disable-sync",
                     "no-first-run",
@@ -161,7 +166,7 @@ struct Page {
 }
 // Retain the framework until Rune has drained delayed AppKit callbacks.
 pub struct Runtime {
-    profile: std::path::PathBuf,
+    profile: profile::Profile,
     _library: LibraryLoader,
 }
 pub struct Engine {
@@ -174,12 +179,12 @@ pub struct Engine {
 }
 impl Engine {
     pub fn start(offscreen: bool) -> Self {
-        Self::initialize(offscreen, false)
+        Self::initialize(offscreen, false, false)
     }
-    pub fn browser() -> Self {
-        Self::initialize(false, true)
+    pub fn browser(remember: bool) -> Self {
+        Self::initialize(false, true, remember)
     }
-    fn initialize(offscreen: bool, live: bool) -> Self {
+    fn initialize(offscreen: bool, live: bool, remember: bool) -> Self {
         let exe = std::env::current_exe().unwrap();
         let loader = LibraryLoader::new(&exe, false);
         assert!(loader.load());
@@ -189,16 +194,22 @@ impl Engine {
         let args = Args::new();
         let main = Some(args.as_main_args());
         assert_eq!(execute_process(main, None, std::ptr::null_mut()), -1);
-        let profile = std::env::temp_dir().join(format!("ply-session-{}", std::process::id()));
-        std::fs::create_dir(&profile).expect("fresh isolated profile");
+        let profile = profile::Profile::new(remember);
+        let temporary = profile.temporary();
+        let path = CefString::from(profile.path.to_str().unwrap());
         let settings = Settings {
             external_message_pump: 1,
             command_line_args_disabled: live.into(),
             windowless_rendering_enabled: offscreen.into(),
-            root_cache_path: CefString::from(profile.to_str().unwrap()),
+            cache_path: if temporary {
+                CefString::default()
+            } else {
+                path.clone()
+            },
+            root_cache_path: path,
             ..Default::default()
         };
-        let mut app = ProbeApp::new();
+        let mut app = BrowserApp::new(temporary);
         assert_eq!(
             initialize(main, Some(&settings), Some(&mut app), std::ptr::null_mut()),
             1
@@ -206,10 +217,12 @@ impl Engine {
         let flags = command_line_get_global().expect("CEF command line");
         assert_eq!(
             flags.has_switch(Some(&CefString::from("use-mock-keychain"))),
-            1
+            i32::from(temporary)
         );
         assert_eq!(flags.has_switch(Some(&CefString::from("no-sandbox"))), 0);
-        eprintln!("Ply disposable profile: mock Keychain enabled, sandbox enabled");
+        if temporary {
+            eprintln!("Ply disposable profile: mock Keychain enabled, sandbox enabled");
+        }
         Self {
             stopped: false,
             live,
@@ -230,6 +243,9 @@ impl Engine {
             return;
         }
         do_message_loop_work();
+        if self.live {
+            downloads::pump();
+        }
         self.retiring.retain(|p| !p.closed.load(Ordering::Acquire));
         if !self.pages.is_empty() {
             return;
@@ -402,6 +418,7 @@ impl Engine {
             return;
         }
         self.stopped = true;
+        downloads::shutdown();
         for p in &self.pages {
             if let Some(dock) = p.dock {
                 navigation::undock(dock);
@@ -460,7 +477,7 @@ impl Engine {
 impl Drop for Runtime {
     fn drop(&mut self) {
         shutdown();
-        let _ = std::fs::remove_dir_all(&self.profile);
+
         eprintln!("CEF shutdown complete");
     }
 }

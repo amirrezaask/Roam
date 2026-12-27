@@ -1,0 +1,75 @@
+#!/usr/bin/env python3
+"""Check fresh launch, restoration and private file isolation against a loopback site."""
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+import os
+from pathlib import Path
+import signal
+import sqlite3
+import subprocess
+import tempfile
+import threading
+import time
+
+
+class Site(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        self.wfile.write(b"<title>Ply local fixture</title>")
+
+
+def launch(url, *args):
+    env = dict(os.environ, PLY_CHECK_M5_URL=url, PLY_DATA_DIR=str(root), PLY_CONFIG_DIR=str(root))
+    with tempfile.TemporaryFile(mode="w+") as log:
+        proc = subprocess.Popen([exe, *args], env=env, stdout=log, stderr=log, start_new_session=True)
+        started = time.monotonic()
+        try:
+            while proc.poll() is None:
+                rows = subprocess.check_output(["ps", "-axo", "pgid=,rss="], text=True)
+                rss = sum(int(kb) for pg, kb in map(str.split, rows.splitlines()) if int(pg) == proc.pid)
+                if rss > 6 * 1024**2 or time.monotonic() - started > 20:
+                    raise RuntimeError("Local data check exceeded time or memory limit")
+                time.sleep(0.15)
+        finally:
+            if proc.poll() is None:
+                os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait()
+        log.seek(0)
+        data = log.read()
+        if proc.returncode or "Ply local fixture" not in data or "CEF shutdown complete" not in data:
+            raise RuntimeError(data[-2000:])
+
+
+def snapshot():
+    return {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
+
+
+subprocess.run(["scripts/ply", "--build-only"], check=True)
+exe = Path(os.getenv("CARGO_TARGET_DIR", "target")) / "debug/Ply.app/Contents/MacOS/Ply"
+with tempfile.TemporaryDirectory() as temp, HTTPServer(("127.0.0.1", 0), Site) as server:
+    root = Path(temp)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{server.server_port}"
+    url = base + "/normal"
+    launch(url, url)
+    sidebar = root / "sidebar.json"
+    assert not sidebar.exists() or not json.loads(sidebar.read_text()).get("session")
+    startup = root / "startup.toml"
+    startup.write_text("restore = true\n")
+    launch(url, url)
+    assert json.loads(sidebar.read_text())["session"]["tabs"][0]["link"]["url"] == url
+    launch(url)
+    before = snapshot()
+    launch(base + "/private", "--private", base + "/private")
+    assert snapshot() == before, "Private browsing modified normal data"
+    startup.write_text("restore = false\n")
+    launch(base + "/fresh", base + "/fresh")
+    assert not json.loads(sidebar.read_text()).get("session")
+    with sqlite3.connect(root / "history.sqlite3") as db:
+        assert db.execute("SELECT DISTINCT url FROM visits ORDER BY url").fetchall() == [
+            (base + "/fresh",), (url,)
+        ]
+    server.shutdown()
+print("M5 verified fresh start, opt-in restore, local history and private isolation")

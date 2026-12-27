@@ -64,9 +64,14 @@ struct Window {
     initial: Option<String>,
     check_url: Option<String>,
     check: Option<workspace::Check>,
+    last_tick: std::time::Instant,
 }
 
 impl Window {
+    fn stop(&mut self) {
+        self.local_tick(self.ws.prefs.startup.restore, true);
+        self.engine.stop();
+    }
     fn perform(&mut self, action: Action, tx: &mut Tx) {
         match action {
             Action::DevTools => self.inspect(tx),
@@ -119,14 +124,18 @@ impl Window {
 fn poll(s: &mut Window, _: f64, tx: &mut Tx) -> bool {
     tx.wake_after(Duration::from_millis(8));
     s.engine.pump();
-    let mut dirty = s.update_pages(tx);
-    dirty |= s.preferences();
+    let mut dirty = s.preferences();
+    dirty |= s.update_pages(tx);
+    if s.last_tick.elapsed() >= Duration::from_millis(300) {
+        s.local_tick(s.ws.prefs.startup.restore, false);
+        s.last_tick = std::time::Instant::now();
+    }
     if let Some(mut check) = s.check.take() {
         dirty |= check.run(s, tx);
         s.check = Some(check);
     } else if s.check_url.as_ref() == Some(&s.nav.url) && !s.nav.loading {
         let title = s.engine.title(0);
-        if title.starts_with("Ply scroll ") {
+        if title.starts_with("Ply scroll ") || title == "Ply local fixture" {
             println!("{title}");
             tx.quit();
         }
@@ -233,6 +242,10 @@ static UNZOOM: rune::Icon = rune::Icon {
     view: 20.,
     body: r#"<path d="M3 3l5 5M3 8h5V3m9 14-5-5m5 0h-5v5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
+glyph!(
+    DOWNLOAD,
+    "M10 2V13M5 8L10 13L15 8M3 13V16Q3 18 5 18H15Q17 18 17 16V13"
+);
 const UNZOOM_WIDTH: f32 = 32.;
 // Keep window controls stable. Every new pane kind chooses its own actions here.
 fn pane_toolbar(s: &Window, root: El, w: f32, d: f32) -> El {
@@ -300,6 +313,20 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         && error.is_none();
 
     let mut root = pane_toolbar(s, el().w_full().h_full().fill(t.bg), w, d);
+    if browser_engine::private_window() {
+        root = root.child(
+            el().absolute(273., 14.)
+                .size(65., 24.)
+                .radius(12.)
+                .fill(rune::Color::srgb(0x714cca))
+                .center()
+                .child(
+                    text("Private")
+                        .font(rune::TextStyle::new(12., 600.))
+                        .color(rune::Color::srgb(0xffffff)),
+                ),
+        );
+    }
     if s.zoomed() {
         root = root.child(
             interactive(
@@ -307,7 +334,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                     .label("Unzoom pane")
                     .role("button")
                     .help(s.ws.prefs.hint("Unzoom pane", 16))
-                    .absolute(w - 194., 10.)
+                    .absolute(w - 228., 10.)
                     .size(UNZOOM_WIDTH, 32.)
                     .radius(8.)
                     .fill(t.control_off)
@@ -366,9 +393,15 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                                 .color(t.text_secondary),
                         )
                         .child(
-                            text("Temporary session")
-                                .font(rune::TextStyle::new(12., 400.))
-                                .color(t.text_secondary),
+                            text(if browser_engine::private_window() {
+                                "Private window"
+                            } else if s.ws.prefs.startup.restore {
+                                "Restore tabs on launch"
+                            } else {
+                                "Fresh start"
+                            })
+                            .font(rune::TextStyle::new(12., 400.))
+                            .color(t.text_secondary),
                         ),
                 ),
         );
@@ -378,6 +411,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         ("Split right", &RIGHT, 13, w - 78.),
         ("Split down", &DOWN, 14, w - 44.),
         ("Overview", &OVERVIEW, 18, w - 112.),
+        ("Downloads", &DOWNLOAD, 61, w - 188.),
     ] {
         root = root.child(
             interactive(
@@ -400,31 +434,43 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
 }
 
 pub fn run() {
-    let engine = Engine::browser();
+    let ws = Workspace::new();
+    let engine = Engine::browser(ws.prefs.startup.remember);
     let runtime = engine.runtime();
     rune::orderly_exit();
     let s = Window {
         engine,
-        ws: Workspace::new(),
+        ws,
+        last_tick: std::time::Instant::now(),
         nav: Navigation::default(),
         editing: false,
         check: workspace::Check::new(),
-        check_url: std::env::var("PLY_CHECK_URL").ok(),
+        check_url: std::env::var("PLY_CHECK_URL")
+            .or_else(|_| std::env::var("PLY_CHECK_M5_URL"))
+            .ok(),
         initial: Some(
             std::env::args()
-                .nth(1)
+                .skip(1)
+                .find(|arg| arg != "--private")
                 .filter(|s| !s.starts_with('-'))
                 .unwrap_or_default(),
         ),
     };
     AppSpec {
         poll: Some(poll),
-        min_size: Some((540., 320.)),
+        min_size: Some((
+            if browser_engine::private_window() {
+                576.
+            } else {
+                540.
+            },
+            320.,
+        )),
         ..AppSpec::new("Ply", (1180., 780.), || unreachable!(), view)
     }
     .with_state(s)
-    .on_close(|s, _| s.engine.stop())
-    .on_quit(|s, _| s.engine.stop())
+    .on_close(|s, _| s.stop())
+    .on_quit(|s, _| s.stop())
     .run();
     drop(runtime);
 }

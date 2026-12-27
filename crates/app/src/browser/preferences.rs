@@ -26,6 +26,19 @@ fn commands() -> Vec<Command> {
     };
     for (category, items) in [
         (
+            "Library",
+            &[
+                ("Bookmark Page", 57, "⌘B"),
+                ("Search Bookmarks", 58, "⇧⌘B"),
+                ("Search History", 59, "⌘Y"),
+                ("New Private Window", 60, "⇧⌘N"),
+                ("Downloads", 61, "⌘J"),
+                ("Downloads Manager", 62, "⇧⌘J"),
+                ("Save Page", 63, "⇧⌘S"),
+                ("Remove Bookmark", 64, ""),
+            ][..],
+        ),
+        (
             "Tabs",
             &[
                 ("New Tab", 33, "⌘T"),
@@ -209,19 +222,26 @@ struct Request {
     value: Option<serde_json::Value>,
 }
 type Stamp = Option<(SystemTime, u64)>;
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Startup {
+    pub restore: bool,
+    pub remember: bool,
+}
 #[derive(Default)]
 pub struct Preferences {
     dir: Option<PathBuf>,
     pub commands: Vec<Command>,
     pub look: Appearance,
+    pub startup: Startup,
     keys: Keymap,
     pub dark: bool,
     pub inspector: bool,
     checked: Option<Instant>,
-    stamp: [Stamp; 2],
+    stamp: [Stamp; 3],
     error: String,
 }
-const FILES: [&str; 2] = ["config.toml", "keybindings.toml"];
+const FILES: [&str; 3] = ["config.toml", "keybindings.toml", "startup.toml"];
 fn read<T: serde::de::DeserializeOwned + Default>(
     path: &Path,
     optional: bool,
@@ -253,20 +273,20 @@ fn write(path: &Path, value: &impl Serialize) -> Result<(), String> {
 }
 impl Preferences {
     pub fn new() -> Self {
-        let dir = std::env::var_os("PLY_CONFIG_DIR")
-            .map(PathBuf::from)
-            .or_else(|| {
-                if cfg!(test) || std::env::var_os("PLY_CHECK_URL").is_some() {
-                    None
-                } else {
-                    Some(
-                        PathBuf::from(std::env::var_os("HOME")?)
-                            .join("Library/Application Support/Ply"),
-                    )
-                }
-            });
+        let dir = if cfg!(test) || browser_engine::private_window() {
+            None
+        } else {
+            std::env::var_os("PLY_CONFIG_DIR")
+                .map(PathBuf::from)
+                .or_else(browser_engine::data_dir)
+        };
+        let startup = dir
+            .as_ref()
+            .and_then(|d| read(&d.join(FILES[2]), true).ok())
+            .unwrap_or_default();
         let mut p = Self {
             dir,
+            startup,
             commands: commands(),
             dark: true,
             ..Default::default()
@@ -315,7 +335,7 @@ impl Preferences {
             &self.keys.browser
         }
     }
-    fn stamps(dir: &Path) -> [Stamp; 2] {
+    fn stamps(dir: &Path) -> [Stamp; 3] {
         FILES.map(|file| {
             let m = fs::metadata(dir.join(file)).ok()?;
             Some((m.modified().ok()?, m.len()))
@@ -326,6 +346,7 @@ impl Preferences {
         look.validate()?;
         let mut keys: Keymap = read(&dir.join(FILES[1]), true)?;
         keys.complete(&self.commands)?;
+        self.startup = read(&dir.join(FILES[2]), true)?;
         self.look = look;
         self.keys = keys;
         Ok(())
@@ -334,10 +355,14 @@ impl Preferences {
         let index = match r.section.as_str() {
             "look" => 0,
             "keys" => 1,
+            "startup" => 2,
             _ => return Err("Unknown section".into()),
         };
         let path = dir.join(FILES[index]);
         let transfer = || r.path.as_deref().ok_or("Choose a TOML file".to_owned());
+        if index == 2 && !matches!(r.action.as_str(), "edit" | "reset") {
+            return Err("Startup options stay local".into());
+        }
         if r.action == "export" {
             return if index == 0 {
                 write(transfer()?, &self.look)
@@ -363,7 +388,9 @@ impl Preferences {
                 }
             };
         }
-        if index == 0 {
+        if index == 2 {
+            write(&path, &edit!(Startup))?
+        } else if index == 0 {
             let a = edit!(Appearance);
             a.validate()?;
             write(&path, &a)?
@@ -417,7 +444,7 @@ impl Preferences {
             self.dark = dark;
         }
         if changed {
-            engine.settings_sync(&serde_json::json!({"look":self.look,"keys":self.keys,"commands":self.commands,"dark":self.dark,"error":self.error}).to_string());
+            engine.settings_sync(&serde_json::json!({"startup":self.startup,"private":browser_engine::private_window(),"look":self.look,"keys":self.keys,"commands":self.commands,"dark":self.dark,"error":self.error}).to_string());
         }
         self.inspector = inspector;
         changed

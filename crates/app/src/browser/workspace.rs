@@ -1,3 +1,4 @@
+mod bookmarks;
 mod sidebar;
 use super::*;
 use browser_engine::{Input, Tile};
@@ -58,6 +59,7 @@ pub(super) struct Workspace {
     gap: f32,
     radius: i32,
     side: Sidebar,
+    bookmarks: bookmarks::Bookmarks,
     area: Cell<Rect>,
     drag: Option<Drag>,
     hint: Option<(Id, i32)>,
@@ -95,6 +97,7 @@ impl Workspace {
             gap: setting("PLY_GAP", 8., 4., 24.),
             radius: setting("PLY_RADIUS", 10., 0., 24.) as i32,
             side: Sidebar::new(),
+            bookmarks: bookmarks::Bookmarks::new(),
             area: Cell::new(Rect::default()),
             drag: None,
             hint: None,
@@ -203,10 +206,17 @@ impl Window {
         if self.initial.is_some() && self.engine.navigation(id, None).is_some() {
             self.nav.clone_from(&self.ws.pages[&id]);
             let first = self.initial.take().unwrap();
-            self.restore_pins(tx);
+            self.restore_pins(self.ws.prefs.startup.restore, tx);
             self.incoming(tx);
             if !first.is_empty() {
-                self.submit(&first, tx);
+                if self.ws.prefs.startup.restore
+                    && !self.ws.side.restoring.is_empty()
+                    && let Ok(url) = destination(&first)
+                {
+                    self.create_tab(&url, None, String::new(), tx);
+                } else {
+                    self.submit(&first, tx);
+                }
             }
             dirty = true;
         } else if self.nav != self.ws.pages[&id] {
@@ -335,6 +345,7 @@ impl Window {
         let area = self.ws.area.get();
         let n = self.ws.tabs.len();
         match code {
+            57..=64 => return self.library_command(code, tx),
             33..=38 => return self.sidebar_command(code, tx),
             13 | 14 => return self.split(code == 14, "", tx),
             15 => {

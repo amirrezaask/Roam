@@ -943,3 +943,5 @@ void ply_monitor(void) {
 void ply_check_close(void) {
     [[root().window standardWindowButton:NSWindowCloseButton] performClick:nil];
 }
+
+#include "downloads.m"

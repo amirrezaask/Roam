@@ -1,5 +1,63 @@
 use super::*;
 impl Window {
+    pub(in crate::browser::workspace) fn library_command(&mut self, code: i32, tx: &mut Tx) {
+        let url = self.nav.url.clone();
+        match code {
+            57 | 63 | 64
+                if self.focused_kind() != PaneKind::Browser
+                    || url == HOME
+                    || url.is_empty()
+                    || destination(&url).is_err() =>
+            {
+                self.prompt(Editor::Address, "");
+                self.engine.address_error("Open a website first");
+            }
+            57 => match self.ws.bookmarks.tags(&url) {
+                Ok(tags) => {
+                    self.ws.bookmarks.pending = Some((url, self.nav.title.clone()));
+                    self.prompt(Editor::Tags, &tags.unwrap_or_default());
+                }
+                Err(_) => {
+                    self.prompt(Editor::Address, "");
+                    self.engine.address_error("Bookmarks unavailable");
+                }
+            },
+            58 | 59 => {
+                self.prompt(Editor::New(None), if code == 58 { "*" } else { "~" });
+                self.engine.prompt(if code == 58 {
+                    "Search bookmarks by title, URL or tag"
+                } else {
+                    "Search browsing history"
+                });
+            }
+            60 => {
+                match std::env::current_exe().and_then(|exe| {
+                    std::process::Command::new(exe)
+                        .arg("--private")
+                        .env("PLY_PRIVATE", "1")
+                        .spawn()
+                }) {
+                    Ok(mut child) => {
+                        std::thread::spawn(move || {
+                            let _ = child.wait();
+                        });
+                    }
+                    Err(e) => eprintln!("Ply private window: {e}"),
+                }
+            }
+            61 | 62 => self.engine.downloads(code == 62),
+            63 => self.engine.save_page(self.ws.id(), &url),
+            64 => {
+                let removed = self.ws.bookmarks.remove(&url);
+                self.library_command(58, tx);
+                if !matches!(removed, Ok(true)) {
+                    self.engine.address_error("No bookmark removed");
+                }
+            }
+            _ => self.perform(Action::Page, tx),
+        }
+    }
+
     pub(in crate::browser::workspace) fn results(&self, value: &str) {
         if !matches!(self.ws.side.editor, Editor::Address | Editor::New(_)) {
             return;
@@ -25,6 +83,15 @@ impl Window {
     ) {
         let input = raw.trim();
         let editor = self.ws.side.editor;
+        if editor == Editor::Tags {
+            if self.ws.bookmarks.save(input).is_err() {
+                self.engine.address_error("Could not save bookmark");
+                return;
+            }
+            self.ws.side.editor = Editor::Address;
+            self.perform(Action::Page, tx);
+            return;
+        }
         if matches!(editor, Editor::Address | Editor::New(_)) {
             if let Some((kind, query)) = prefix(input) {
                 let Some((_, action)) = self.matches(kind, query).into_iter().nth(selected) else {
@@ -41,6 +108,11 @@ impl Window {
                             },
                             tx,
                         );
+                    }
+                    Choice::Link(url) => {
+                        if let Ok(url) = destination(&url) {
+                            self.create_tab(&url, None, String::new(), tx);
+                        }
                     }
                     Choice::Tab(i) => self.activate(i, tx),
                     Choice::Group(k) => {
@@ -117,6 +189,22 @@ impl Window {
     fn matches(&self, kind: char, query: &str) -> Vec<(String, Choice)> {
         let mut list = Vec::new();
         match kind {
+            '*' => {
+                if let Ok(rows) = self.ws.bookmarks.search(query) {
+                    for (label, url) in rows {
+                        list.push((label, Choice::Link(url)));
+                    }
+                }
+            }
+            '~' => {
+                if let Some(history) = &self.ws.side.history
+                    && let Ok(rows) = history.search(query)
+                {
+                    for (title, url) in rows {
+                        list.push((format!("{title}   ·   {url}"), Choice::Link(url)));
+                    }
+                }
+            }
             '@' => {
                 for (i, t) in self.ws.tabs.iter().enumerate() {
                     list.push((self.ws.label(t), Choice::Tab(i)))
@@ -145,12 +233,13 @@ impl Window {
 }
 enum Choice {
     Command(i32),
+    Link(String),
     Tab(usize),
     Group(Id),
 }
 fn prefix(input: &str) -> Option<(char, &str)> {
     let k = input.chars().next()?;
-    matches!(k, '@' | '#' | '>').then(|| (k, input[1..].trim()))
+    matches!(k, '@' | '#' | '>' | '*' | '~').then(|| (k, input[1..].trim()))
 }
 fn alias(input: &str) -> Option<String> {
     let (key, q) = input.split_once(' ')?;

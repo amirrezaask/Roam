@@ -105,11 +105,12 @@ static PlySettings *prefs;
     [_window center];
     NSView *v = [[PlySheet alloc] initWithFrame:NSMakeRect(0, 0, 620, 600)];
     _window.contentView = v;
-    _tabs = [NSSegmentedControl segmentedControlWithLabels:@[ @"Appearance", @"Shortcuts" ]
-                                              trackingMode:NSSegmentSwitchTrackingSelectOne
-                                                    target:self
-                                                    action:@selector(section:)];
-    _tabs.frame = NSMakeRect(181, 14, 258, 32);
+    _tabs =
+        [NSSegmentedControl segmentedControlWithLabels:@[ @"Appearance", @"Shortcuts", @"Startup" ]
+                                          trackingMode:NSSegmentSwitchTrackingSelectOne
+                                                target:self
+                                                action:@selector(section:)];
+    _tabs.frame = NSMakeRect(126, 14, 368, 32);
     _tabs.selectedSegment = 0;
     [v addSubview:_tabs];
     _scope = [NSSegmentedControl segmentedControlWithLabels:@[ @"Browser", @"Inspector" ]
@@ -138,10 +139,10 @@ static PlySettings *prefs;
     });
     button(v, NSMakeRect(374, 550, 105, 32), @"Import…", ^(__unused PlyButton *b) {
       [prefs transfer:YES];
-    });
+    }).tag = 51;
     button(v, NSMakeRect(489, 550, 110, 32), @"Export…", ^(__unused PlyButton *b) {
       [prefs transfer:NO];
-    });
+    }).tag = 51;
     return self;
 }
 - (NSString *)context {
@@ -163,7 +164,7 @@ static PlySettings *prefs;
 - (void)send:(NSString *)action value:(id)value path:(NSString *)path {
     NSDictionary *r = @{
         @"action" : action,
-        @"section" : _tabs.selectedSegment ? @"keys" : @"look",
+        @"section" : @[ @"look", @"keys", @"startup" ][_tabs.selectedSegment],
         @"value" : value ?: NSNull.null,
         @"path" : path ?: NSNull.null
     };
@@ -322,7 +323,7 @@ static PlySettings *prefs;
     CGFloat y = 0;
     NSString *q = _search.stringValue;
     NSDictionary *map = snapshot[@"keys"][self.context];
-    for (NSString *category in @[ @"Tabs", @"Navigation", @"Panes", @"Layout" ]) {
+    for (NSString *category in @[ @"Library", @"Tabs", @"Navigation", @"Panes", @"Layout" ]) {
         BOOL shown = NO;
         NSMutableDictionary *defaults = [NSMutableDictionary dictionary];
         for (NSDictionary *item in snapshot[@"commands"]) {
@@ -381,14 +382,53 @@ static PlySettings *prefs;
         label(doc, NSMakeRect(28, 30, 500, 24), @"No matching commands", YES);
     return y + 16;
 }
+- (void)startupChanged:(NSButton *)sender {
+    NSMutableDictionary *values = [snapshot[@"startup"] mutableCopy];
+    values[sender.identifier] = sender.state == NSControlStateValueOn ? @YES : @NO;
+    [self send:@"edit" value:values path:nil];
+}
+- (CGFloat)startup:(NSView *)doc {
+    CGFloat y = 22;
+    for (NSArray *row in @[
+             @[
+                 @"restore", @"Restore tabs and groups on launch",
+                 @"Restores one page per tab. Split layouts are temporary."
+             ],
+             @[
+                 @"remember", @"Keep website logins between launches",
+                 @"Uses macOS Keychain after restarting Ply. Rebuilds may prompt again."
+             ]
+         ]) {
+        NSButton *toggle = [NSButton checkboxWithTitle:row[1]
+                                                target:self
+                                                action:@selector(startupChanged:)];
+        toggle.frame = NSMakeRect(28, y, 550, 24);
+        toggle.identifier = row[0];
+        toggle.state = [snapshot[@"startup"][row[0]] boolValue] ? NSControlStateValueOn
+                                                                : NSControlStateValueOff;
+        [doc addSubview:toggle];
+        label(doc, NSMakeRect(49, y + 28, 540, 24), row[2], YES);
+        y += 82;
+    }
+    label(doc, NSMakeRect(30, y + 10, 555, 23),
+          @"Private windows always start fresh and discard their website data on quit.", YES);
+    return y + 50;
+}
 - (void)render {
     _recording = nil;
     BOOL keyboard = _tabs.selectedSegment == 1;
+    BOOL startup = _tabs.selectedSegment == 2;
+    for (NSView *v in _window.contentView.subviews)
+        if (v.tag == 51)
+            v.hidden = startup;
+
     _scope.hidden = _search.hidden = !keyboard;
     _list.frame = keyboard ? NSMakeRect(0, 94, 620, 410) : NSMakeRect(0, 58, 620, 446);
     NSPoint origin = _list.contentView.bounds.origin;
     PlySheet *doc = [[PlySheet alloc] initWithFrame:NSZeroRect];
-    CGFloat h = keyboard ? [self bindings:doc] : [self appearance:doc];
+    CGFloat h = startup    ? [self startup:doc]
+                : keyboard ? [self bindings:doc]
+                           : [self appearance:doc];
     doc.frame = NSMakeRect(0, 0, 600, MAX(h, _list.frame.size.height));
     _list.documentView = doc;
     [doc scrollPoint:origin];
@@ -397,6 +437,8 @@ static PlySettings *prefs;
                               ? error
                               : (keyboard ? @"Click a shortcut to change it, or + to add another."
                                           : @"Changes apply immediately.");
+    if (startup && !error.length)
+        _status.stringValue = @"These choices apply to normal windows only.";
     _status.toolTip = error;
     _status.textColor = error.length ? NSColor.systemOrangeColor : NSColor.secondaryLabelColor;
 }
@@ -404,6 +446,13 @@ static PlySettings *prefs;
 void ply_open_settings(void) {
     if (!snapshot)
         return;
+    if ([snapshot[@"private"] boolValue]) {
+        NSAlert *notice = [NSAlert new];
+        notice.messageText = @"Settings are available in a normal window";
+        notice.informativeText = @"This private window keeps its data separate.";
+        [notice beginSheetModalForWindow:root().window completionHandler:nil];
+        return;
+    }
     if (!prefs)
         prefs = [PlySettings new];
     prefs.window.appearance = root().window.appearance;

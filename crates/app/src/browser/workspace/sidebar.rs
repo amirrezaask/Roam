@@ -2,6 +2,7 @@ mod check;
 mod input;
 mod menu;
 mod palette;
+mod session;
 mod view;
 use super::*;
 use serde::{Deserialize, Serialize};
@@ -49,7 +50,7 @@ impl std::ops::DerefMut for Tab {
     }
 }
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 struct Group {
     id: Id,
     name: String,
@@ -57,15 +58,17 @@ struct Group {
     icon: usize,
     collapsed: bool,
 }
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize, PartialEq)]
 struct Link {
     name: String,
     url: String,
 }
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 struct Library {
     saved: Vec<(Group, Vec<Link>)>,
     pinned: Vec<(bool, Link)>,
+    #[serde(default)]
+    session: Option<session::Session>,
     #[serde(default)]
     right: bool,
     #[serde(default)]
@@ -104,12 +107,17 @@ pub(super) enum Editor {
     Group,
     Name(Id),
     Rename(Id),
+    Tags,
 }
 pub(super) struct Sidebar {
     groups: Vec<Group>,
     next: Id,
     library: Library,
     path: Option<PathBuf>,
+    history: Option<session::History>,
+    session_synced: Option<Instant>,
+    secondary: bool,
+    pub(super) restoring: std::collections::BTreeSet<Id>,
     offset: Cell<usize>,
     wheel: f32,
     pub(super) measured: Cell<f32>,
@@ -126,12 +134,13 @@ pub(super) struct Sidebar {
 }
 impl Sidebar {
     pub(super) fn new() -> Self {
-        let path = if std::env::var_os("PLY_CHECK_URL").is_some() || cfg!(test) {
+        let dir = if cfg!(test) {
             None
         } else {
-            std::env::var_os("HOME")
-                .map(|h| PathBuf::from(h).join("Library/Application Support/Ply/sidebar.json"))
+            browser_engine::data_dir()
         };
+        let path = dir.as_ref().map(|dir| dir.join("sidebar.json"));
+        let history = dir.as_ref().and_then(|dir| session::History::open(dir));
         let library: Library = path
             .as_ref()
             .and_then(|p| std::fs::read(p).ok())
@@ -143,6 +152,10 @@ impl Sidebar {
             visible: library.mode == Mode::Fixed,
             library,
             path,
+            history,
+            session_synced: None,
+            secondary: std::env::args().nth(1).as_deref() == Some("--open-group"),
+            restoring: std::collections::BTreeSet::new(),
             offset: Cell::new(0),
             wheel: 0.,
             measured: Cell::new(0.),
@@ -182,7 +195,14 @@ impl Sidebar {
         if let Some(p) = &self.path {
             std::fs::create_dir_all(p.parent().unwrap())?;
             let tmp = p.with_extension(format!("{}.tmp", std::process::id()));
-            std::fs::write(&tmp, serde_json::to_vec(&self.library)?)?;
+            let mut library = self.library.clone();
+            if self.secondary {
+                library.session = std::fs::read(p)
+                    .ok()
+                    .and_then(|data| serde_json::from_slice::<Library>(&data).ok())
+                    .and_then(|library| library.session);
+            }
+            std::fs::write(&tmp, serde_json::to_vec(&library)?)?;
             std::fs::rename(tmp, p)?;
         }
         Ok(())
@@ -478,7 +498,7 @@ impl Window {
         }
         true
     }
-    fn create_tab(&mut self, url: &str, group: Option<Id>, name: String, tx: &mut Tx) {
+    pub(super) fn create_tab(&mut self, url: &str, group: Option<Id>, name: String, tx: &mut Tx) {
         let pane = self.ws.next;
         self.ws.next += 1;
         self.engine.open_web_page(pane);
@@ -495,20 +515,8 @@ impl Window {
             self.engine.navigate(pane, url);
         }
     }
-    pub(super) fn restore_pins(&mut self, tx: &mut Tx) {
-        let pins = self.ws.side.library.pinned.clone();
-        for (favorite, link) in pins {
-            let Ok(url) = destination(&link.url) else {
-                continue;
-            };
-            self.create_tab(&url, None, link.name, tx);
-            let t = self.ws.tabs.last_mut().unwrap();
-            t.pinned = true;
-            t.favorite = favorite;
-        }
-        if self.ws.tabs.len() > 1 {
-            self.activate(0, tx);
-        }
+    pub(super) fn restore_pins(&mut self, restore: bool, tx: &mut Tx) {
+        self.restore_session(restore, tx);
     }
     fn prompt(&mut self, editor: Editor, value: &str) {
         self.ws.side.editor = editor;
@@ -516,6 +524,7 @@ impl Window {
         self.results(value);
         self.editing = true;
         self.engine.prompt(match editor {
+            Editor::Tags => "Bookmark tags, separated by commas",
             Editor::Group => "Name a new group",
             Editor::Rename(_) => "Rename group",
             Editor::Name(_) => "Name this tab",
