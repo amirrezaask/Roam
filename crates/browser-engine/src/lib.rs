@@ -1,7 +1,7 @@
 //! CEF and Rune share the main thread. Profiles are disposable during development.
 mod navigation;
 use cef::{args::Args, library_loader::LibraryLoader, *};
-pub use navigation::{Action, Navigation};
+pub use navigation::{Action, Input, Navigation, Tile};
 use std::{
     ffi::c_void,
     sync::{
@@ -153,6 +153,7 @@ wrap_app! {
     }
 }
 struct Page {
+    id: usize,
     browser: Browser,
     shared: Arc<Shared>,
 }
@@ -165,6 +166,7 @@ pub struct Engine {
     stopped: bool,
     live: bool,
     pages: Vec<Page>,
+    retiring: Vec<Arc<Shared>>,
     offscreen: bool,
     runtime: std::rc::Rc<Runtime>,
 }
@@ -210,6 +212,7 @@ impl Engine {
             stopped: false,
             live,
             pages: Vec::new(),
+            retiring: Vec::new(),
             offscreen,
             runtime: std::rc::Rc::new(Runtime {
                 profile,
@@ -225,6 +228,7 @@ impl Engine {
             return;
         }
         do_message_loop_work();
+        self.retiring.retain(|p| !p.closed.load(Ordering::Acquire));
         if !self.pages.is_empty() {
             return;
         }
@@ -237,7 +241,7 @@ impl Engine {
         let number = unsafe { ply_number() };
         eprintln!("probe window {number} scale {}", scale());
         if self.live {
-            self.open_web_page(parent);
+            self.open_web_page(0);
             return;
         }
         for index in 0..2 {
@@ -279,7 +283,11 @@ impl Engine {
                 None,
             )
             .expect("create CEF browser");
-            self.pages.push(Page { browser, shared });
+            self.pages.push(Page {
+                id: index,
+                browser,
+                shared,
+            });
         }
     }
     pub fn probe_extension(&self, id: &str) {
@@ -398,7 +406,9 @@ impl Engine {
                 if h.has_dev_tools() != 0 {
                     h.close_dev_tools();
                 }
-                if !self.offscreen {
+                if self.live {
+                    navigation::remove(&h);
+                } else if !self.offscreen {
                     // SAFETY: detach the live Alloy child before its Rune parent is destroyed.
                     unsafe { ply_detach(h.window_handle()) };
                 }
@@ -409,11 +419,23 @@ impl Engine {
         }
         let start = Instant::now();
         while self
-            .pages
+            .retiring
             .iter()
-            .any(|p| !p.shared.closed.load(Ordering::Acquire))
+            .any(|p| !p.closed.load(Ordering::Acquire))
+            || self
+                .pages
+                .iter()
+                .any(|p| !p.shared.closed.load(Ordering::Acquire))
         {
             if start.elapsed() > Duration::from_secs(5) {
+                for p in &self.pages {
+                    eprintln!(
+                        "page {} closed {}",
+                        p.id,
+                        p.shared.closed.load(Ordering::Acquire)
+                    );
+                }
+                eprintln!("retiring {}", self.retiring.len());
                 eprintln!("CEF close timeout");
                 std::process::exit(1);
             }

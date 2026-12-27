@@ -1,7 +1,9 @@
+mod workspace;
 use browser_engine::{Action, Engine, Navigation};
 use rune::{AppSpec, Cx, El, Key, KeyEvent, TextEdit, Tx, el, text, text_input, tok};
 use std::time::Duration;
 use url::Url;
+use workspace::Workspace;
 
 const BAR: f32 = 52.;
 const HOME: &str = "about:blank";
@@ -51,11 +53,13 @@ fn destination(input: &str) -> Result<String, &'static str> {
 
 struct Window {
     engine: Engine,
+    ws: Workspace,
     nav: Navigation,
     field: TextEdit,
     editing: bool,
     initial: Option<String>,
     check_url: Option<String>,
+    check: Option<workspace::Check>,
     invalid: Option<&'static str>,
 }
 
@@ -72,7 +76,7 @@ impl Window {
     fn perform(&mut self, action: Action, tx: &mut Tx) {
         match action {
             Action::Address => {
-                self.engine.action(action);
+                self.engine.action(self.ws.id(), action);
                 self.editing = true;
                 tx.focus("address", false);
                 tx.select_all_text("address");
@@ -83,9 +87,9 @@ impl Window {
                 }
                 self.editing = false;
                 tx.blur();
-                self.engine.action(action);
+                self.engine.action(self.ws.id(), action);
             }
-            _ => self.engine.action(action),
+            _ => self.engine.action(self.ws.id(), action),
         }
     }
 
@@ -97,8 +101,8 @@ impl Window {
                 self.editing = false;
                 tx.blur();
                 self.field = TextEdit::new(if url == HOME { "" } else { &url });
-                self.engine.navigate(&url);
-                self.engine.action(Action::Page);
+                self.engine.navigate(self.ws.id(), &url);
+                self.engine.action(self.ws.id(), Action::Page);
             }
         }
     }
@@ -107,36 +111,21 @@ impl Window {
 fn poll(s: &mut Window, _: f64, tx: &mut Tx) -> bool {
     tx.wake_after(Duration::from_millis(8));
     s.engine.pump();
-    let mut dirty = false;
-    if let Some(nav) = s.engine.navigation(s.initial.is_none().then_some(&s.nav)) {
-        if let Some(first) = s.initial.take() {
-            s.nav = nav;
-            if first.is_empty() {
-                s.perform(Action::Address, tx);
-            } else {
-                s.field = TextEdit::new(&first);
-                s.submit(tx);
-            }
-            dirty = true;
-        } else {
-            let moved = nav.url != s.nav.url;
-            s.nav = nav;
-            if moved && !s.editing {
-                s.restore();
-            }
-            dirty = true;
-        }
-    }
-    if s.check_url.as_ref() == Some(&s.nav.url) && !s.nav.loading {
+    let mut dirty = s.update_pages(tx);
+    if let Some(mut check) = s.check.take() {
+        dirty |= check.run(s, tx);
+        s.check = Some(check);
+    } else if s.check_url.as_ref() == Some(&s.nav.url) && !s.nav.loading {
         let title = s.engine.title(0);
         if title.starts_with("Ply scroll ") {
             println!("{title}");
             tx.quit();
         }
     }
-    while let Some(action) = s.engine.shortcut() {
-        s.perform(action, tx);
-        dirty = true;
+    while let Some(input) = s.engine.input() {
+        if s.check.is_none() {
+            dirty |= s.input(input, tx);
+        }
     }
     dirty
 }
@@ -172,15 +161,14 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     let error = s.invalid.or(s.nav.error.as_deref());
     let top = BAR + if error.is_some() { 34. } else { 0. };
     let home = (s.nav.url == HOME || s.nav.url.is_empty()) && error.is_none();
-    s.engine
-        .layout(0, [0, top as i32, w as i32, (h - top).max(1.) as i32], home);
+
     let field = text_input(&s.field, tok::type_::BODY)
         .key("address")
         .label("Address or search")
         .single_line()
         .select_all_on_focus(true)
         .absolute(202., 9.)
-        .size(w - 260., 34.)
+        .size(w - 400., 34.)
         .radius(10.)
         .padding(8.)
         .fill(t.control_off)
@@ -231,7 +219,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 .absolute(20., BAR + 3.),
         );
     }
-    if home {
+    if home && s.single() {
         root = root.child(
             el().key("home")
                 .size(w, h - BAR)
@@ -255,7 +243,30 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 ),
         );
     }
-    root
+    for (i, (label, icon, code)) in [
+        ("Tabs  ⌘S", "◧", 28),
+        ("Split right  ⌘D", "◫", 13),
+        ("Split down  ⇧⌘D", "⊟", 14),
+        ("Overview  ⌥⌘O", "⊞", 18),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        root = root.child(
+            el().key(label)
+                .label(label)
+                .role("button")
+                .help(label)
+                .absolute(w - 182. + i as f32 * 34., 10.)
+                .size(32., 32.)
+                .radius(8.)
+                .center()
+                .hover_fill(t.control_off)
+                .child(text(icon).font(tok::type_::TITLE).color(t.text))
+                .on_press(move |s: &mut Window, tx: &mut Tx| s.command(code, tx)),
+        );
+    }
+    s.tiles(root, w, h, top)
 }
 
 pub fn run() {
@@ -264,10 +275,12 @@ pub fn run() {
     rune::orderly_exit();
     let s = Window {
         engine,
+        ws: Workspace::new(),
         nav: Navigation::default(),
         field: TextEdit::new(""),
         editing: false,
         invalid: None,
+        check: workspace::Check::new(),
         check_url: std::env::var("PLY_CHECK_URL").ok(),
         initial: Some(
             std::env::args()

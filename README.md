@@ -1,6 +1,6 @@
 # Ply
 
-Ply is a keyboard-first browser for Apple Silicon Macs running macOS 26 or later. The current development build opens one Chromium pane. In the planned layout, each tab owns a horizontally scrolling canvas of columns with vertically stacked panes.
+Ply is a keyboard-first browser for Apple Silicon Macs running macOS 26 or later. Each tab owns a horizontally scrolling canvas of columns with vertically stacked panes.
 
 ## Design
 
@@ -17,13 +17,16 @@ Use an Apple Silicon Mac with macOS 26+, Rust, Xcode command line tools and CMak
 scripts/ply
 scripts/ply https://example.com
 scripts/check-m1              # Local redirect and scroll check, requires Python 3
+scripts/check-m2              # Four live panes, scrolling, state and layout checks
 ```
 
 Press ⌘L to enter a web address or Google search. Return opens it and Escape cancels editing. Use ⌘[ and ⌘] for history, ⌘R to reload and ⌥⌘I for Chromium DevTools. After building, launch again with `open target/debug/Ply.app`.
 
 **Use test data only.** Sessions are temporary and use Chromium’s mock Keychain to avoid password prompts. Avoid signing in or entering real secrets. Ply leaves macOS Keychain settings alone.
 
-See [M1 navigation and scrolling](docs/m1.md) for measurements and limitations.
+Split right with ⌘D, stack below with ⇧⌘D or duplicate the current URL with ⌥⌘D. Use ⌥⌘ with the arrow keys to focus a pane. Hold Option while scrolling to pan the canvas. Toggle zoom with ⇧⌘Return and overview with ⌥⌘O.
+
+See [M2 pane controls and measurements](docs/m2.md) and [M1 navigation](docs/m1.md).
 
 ## Run the M0 probe
 

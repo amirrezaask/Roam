@@ -30,7 +30,7 @@ A window contains tabs, optionally organized into groups. A tab owns an ordered 
 3. Compute rectangles and clipping independently of web content. Rune animates transitions. Send viewport size, scale and visibility changes through the pane interface.
 4. Route browser events by pane ID. Ignore stale callbacks after closure. Keep CEF handles inside browser-engine and avoid blocking input on disk or Git operations.
 
-Proposed layout convention for review in M2 — left/right inserts a neighboring column and up/down splits the current stack. Closing the last item in a column removes the column. A fixed-width neighbor keeps its width as the gap closes.
+[M2 layout convention](m2.md) — left/right inserts a neighboring column and up/down splits the current stack. Closing the last item in a column removes the column. A fixed-width neighbor keeps its width as the gap closes.
 
 ## Rendering decision for M0
 

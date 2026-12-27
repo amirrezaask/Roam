@@ -1,0 +1,153 @@
+//! Only enabled by the loopback integration fixture in scripts/check-m2.
+use super::*;
+
+pub(crate) struct Check {
+    url: String,
+    step: usize,
+    after: Instant,
+    token: String,
+    count: u32,
+}
+impl Check {
+    pub(crate) fn new() -> Option<Self> {
+        let url = std::env::var("PLY_CHECK_URL").ok()?;
+        (std::env::var("PLY_CHECK_M2").as_deref() == Ok("1")
+            && url.starts_with("http://127.0.0.1:"))
+        .then(|| Self {
+            url,
+            step: 0,
+            after: Instant::now(),
+            token: String::new(),
+            count: 0,
+        })
+    }
+    fn exercise_pointer(s: &mut Window, tx: &mut Tx) {
+        let area = s.ws.area.get();
+        let gap = s.ws.gap;
+        let send = |s: &mut Window, tx: &mut Tx, code, x, y| {
+            s.input(Input { code, x, y }, tx);
+        };
+        // Freeze at a known offset before testing hit regions in window points.
+        s.ws.tab_mut().tick(1.);
+        let tiles = s.ws.tab().layout(area, gap);
+        let a = tiles[0].1;
+        let b = tiles[1].1;
+        let (ax, bx, y) = (a.x + a.w / 2., b.x + b.w / 2., a.y + 14.);
+        send(s, tx, 80, ax, y);
+        assert_eq!(s.ws.id(), 0);
+        s.perform(Action::Address, tx);
+        send(s, tx, 80, bx, y);
+        assert_eq!(s.ws.id(), 0);
+        s.perform(Action::Page, tx);
+        let divider = b.x - gap / 2.;
+        send(s, tx, 81, divider, y);
+        send(s, tx, 83, divider - 50., y);
+        send(s, tx, 84, divider - 50., y);
+        assert!(s.ws.tab().layout(area, gap)[0].1.w < a.w);
+        send(s, tx, 82, divider - 50., y);
+        assert_eq!(s.ws.tab().layout(area, gap)[0].1.w, a.w);
+        for (src, dst) in [(ax, bx), (bx, ax)] {
+            send(s, tx, 81, src, y);
+            send(s, tx, 83, dst, a.y + a.h / 2.);
+            assert_eq!(s.ws.hint, Some((1, 5)));
+            send(s, tx, 84, dst, a.y + a.h / 2.);
+        }
+        assert_eq!(s.ws.tab().ids().collect::<Vec<_>>(), [0, 1]);
+        send(s, tx, 81, bx, y);
+        send(s, tx, 84, ax, a.y + a.h - 10.);
+        assert_eq!(s.ws.tab().neighbor(Up), 0);
+        s.command(45, tx);
+        assert_eq!(s.ws.id(), 1);
+        for _ in 0..3 {
+            s.command(25, tx);
+        }
+    }
+    pub(crate) fn run(&mut self, s: &mut Window, tx: &mut Tx) -> bool {
+        if Instant::now() < self.after {
+            return false;
+        }
+        let title = s.engine.page_title(0);
+        let parts: Vec<_> = title.split_whitespace().collect();
+        if parts.len() != 3 || parts[0].len() != 36 {
+            return false;
+        }
+        let count = parts[1].parse::<u32>().unwrap();
+        let mut delay = 110;
+        match self.step {
+            0 => {
+                self.token = parts[0].into();
+                s.split(false, &self.url, tx);
+            }
+            1 => {
+                Self::exercise_pointer(s, tx);
+                s.split(true, &self.url, tx);
+            }
+            2 => {
+                s.split(false, &format!("{}?measure", self.url), tx);
+                delay = 600;
+            }
+            3 => {
+                let area = s.ws.area.get();
+                let (_, r) = s.ws.tab().layout(area, s.ws.gap)[0];
+                assert!(r.x + r.w <= area.x, "first pane should be fully offscreen");
+                self.count = count;
+            }
+            4 => {
+                let result = s.engine.page_title(3);
+                if !result.starts_with("Ply scroll ") || count <= self.count {
+                    self.after = Instant::now() + Duration::from_millis(150);
+
+                    return false;
+                }
+                println!("{result}");
+                eprintln!("Offscreen timer progressed {} ticks", count - self.count);
+                s.command(41, tx);
+                assert_eq!(s.ws.id(), 0);
+            }
+            5 => s.command(18, tx),
+            6 => s.command(18, tx),
+            7 => s.command(16, tx),
+            8 => s.command(16, tx),
+            9 => s.command(49, tx),
+            10 => s.command(19, tx),
+            11 => s.command(45, tx),
+            12 => s.command(53, tx),
+            13 => s.command(20, tx),
+            14 => s.command(22, tx),
+            15 => s.command(23, tx),
+            16 => {
+                assert_eq!(s.ws.id(), 0);
+                s.command(24, tx);
+            }
+            17 => {
+                s.input(
+                    Input {
+                        code: 90,
+                        x: 0.,
+                        y: 0.,
+                    },
+                    tx,
+                );
+            }
+            18 => s.command(21, tx),
+            19 => s.command(15, tx),
+            20 => s.command(17, tx),
+            21 => s.command(15, tx),
+            _ => {
+                assert_eq!(parts[0], self.token);
+                assert_eq!(parts[2], "360");
+                assert_eq!(s.ws.pages.len(), 4);
+                assert_eq!(s.ws.tabs.len(), 1);
+                assert!(s.ws.floating.is_empty());
+                println!(
+                    "M2 verified live form and scroll state, offscreen timer, layout and lifecycle"
+                );
+                tx.quit();
+            }
+        }
+
+        self.step += 1;
+        self.after = Instant::now() + Duration::from_millis(delay);
+        true
+    }
+}

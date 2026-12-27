@@ -12,3 +12,4 @@ workspace = true
 rune.workspace = true
 browser-engine.workspace = true
 url.workspace = true
+multiplexer.workspace = true

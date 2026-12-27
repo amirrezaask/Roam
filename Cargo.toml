@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/app", "crates/browser-engine"]
+members = ["crates/app", "crates/browser-engine", "crates/multiplexer"]
 resolver = "3"
 
 [workspace.package]
@@ -9,6 +9,7 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
+multiplexer = { path = "crates/multiplexer" }
 url = "2.5"
 cc = "1"
 rune = { git = "https://github.com/anomalyco/rune", rev = "0d3b016b85bc78ebecd6634d0bed019a9b364b83" }

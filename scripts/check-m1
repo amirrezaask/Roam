@@ -6,6 +6,7 @@ from pathlib import Path
 import signal
 import subprocess
 import threading
+import time
 
 PAGE = b"""<!doctype html><meta charset=utf-8><body>
 <script>
@@ -24,8 +25,26 @@ function frame(t) {
     document.title = 'Ply scroll ' + scrollY + 'px, rAF median ' +
         gaps[59].toFixed(2) + ' ms, p95 ' + gaps[113].toFixed(2) + ' ms';
 }
-requestAnimationFrame(frame);
-</script>"""
+"""
+
+
+multi = os.environ.get("PLY_CHECK_M2") == "1"
+if multi:
+    PAGE += b"""
+    const input = document.createElement('input');
+    document.body.prepend(input);
+    input.value = crypto.randomUUID();
+    let count = 0;
+    if (!location.search) {
+        setInterval(() => document.title = input.value + ' ' + (++count) + ' ' + scrollY, 100);
+    } else {
+        setTimeout(() => requestAnimationFrame(frame), 600);
+    }
+    requestAnimationFrame(() => scrollTo(0, 360));
+    """
+else:
+    PAGE += b"requestAnimationFrame(frame);"
+PAGE += b"</script>"
 
 
 class Fixture(BaseHTTPRequestHandler):
@@ -34,13 +53,14 @@ class Fixture(BaseHTTPRequestHandler):
             self.send_response(302)
             self.send_header("Location", "/scroll")
             self.end_headers()
-        elif self.path == "/scroll":
+        elif self.path in ("/scroll", "/scroll?measure"):
             self.send_response(200)
             self.send_header("Content-Type", "text/html")
             self.end_headers()
             self.wfile.write(PAGE)
         else:
-            self.send_error(404)
+            self.send_response(204)
+            self.end_headers()
 
 
 os.chdir(Path(__file__).resolve().parents[1])
@@ -53,8 +73,21 @@ with HTTPServer(("127.0.0.1", 0), Fixture) as server:
     with subprocess.Popen([exe, base + "/start"], env=env, stdout=subprocess.PIPE,
                           text=True, start_new_session=True) as proc:
         try:
-            output, _ = proc.communicate(timeout=25)
+            start = time.monotonic()
+            peak = 0
+            while proc.poll() is None:
+                rows = subprocess.check_output(["ps", "-axo", "pgid=,rss="], text=True)
+                rss = sum(int(kib) for group, kib in map(str.split, rows.splitlines())
+                          if int(group) == proc.pid)
+                peak = max(peak, rss)
+                if time.monotonic() - start > 25 or peak > 6 * 1024 * 1024:
+                    raise SystemExit("Ply exceeded the 25 second or 6 GiB test budget")
+                time.sleep(0.2)
+            output, _ = proc.communicate(timeout=3)
+            print(f"Peak process group RSS {peak // 1024} MiB")
             print(output.strip())
+            if multi and "M2 verified" not in output:
+                raise SystemExit("Multiplexer check failed")
             if proc.returncode or "Ply scroll " not in output:
                 raise SystemExit("Navigation or scrolling failed")
         finally:

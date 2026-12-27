@@ -8,6 +8,7 @@ pub struct Navigation {
     pub forward: bool,
     pub error: Option<String>,
     popup: Option<String>,
+    pub icon: Arc<[u8]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -27,10 +28,53 @@ pub enum Action {
     Redo,
 }
 
+#[derive(Clone, Copy, Default)]
+#[repr(C)]
+pub struct Input {
+    pub code: i32,
+    pub x: f32,
+    pub y: f32,
+}
+
+pub struct Tile {
+    pub rect: [f32; 4],
+    pub selected: bool,
+    pub hidden: bool,
+    pub blank: bool,
+    pub overview: bool,
+    pub header: bool,
+    pub radius: i32,
+    pub hint: i32,
+}
+
 unsafe extern "C" {
+    fn ply_tile(id: i32) -> *mut c_void;
+    fn ply_layout(handle: *mut c_void, rect: *const f32, flags: i32, radius: i32, hint: i32);
+    fn ply_label(handle: *mut c_void, bytes: *const u8, n: usize, png: *const u8, len: usize);
+    fn ply_float(handle: *mut c_void, floating: bool);
+    fn ply_remove(handle: *mut c_void);
     fn ply_monitor();
-    fn ply_command() -> i32;
+    fn ply_canvas(left: f32);
+    fn ply_command(output: *mut Input) -> i32;
     fn ply_focus_shell();
+}
+
+wrap_download_image_callback! {
+    struct Icon { shared: Arc<Shared>, page: String }
+    impl DownloadImageCallback {
+        fn on_download_image_finished(&self, _url: Option<&CefString>, _status: i32, image: Option<&mut Image>) {
+            if let Some(png) = image.and_then(|i| i.as_png(1., 1, None, None))
+                && png.size() < 262144
+            {
+                let mut nav = self.shared.navigation.lock().unwrap();
+                if nav.url == self.page {
+                    let mut data = vec![0; png.size()];
+                    png.data(Some(&mut data), 0);
+                    nav.icon = data.into();
+                }
+            }
+        }
+    }
 }
 
 wrap_display_handler! {
@@ -47,7 +91,19 @@ wrap_display_handler! {
             if frame.is_some_and(|f| f.is_main() != 0)
                 && let Some(url) = url
             {
-                self.shared.navigation.lock().unwrap().url = url.to_string();
+                let mut nav = self.shared.navigation.lock().unwrap();
+                nav.url = url.to_string();
+                nav.icon = Arc::default();
+            }
+        }
+        fn on_favicon_urlchange(&self, browser: Option<&mut Browser>, urls: Option<&mut CefStringList>) {
+            if let Some(host) = browser.and_then(|b| b.host())
+                && let Some(url) = urls.and_then(|u| std::mem::take(u).into_iter().next())
+                && (url.starts_with("https://") || url.starts_with("http://") || url.starts_with("data:image/"))
+            {
+                let page = self.shared.navigation.lock().unwrap().url.clone();
+                let mut callback = Icon::new(self.shared.clone(), page);
+                host.download_image(Some(&CefString::from(url.as_str())), 1, 32, 0, Some(&mut callback));
             }
         }
         fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
@@ -157,7 +213,9 @@ wrap_client! {
 }
 
 impl Engine {
-    pub(super) fn open_web_page(&mut self, parent: *mut c_void) {
+    pub fn open_web_page(&mut self, id: usize) {
+        // SAFETY: the live Rune root retains this new wrapper on the main thread.
+        let parent = unsafe { ply_tile(id as i32) };
         let shared = Arc::new(Shared::default());
         let mut client = WebClient::new(shared.clone());
         let info = WindowInfo {
@@ -172,9 +230,14 @@ impl Engine {
             ..Default::default()
         };
         // Empty cache path keeps cookies and site storage in memory for M1.
-        let mut context =
-            request_context_create_context(Some(&RequestContextSettings::default()), None)
-                .expect("in-memory web context");
+        let mut context = self
+            .pages
+            .first()
+            .and_then(|p| p.browser.host()?.request_context())
+            .or_else(|| {
+                request_context_create_context(Some(&RequestContextSettings::default()), None)
+            })
+            .expect("in-memory web context");
         let browser = browser_host_create_browser_sync(
             Some(&info),
             Some(&mut client),
@@ -184,32 +247,93 @@ impl Engine {
             Some(&mut context),
         )
         .expect("create Chromium view");
-        self.pages.push(Page { browser, shared });
+        self.pages.push(Page {
+            id,
+            browser,
+            shared,
+        });
+        if self.pages.len() > 1 {
+            return;
+        }
         // SAFETY: install once on the main thread after the Rune window exists.
         unsafe { ply_monitor() };
     }
 
-    pub fn navigation(&self, previous: Option<&Navigation>) -> Option<Navigation> {
-        let p = self.pages.first()?;
+    fn page(&self, id: usize) -> Option<&Page> {
+        self.pages.iter().find(|p| p.id == id)
+    }
+    fn handle(&self, id: usize) -> Option<*mut c_void> {
+        Some(self.page(id)?.browser.host()?.window_handle())
+    }
+    pub fn close_page(&mut self, id: usize) {
+        if let Some(i) = self.pages.iter().position(|p| p.id == id) {
+            let p = self.pages.swap_remove(i);
+            if let Some(h) = p.browser.host() {
+                if h.has_dev_tools() != 0 {
+                    h.close_dev_tools();
+                }
+                remove(&h);
+            }
+            self.retiring.push(p.shared);
+        }
+    }
+    pub fn canvas(&self, left: f32) {
+        // SAFETY: the Rune view calls this on the main thread.
+        unsafe { ply_canvas(left) }
+    }
+    pub fn arrange(&self, id: usize, t: &Tile) {
+        if let Some(h) = self.handle(id) {
+            let flags = i32::from(t.hidden)
+                | i32::from(t.selected) << 1
+                | i32::from(t.blank) << 2
+                | i32::from(t.overview) << 3
+                | i32::from(t.header) << 4;
+            // SAFETY: handle belongs to a live main-thread tile. The call copies the four coordinates.
+            unsafe { ply_layout(h, t.rect.as_ptr(), flags, t.radius, t.hint) }
+        }
+    }
+    pub fn label(&self, id: usize, name: &str, icon: &[u8]) {
+        if let Some(h) = self.handle(id) {
+            // SAFETY: both slices remain live while AppKit copies them into the tile.
+            unsafe { ply_label(h, name.as_ptr(), name.len(), icon.as_ptr(), icon.len()) }
+        }
+    }
+    pub fn float(&self, id: usize, yes: bool) {
+        if let Some(h) = self.handle(id) {
+            // SAFETY: only the enclosing tile is reparented on the main thread.
+            unsafe { ply_float(h, yes) }
+        }
+    }
+    pub fn page_title(&self, id: usize) -> String {
+        self.page(id)
+            .map(|p| p.shared.title.lock().unwrap().clone())
+            .unwrap_or_default()
+    }
+    pub fn navigation(&self, id: usize, previous: Option<&Navigation>) -> Option<Navigation> {
+        let p = self.page(id)?;
         let mut state = p.shared.navigation.lock().unwrap();
         let popup = state.popup.take();
         if let Some(url) = popup {
             drop(state);
-            self.navigate(&url);
+            self.navigate(id, &url);
             return None;
         }
         (previous != Some(&*state)).then(|| state.clone())
     }
 
-    pub fn navigate(&self, url: &str) {
-        if let Some(frame) = self.pages.first().and_then(|p| p.browser.main_frame()) {
+    pub fn navigate(&self, id: usize, url: &str) {
+        if let Some(frame) = self.page(id).and_then(|p| p.browser.main_frame()) {
             frame.load_url(Some(&CefString::from(url)));
         }
     }
 
-    pub fn shortcut(&self) -> Option<Action> {
-        // SAFETY: drain AppKit's main-thread event queue from Rune's main-thread poll.
-        match unsafe { ply_command() } {
+    pub fn input(&self) -> Option<Input> {
+        let mut event = Input::default();
+        // SAFETY: the main thread copies one queued event into initialized storage.
+        (unsafe { ply_command(&mut event) } != 0).then_some(event)
+    }
+    pub fn shortcut(code: i32) -> Option<Action> {
+        match code {
             1 => Some(Action::Address),
             2 => Some(Action::Back),
             3 => Some(Action::Forward),
@@ -226,8 +350,8 @@ impl Engine {
         }
     }
 
-    pub fn action(&self, action: Action) {
-        let Some(p) = self.pages.first() else { return };
+    pub fn action(&self, id: usize, action: Action) {
+        let Some(p) = self.page(id) else { return };
         let b = &p.browser;
         let Some(host) = b.host() else { return };
         match action {
@@ -268,4 +392,9 @@ impl Engine {
             }
         }
     }
+}
+
+pub(super) fn remove(host: &BrowserHost) {
+    // SAFETY: detach exactly once on the main thread before releasing the browser.
+    unsafe { ply_remove(host.window_handle()) }
 }
