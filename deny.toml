@@ -1,4 +1,5 @@
 [licenses]
+exceptions = [{ name = "adblock", allow = ["MPL-2.0"] }]
 allow = [
     "MIT", "Apache-2.0", "BSD-3-Clause", "ISC", "Unicode-3.0",
     "OFL-1.1", "CDLA-Permissive-2.0", "bzip2-1.0.6",

@@ -57,6 +57,7 @@ fn commands() -> Vec<Command> {
             &[
                 ("Command Palette", 36, "⌘K"),
                 ("Open Address", 1, "⌘L"),
+                ("Privacy", 65, "⌥⌘P"),
                 ("Back", 2, "⌘["),
                 ("Forward", 3, "⌘]"),
                 ("Reload", 4, "⌘R"),

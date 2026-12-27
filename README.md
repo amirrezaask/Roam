@@ -20,6 +20,7 @@ scripts/check-m1              # Local redirect and scroll check, requires Python
 scripts/check-m2              # Four live panes, scrolling, state and layout checks
 scripts/check-m3              # Sidebar, groups, palette and real link clicks
 scripts/check-m5              # Startup, local history and private isolation
+scripts/check-m6              # Filtering, cookies, site exceptions and startup traffic
 ```
 
 Use ⌘T for a new tab, ⇧⌘G to group the active tab and ⌘S to toggle the sidebar. Drag tabs between groups. Right-click a row to manage it. The bottom menu controls placement, hover reveal, saved groups and Control-Tab previews.
@@ -27,6 +28,8 @@ Use ⌘T for a new tab, ⇧⌘G to group the active tab and ⌘S to toggle the s
 Press ⌘L or click the magnifier to open a floating field for a web address or Google search. Return opens it and Escape cancels editing. Use ⌘[ and ⌘] for history, ⌘R to reload and ⌥⌘I to toggle Chromium DevTools in an adjacent pane. After building, launch again with `open target/debug/Ply.app`.
 
 Use ⌘B to bookmark a page, ⇧⌘B to search bookmarks, ⌘Y for history, ⇧⌘N for a private window and ⌘J for downloads. See [M5 local data](docs/m5.md).
+
+Press ⌥⌘P to review blocked requests, change site protections or add filter lists. See [M6 privacy](docs/m6.md).
 
 **Use test data only.** Normal windows retain history, saved groups, pins, favorites, bookmarks and finished download records. In Settings → Startup, opt into tab restoration or persistent logins independently. Website storage defaults to a disposable profile with mock Keychain. Persistent website storage uses macOS Keychain and may prompt after rebuilds.
 

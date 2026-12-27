@@ -945,3 +945,6 @@ void ply_check_close(void) {
 }
 
 #include "downloads.m"
+
+#include "permissions.m"
+#include "shield.m"

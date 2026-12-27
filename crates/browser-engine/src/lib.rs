@@ -1,5 +1,7 @@
 //! CEF and Rune share the main thread.
+mod permissions;
 mod profile;
+mod protection;
 pub use profile::{data_dir, private_window};
 mod downloads;
 mod navigation;
@@ -38,6 +40,7 @@ pub struct Frame {
 }
 #[derive(Default)]
 struct Shared {
+    blocked: std::sync::atomic::AtomicUsize,
     surface: Mutex<Surface>,
     closed: AtomicBool,
     title: Mutex<String>,
@@ -144,12 +147,33 @@ wrap_app! {
             cmd: Option<&mut CommandLine>,
         ) {
             if let Some(cmd) = cmd {
+                // Loopback fixture captures unexpected browser traffic during checks.
+                if self.temporary
+                    && let Ok(port)=std::env::var("PLY_FIXTURE_PROXY")
+                    && port.parse::<u16>().is_ok()
+                    && std::env::var("PLY_CHECK_M5_URL").as_deref()==Ok(format!("http://127.0.0.1:{port}/").as_str())
+                {
+                    cmd.append_switch_with_value(Some(&CefString::from("proxy-server")),
+                        Some(&CefString::from(format!("http://127.0.0.1:{port}").as_str())));
+                }
                 if self.temporary {
                     cmd.append_switch(Some(&CefString::from("use-mock-keychain")));
                 }
+                let key=CefString::from("disable-features");
+                let previous=CefString::from(&cmd.switch_value(Some(&key))).to_string();
+                let mut features=previous;
+                if !features.is_empty(){features.push(',');}
+                features.push_str("NetworkTimeServiceQuerying,OptimizationHints,AutofillServerCommunication,SearchEnginePreconnect,PreconnectToSearch,AimEnabled,AimServerRequestOnStartupEnabled,AimServerEligibilityEnabled");
+                cmd.remove_switch(Some(&key));
+                cmd.append_switch_with_value(Some(&key),Some(&CefString::from(features.as_str())));
                 for name in [
                     "disable-background-networking",
                     "disable-sync",
+                    "disable-component-update",
+                    "disable-breakpad",
+                    "disable-crash-reporter",
+                    "disable-domain-reliability",
+                    "metrics-recording-only",
                     "no-first-run",
                 ] {
                     cmd.append_switch(Some(&CefString::from(name)));
@@ -182,6 +206,7 @@ impl Engine {
         Self::initialize(offscreen, false, false)
     }
     pub fn browser(remember: bool) -> Self {
+        privacy::start(data_dir()).tick();
         Self::initialize(false, true, remember)
     }
     fn initialize(offscreen: bool, live: bool, remember: bool) -> Self {
@@ -245,6 +270,8 @@ impl Engine {
         do_message_loop_work();
         if self.live {
             downloads::pump();
+            permissions::pump();
+            self.privacy_tick();
         }
         self.retiring.retain(|p| !p.closed.load(Ordering::Acquire));
         if !self.pages.is_empty() {
@@ -418,6 +445,9 @@ impl Engine {
             return;
         }
         self.stopped = true;
+        if self.live {
+            permissions::shutdown();
+        }
         downloads::shutdown();
         for p in &self.pages {
             if let Some(dock) = p.dock {

@@ -153,6 +153,9 @@ wrap_load_handler! {
         shared: Arc<Shared>,
     }
     impl LoadHandler {
+        fn on_load_end(&self,_browser:Option<&mut Browser>,frame:Option<&mut cef::Frame>,_status:i32){
+            if let Some(frame)=frame{protection::cosmetics(&self.shared,frame);}
+        }
         fn on_loading_state_change(
             &self,
             _browser: Option<&mut Browser>,
@@ -246,7 +249,14 @@ fn route(shared: &Shared, to: String, disposition: WindowOpenDisposition, popup:
 wrap_request_handler! {
     struct Links{shared:Arc<Shared>,}
     impl RequestHandler{
-        fn on_before_browse(&self,_browser:Option<&mut Browser>,frame:Option<&mut cef::Frame>,request:Option<&mut Request>,gesture:i32,redirect:i32)->i32{
+        fn resource_request_handler(&self,_browser:Option<&mut Browser>,_frame:Option<&mut cef::Frame>,_request:Option<&mut Request>,_nav:i32,_download:i32,_origin:Option<&CefString>,_disable:Option<&mut i32>)->Option<ResourceRequestHandler>{
+            Some(protection::filter(self.shared.clone()))
+        }
+        fn on_before_browse(&self,browser:Option<&mut Browser>,frame:Option<&mut cef::Frame>,request:Option<&mut Request>,gesture:i32,redirect:i32)->i32{
+            if let Some(browser)=browser{permissions::invalidate(browser);}
+            if frame.as_ref().is_some_and(|f| f.is_main()!=0) {
+                self.shared.blocked.store(0,Ordering::Relaxed);
+            }
             if gesture==0||redirect!=0||!frame.is_some_and(|f|f.is_main()!=0){return 0}
             if let Some(req)=request && req.transition_type()==TransitionType::LINK && CefString::from(&req.method()).to_string()=="GET"{
                 return route(&self.shared,CefString::from(&req.url()).to_string(),WindowOpenDisposition::CURRENT_TAB,false);
@@ -299,6 +309,7 @@ wrap_client! {
         shared: Arc<Shared>,
     }
     impl Client {
+        fn permission_handler(&self)->Option<PermissionHandler>{Some(permissions::handler(self.shared.clone()))}
         fn download_handler(&self) -> Option<DownloadHandler> {
             Some(downloads::Downloads::new())
         }

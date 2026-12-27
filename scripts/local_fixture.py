@@ -1,0 +1,28 @@
+"""Run a bundled Ply test in an isolated data directory with resource limits."""
+import os
+import signal
+import subprocess
+import tempfile
+import time
+
+
+def launch(exe, root, url, *args):
+    env = dict(os.environ, PLY_CHECK_M5_URL=url, PLY_DATA_DIR=str(root), PLY_CONFIG_DIR=str(root))
+    with tempfile.TemporaryFile(mode="w+") as log:
+        proc = subprocess.Popen([exe, *args], env=env, stdout=log, stderr=log, start_new_session=True)
+        started = time.monotonic()
+        try:
+            while proc.poll() is None:
+                rows = subprocess.check_output(["ps", "-axo", "pgid=,rss="], text=True)
+                rss = sum(int(kb) for pg, kb in map(str.split, rows.splitlines()) if int(pg) == proc.pid)
+                if rss > 6 * 1024**2 or time.monotonic() - started > 20:
+                    raise RuntimeError("Local data check exceeded time or memory limit")
+                time.sleep(0.15)
+        finally:
+            if proc.poll() is None:
+                os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait()
+        log.seek(0)
+        data = log.read()
+        if proc.returncode or "Ply local fixture" not in data or "CEF shutdown complete" not in data:
+            raise RuntimeError(data[:2500])

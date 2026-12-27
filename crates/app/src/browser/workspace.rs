@@ -345,6 +345,7 @@ impl Window {
         let area = self.ws.area.get();
         let n = self.ws.tabs.len();
         match code {
+            65 => return self.engine.privacy(id),
             57..=64 => return self.library_command(code, tx),
             33..=38 => return self.sidebar_command(code, tx),
             13 | 14 => return self.split(code == 14, "", tx),

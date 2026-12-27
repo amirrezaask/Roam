@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/app", "crates/browser-engine", "crates/multiplexer"]
+members = ["crates/app", "crates/browser-engine", "crates/multiplexer", "crates/privacy"]
 resolver = "3"
 
 [workspace.package]
@@ -9,6 +9,8 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
+privacy = { path = "crates/privacy" }
+adblock = { version = "0.14", default-features = false, features = ["embedded-domain-resolver","full-regex-handling"] }
 multiplexer = { path = "crates/multiplexer" }
 url = "2.5"
 psl = "2"

@@ -246,6 +246,10 @@ glyph!(
     DOWNLOAD,
     "M10 2V13M5 8L10 13L15 8M3 13V16Q3 18 5 18H15Q17 18 17 16V13"
 );
+glyph!(
+    SHIELD,
+    "M10 2 L17 5 V9 Q17 15 10 18 Q3 15 3 9 V5 Z M7 10 L9 12 L13 8"
+);
 const UNZOOM_WIDTH: f32 = 32.;
 // Keep window controls stable. Every new pane kind chooses its own actions here.
 fn pane_toolbar(s: &Window, root: El, w: f32, d: f32) -> El {
@@ -315,7 +319,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     let mut root = pane_toolbar(s, el().w_full().h_full().fill(t.bg), w, d);
     if browser_engine::private_window() {
         root = root.child(
-            el().absolute(273., 14.)
+            el().absolute(305., 14.)
                 .size(65., 24.)
                 .radius(12.)
                 .fill(rune::Color::srgb(0x714cca))
@@ -407,12 +411,16 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         );
     }
     for (label, icon, code, x) in [
+        ("Privacy", &SHIELD, 65, 268.),
         ("Tabs", &SIDEBAR, 28, 86.),
         ("Split right", &RIGHT, 13, w - 78.),
         ("Split down", &DOWN, 14, w - 44.),
         ("Overview", &OVERVIEW, 18, w - 112.),
         ("Downloads", &DOWNLOAD, 61, w - 188.),
     ] {
+        if code == 65 && s.focused_kind() != PaneKind::Browser {
+            continue;
+        }
         root = root.child(
             interactive(
                 el().key(label)
@@ -460,7 +468,7 @@ pub fn run() {
         poll: Some(poll),
         min_size: Some((
             if browser_engine::private_window() {
-                576.
+                610.
             } else {
                 540.
             },

@@ -21,6 +21,8 @@ bundle() {
 <key>CFBundleName</key><string>$2</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>1</string>
+<key>NSCameraUsageDescription</key><string>Use the camera for websites you allow.</string>
+<key>NSMicrophoneUsageDescription</key><string>Use the microphone for websites you allow.</string>
 <key>NSHighResolutionCapable</key><true/>
 <key>LSMinimumSystemVersion</key><string>26.0</string>
 <key>LSUIElement</key><$5/>

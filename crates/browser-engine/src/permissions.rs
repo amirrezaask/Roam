@@ -1,0 +1,372 @@
+//! Permission prompts are one-shot and run on the CEF/AppKit UI thread.
+use super::*;
+use std::cell::RefCell;
+
+fn description(bits: u32) -> Option<String> {
+    let allowed = [
+        (
+            MediaAccessPermissionTypes::DEVICE_AUDIO_CAPTURE.get_raw(),
+            "microphone",
+        ),
+        (
+            MediaAccessPermissionTypes::DEVICE_VIDEO_CAPTURE.get_raw(),
+            "camera",
+        ),
+    ];
+    let mut remaining = bits;
+    let mut names = Vec::new();
+    for (bit, name) in allowed {
+        if bits & bit != 0 {
+            remaining &= !bit;
+            names.push(name);
+        }
+    }
+    (bits != 0 && remaining == 0).then(|| names.join(" and "))
+}
+
+// The displayed origin is always an ASCII serialization of a secure origin.
+fn secure_origin(input: &str, origin_only: bool) -> Option<String> {
+    let url = url::Url::parse(input).ok()?;
+    let loopback = url.scheme() == "http"
+        && matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    if (!loopback && url.scheme() != "https")
+        || url.host_str().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || (origin_only && (url.path() != "/" || url.query().is_some() || url.fragment().is_some()))
+    {
+        return None;
+    }
+    Some(url.origin().ascii_serialization())
+}
+
+#[derive(Clone)]
+struct Callback(MediaAccessCallback, u32);
+
+impl Callback {
+    fn finish(self, allow: bool) {
+        if allow {
+            self.0.cont(self.1);
+        } else {
+            self.0.cancel();
+        }
+    }
+}
+
+struct Pending {
+    id: u64,
+    browser: Browser,
+    frame: cef::Frame,
+    shared: Arc<Shared>,
+    origin: String,
+    main_url: String,
+    frame_url: String,
+    frame_id: String,
+    callback: Callback,
+}
+
+impl Pending {
+    fn valid(&self) -> bool {
+        if self.shared.closed.load(Ordering::Acquire)
+            || self.browser.is_valid() == 0
+            || self.frame.is_valid() == 0
+        {
+            return false;
+        }
+        let Some(main) = self.browser.main_frame() else {
+            return false;
+        };
+        if main.is_valid() == 0 {
+            return false;
+        }
+        let main_url = CefString::from(&main.url()).to_string();
+        let frame_url = CefString::from(&self.frame.url()).to_string();
+        main_url == self.main_url
+            && frame_url == self.frame_url
+            && CefString::from(&self.frame.identifier()).to_string() == self.frame_id
+            && secure_origin(&main_url, false).as_deref() == Some(self.origin.as_str())
+            && secure_origin(&frame_url, false).as_deref() == Some(self.origin.as_str())
+            && visible(&self.browser)
+    }
+}
+
+#[derive(Default)]
+struct State {
+    next: u64,
+    pending: Option<Pending>,
+}
+thread_local! {
+    static STATE: RefCell<State> = RefCell::new(State::default());
+}
+
+#[repr(C)]
+struct ResultEvent {
+    id: u64,
+    allow: bool,
+}
+
+unsafe extern "C" {
+    fn ply_permission_visible(view: *mut c_void) -> bool;
+    fn ply_permission_show(
+        id: u64,
+        view: *mut c_void,
+        origin: *const u8,
+        origin_len: usize,
+        description: *const u8,
+        description_len: usize,
+    ) -> bool;
+    fn ply_permission_result(event: *mut ResultEvent) -> bool;
+    fn ply_permission_cancel(id: u64);
+}
+
+fn view(browser: &Browser) -> Option<*mut c_void> {
+    if browser.is_valid() == 0 {
+        return None;
+    }
+    let handle = browser.host()?.window_handle();
+    (!handle.is_null()).then_some(handle)
+}
+
+fn visible(browser: &Browser) -> bool {
+    view(browser).is_some_and(|handle| {
+        // SAFETY: CEF owns the live NSView and this callback runs on the UI thread.
+        unsafe { ply_permission_visible(handle) }
+    })
+}
+
+fn submit(
+    shared: &Arc<Shared>,
+    browser: Option<&mut Browser>,
+    frame: Option<&mut cef::Frame>,
+    origin: Option<&CefString>,
+    callback: Callback,
+) {
+    // All rejected requests are explicitly completed, including malformed requests.
+    let prepare = || {
+        let description = description(callback.1)?;
+        let origin = secure_origin(&origin?.to_string(), true)?;
+        let browser = browser?;
+        if shared.closed.load(Ordering::Acquire) || !visible(browser) {
+            return None;
+        }
+        let main = browser.main_frame()?;
+        let frame = frame.map(|f| f.clone()).unwrap_or_else(|| main.clone());
+        if main.is_valid() == 0 || frame.is_valid() == 0 {
+            return None;
+        }
+        let main_url = CefString::from(&main.url()).to_string();
+        let frame_url = CefString::from(&frame.url()).to_string();
+        let frame_id = CefString::from(&frame.identifier()).to_string();
+        if frame_id.is_empty()
+            || secure_origin(&main_url, false).as_deref() != Some(origin.as_str())
+            || secure_origin(&frame_url, false).as_deref() != Some(origin.as_str())
+        {
+            return None;
+        }
+        let handle = view(browser)?;
+        Some((
+            description,
+            origin,
+            browser.clone(),
+            frame,
+            main_url,
+            frame_url,
+            frame_id,
+            handle,
+        ))
+    };
+    let Some((description, origin, browser, frame, main_url, frame_url, frame_id, handle)) =
+        prepare()
+    else {
+        callback.finish(false);
+        return;
+    };
+    let id = STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        if state.pending.is_some() {
+            return None;
+        }
+        let id = state.next.checked_add(1)?;
+        state.next = id;
+        state.pending = Some(Pending {
+            id,
+            browser,
+            frame,
+            shared: shared.clone(),
+            origin: origin.clone(),
+            main_url,
+            frame_url,
+            frame_id,
+            callback: callback.clone(),
+        });
+        Some(id)
+    });
+    let Some(id) = id else {
+        callback.finish(false);
+        return;
+    };
+    // SAFETY: AppKit copies both UTF-8 strings synchronously on the UI thread.
+    let shown = unsafe {
+        ply_permission_show(
+            id,
+            handle,
+            origin.as_ptr(),
+            origin.len(),
+            description.as_ptr(),
+            description.len(),
+        )
+    };
+    if !shown && let Some(pending) = take(id) {
+        pending.callback.finish(false);
+    }
+}
+
+fn take(id: u64) -> Option<Pending> {
+    STATE.with(|state| {
+        let mut state = state.borrow_mut();
+        if state.pending.as_ref().is_some_and(|p| p.id == id) {
+            state.pending.take()
+        } else {
+            None
+        }
+    })
+}
+
+wrap_permission_handler! {
+    struct Permissions { shared: Arc<Shared> }
+    impl PermissionHandler {
+        fn on_request_media_access_permission(
+            &self,
+            browser: Option<&mut Browser>,
+            frame: Option<&mut cef::Frame>,
+            origin: Option<&CefString>,
+            requested: u32,
+            callback: Option<&mut MediaAccessCallback>,
+        ) -> i32 {
+            if let Some(callback) = callback {
+                // A missing requesting frame must never be treated as the main frame.
+                if frame.is_none() {
+                    callback.cancel();
+                } else {
+                    submit(&self.shared, browser, frame, origin, Callback(callback.clone(), requested));
+                }
+            }
+            1
+        }
+        fn on_show_permission_prompt(
+            &self,
+            _browser: Option<&mut Browser>,
+            _prompt_id: u64,
+            _origin: Option<&CefString>,
+            _requested: u32,
+            callback: Option<&mut PermissionPromptCallback>,
+        ) -> i32 {
+            if let Some(callback) = callback {
+                callback.cont(PermissionRequestResult::DENY);
+            }
+            1
+        }
+    }
+}
+
+pub(super) fn handler(shared: Arc<Shared>) -> PermissionHandler {
+    Permissions::new(shared)
+}
+
+// Called before a main-frame navigation, including reloads of the same URL.
+pub(super) fn invalidate(browser: &Browser) {
+    let id = STATE.with(|state| {
+        state
+            .borrow()
+            .pending
+            .as_ref()
+            .filter(|p| p.browser.identifier() == browser.identifier())
+            .map(|p| p.id)
+    });
+    if let Some(id) = id {
+        cancel(id);
+    }
+}
+
+fn cancel(id: u64) {
+    if let Some(pending) = take(id) {
+        // SAFETY: the native sheet is canceled only if its ID matches.
+        unsafe { ply_permission_cancel(id) };
+        pending.callback.finish(false);
+    }
+}
+
+pub(super) fn pump() {
+    let id = STATE.with(|state| state.borrow().pending.as_ref().map(|p| p.id));
+    if let Some(id) = id {
+        let valid = STATE.with(|state| state.borrow().pending.as_ref().is_some_and(Pending::valid));
+        if !valid {
+            cancel(id);
+        }
+    }
+    loop {
+        let mut event = ResultEvent {
+            id: 0,
+            allow: false,
+        };
+        // SAFETY: AppKit writes the next result into the supplied structure.
+        if !unsafe { ply_permission_result(&mut event) } {
+            break;
+        }
+        if let Some(pending) = take(event.id) {
+            let allow = event.allow && pending.valid();
+            pending.callback.finish(allow);
+        }
+    }
+}
+
+pub(super) fn shutdown() {
+    let id = STATE.with(|state| state.borrow().pending.as_ref().map(|p| p.id));
+    if let Some(id) = id {
+        cancel(id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_secure_matching_origins_can_be_displayed() {
+        assert_eq!(
+            secure_origin("https://Example.com:443/", true).as_deref(),
+            Some("https://example.com")
+        );
+        assert_eq!(
+            secure_origin("https://example.com:8443/path?q=1", false).as_deref(),
+            Some("https://example.com:8443")
+        );
+        for input in [
+            "http://example.com/",
+            "https://user@example.com/",
+            "https://example.com/path",
+            "https://example.com/?query",
+            "https://example.com/#fragment",
+            "file:///tmp/test",
+            "data:text/plain,hello",
+        ] {
+            assert!(secure_origin(input, true).is_none(), "{input}");
+        }
+        assert_ne!(
+            secure_origin("https://example.com/", true),
+            secure_origin("https://example.com.evil/", true)
+        );
+    }
+
+    #[test]
+    fn only_device_media_permissions_are_prompted() {
+        let mic = MediaAccessPermissionTypes::DEVICE_AUDIO_CAPTURE.get_raw();
+        let camera = MediaAccessPermissionTypes::DEVICE_VIDEO_CAPTURE.get_raw();
+        assert_eq!(
+            description(mic | camera).as_deref(),
+            Some("microphone and camera")
+        );
+        assert!(description(0).is_none());
+        assert!(description(mic | 4).is_none());
+    }
+}
