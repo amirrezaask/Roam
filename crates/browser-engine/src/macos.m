@@ -8,6 +8,9 @@ static void emit(int code, float x, float y);
 @end
 
 @implementation PlyApplication
+- (void)sidebarAction:(NSMenuItem *)item {
+    emit((int)item.tag, 0, 0);
+}
 - (void)closeWorkspace:(id)sender {
     // Defer teardown to Rune's poll, outside AppKit's button tracking loop.
     emit(30, 0, 0);
@@ -63,7 +66,6 @@ void ply_detach(void *handle) {
 }
 
 long ply_number(void) { return root().window.windowNumber; }
-
 // Chromium receives native scroll, trackpad, IME and accessibility events directly.
 // Intercept shell shortcuts only in our own window, including when a page has focus.
 typedef struct {
@@ -258,11 +260,17 @@ void ply_depart(void *handle) {
     animate(tile.layer, @"transform.scale", @1, @0.93, duration * 0.56);
 }
 
-void ply_canvas(float left, float seconds) {
+static CGFloat railWidth;
+static BOOL railRight, railHover, nearEdge;
+void ply_canvas(float width, bool right, bool hover, float seconds) {
+    railWidth = width;
+    railRight = right;
+    railHover = hover;
+    CGFloat left = right ? 0 : width;
     duration = seconds;
     canvasShift = canvas.frame.origin.x - left;
     NSView *parent = root();
-    NSRect frame = NSMakeRect(left, 0, parent.bounds.size.width - left, parent.bounds.size.height);
+    NSRect frame = NSMakeRect(left, 0, parent.bounds.size.width - width, parent.bounds.size.height);
     frame.size.height -= 52;
     if (parent.isFlipped)
         frame.origin.y = 52;
@@ -553,6 +561,10 @@ void ply_focus_shell(void) {
 @property(nonatomic, strong) NSView *panel;
 @property(nonatomic, strong) NSTextField *field;
 @property(nonatomic, strong) NSTextField *error;
+@property(nonatomic, strong) NSView *results;
+@property NSInteger chosen;
+- (void)highlight;
+
 @end
 static __weak PlyAddress *address;
 
@@ -563,9 +575,15 @@ static __weak PlyAddress *address;
 - (void)layout {
     [super layout];
     CGFloat w = MIN(600, self.bounds.size.width - 48);
-    CGFloat h = self.error.hidden ? 60 : 88;
-    self.panel.frame = NSMakeRect(round((self.bounds.size.width - w) / 2),
-                                  round((self.bounds.size.height - h) * 0.32), w, h);
+    CGFloat extra = self.results.subviews.count * 32;
+    CGFloat h = (self.error.hidden ? 60 : 88) + extra;
+    self.results.frame = NSMakeRect(10, self.error.hidden ? 6 : 34, w - 20, extra);
+    NSInteger i = 0;
+    for (NSView *row in self.results.subviews)
+        row.frame = NSMakeRect(0, extra - 32 * (++i), w - 20, 31);
+    self.panel.frame = NSMakeRect(
+        round((self.bounds.size.width - w) / 2),
+        round(MIN((self.bounds.size.height - 60) * 0.32, self.bounds.size.height - h - 10)), w, h);
     self.field.frame = NSMakeRect(48, h - 43, w - 96, 26);
     self.error.frame = NSMakeRect(49, 12, w - 64, 20);
     self.panel.subviews.firstObject.frame = NSMakeRect(18, h - 40, 20, 20);
@@ -573,16 +591,32 @@ static __weak PlyAddress *address;
 }
 - (void)controlTextDidChange:(NSNotification *)note {
     self.error.hidden = YES;
+    emit(92, 0, 0);
     self.needsLayout = YES;
 }
 - (BOOL)control:(NSControl *)control
                textView:(NSTextView *)editor
     doCommandBySelector:(SEL)selector {
+    if (self.results.subviews.count &&
+        (selector == @selector(moveDown:) || selector == @selector(moveUp:))) {
+        NSInteger n = self.results.subviews.count;
+        self.chosen = (self.chosen + n + (selector == @selector(moveDown:) ? 1 : -1)) % n;
+        [self highlight];
+        return YES;
+    }
     if (selector == @selector(insertNewline:) || selector == @selector(cancelOperation:)) {
-        emit(selector == @selector(insertNewline:) ? 32 : 6, 0, 0);
+        emit(selector == @selector(insertNewline:) ? 32 : 6, self.chosen, 0);
         return YES;
     }
     return NO;
+}
+- (void)highlight {
+    for (NSButton *button in self.results.subviews)
+        button.layer.backgroundColor =
+            [NSColor colorWithWhite:1 alpha:button.tag == self.chosen ? 0.12 : 0].CGColor;
+}
+- (void)choose:(NSButton *)sender {
+    emit(32, sender.tag, 0);
 }
 - (void)mouseDown:(NSEvent *)event {
     if (!NSPointInRect([self convertPoint:event.locationInWindow fromView:nil], self.panel.frame))
@@ -634,6 +668,8 @@ void ply_address_show(const uint8_t *bytes, size_t n) {
                                                encoding:NSUTF8StringEncoding];
     field.delegate = overlay;
     [panel addSubview:field];
+    overlay.results = [NSView new];
+    [panel addSubview:overlay.results];
     overlay.error = [NSTextField labelWithString:@""];
     overlay.error.hidden = YES;
     overlay.error.textColor = NSColor.systemOrangeColor;
@@ -649,6 +685,60 @@ void ply_address_show(const uint8_t *bytes, size_t n) {
     [field selectText:nil];
     animate(panel.layer, @"transform.scale", @0.97, @1, duration * 0.68);
     animate(overlay.layer, @"opacity", @0, @1, duration * 0.55);
+}
+void ply_results(const uint8_t *bytes, size_t n) {
+    PlyAddress *a = address;
+    if (!a)
+        return;
+    a.results.subviews = @[];
+    a.chosen = 0;
+    if (n) {
+        NSRange range = a.field.currentEditor.selectedRange;
+        if (range.length == 1 && a.field.stringValue.length == 1)
+            a.field.currentEditor.selectedRange = NSMakeRange(1, 0);
+        NSString *list = [[NSString alloc] initWithBytes:bytes
+                                                  length:n
+                                                encoding:NSUTF8StringEncoding];
+        NSInteger count = 0;
+        for (NSString *title in [list componentsSeparatedByString:@"\n"]) {
+            if (32 * (count + 1) > a.bounds.size.height - 104)
+                break;
+            NSButton *btn = [NSButton buttonWithTitle:[@"   " stringByAppendingString:title]
+                                               target:a
+                                               action:@selector(choose:)];
+            btn.bordered = NO;
+            btn.alignment = NSTextAlignmentLeft;
+            btn.wantsLayer = YES;
+            btn.tag = count++;
+            btn.layer.cornerRadius = 7;
+            btn.lineBreakMode = NSLineBreakByTruncatingTail;
+            [a.results addSubview:btn];
+        }
+    }
+    [a highlight];
+    a.needsLayout = YES;
+}
+void ply_prompt(const uint8_t *bytes, size_t n) {
+    address.field.placeholderString = [[NSString alloc] initWithBytes:bytes
+                                                               length:n
+                                                             encoding:NSUTF8StringEncoding];
+    address.field.accessibilityLabel = address.field.placeholderString;
+}
+void ply_menu(const uint8_t *bytes, size_t n) {
+    NSString *list = [[NSString alloc] initWithBytes:bytes length:n encoding:NSUTF8StringEncoding];
+    NSMenu *menu = [NSMenu new];
+    int tag = 1000;
+    for (NSString *title in [list componentsSeparatedByString:@"\n"]) {
+        NSMenuItem *item = [menu addItemWithTitle:title
+                                           action:@selector(sidebarAction:)
+                                    keyEquivalent:@""];
+        item.target = NSApp;
+        item.tag = tag++;
+    }
+    NSPoint location = NSEvent.mouseLocation;
+    dispatch_async(dispatch_get_main_queue(), ^{
+      [menu popUpMenuPositioningItem:nil atLocation:location inView:nil];
+    });
 }
 void ply_address_hide(void) {
     if (!address)
@@ -668,6 +758,11 @@ void ply_address_error(const uint8_t *bytes, size_t n) {
 }
 const char *ply_address_text(void) { return address.field.stringValue.UTF8String; }
 
+static int linkModifier;
+static double linkTime;
+int ply_link_modifier(void) {
+    return NSProcessInfo.processInfo.systemUptime - linkTime < 0.6 ? linkModifier : 0;
+}
 void ply_monitor(void) {
     commands = [NSMutableArray array];
     __weak NSView *shell = root();
@@ -676,10 +771,16 @@ void ply_monitor(void) {
     close.target = NSApp;
     close.action = @selector(closeWorkspace:);
     shell.window.acceptsMouseMovedEvents = YES;
-    NSEventMask mask = NSEventMaskKeyDown | NSEventMaskLeftMouseDown | NSEventMaskLeftMouseDragged |
-                       NSEventMaskLeftMouseUp;
+    NSEventMask mask = NSEventMaskFlagsChanged | NSEventMaskMouseMoved | NSEventMaskScrollWheel |
+                       NSEventMaskRightMouseDown | NSEventMaskKeyDown | NSEventMaskLeftMouseDown |
+                       NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp;
     NSEvent * (^handler)(NSEvent *) = ^NSEvent *(NSEvent *event) {
       NSView *view = shell;
+      if (event.type == NSEventTypeFlagsChanged) {
+          if (!(event.modifierFlags & NSEventModifierFlagControl))
+              emit(95, 0, 0);
+          return event;
+      }
       if (event.window.parentWindow == view.window && event.window.parentWindow) {
           if (event.type == NSEventTypeLeftMouseDown) {
               for (PlyTile *tile in canvas.subviews)
@@ -694,6 +795,11 @@ void ply_monitor(void) {
           event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagShift |
                                  NSEventModifierFlagControl | NSEventModifierFlagOption);
       if (address) {
+          if (event.type == NSEventTypeKeyDown && event.keyCode == 36 &&
+              mods == NSEventModifierFlagCommand) {
+              emit(39, 0, 0);
+              return nil;
+          }
           if (event.type == NSEventTypeKeyDown && mods == NSEventModifierFlagCommand) {
               NSString *key = event.charactersIgnoringModifiers.lowercaseString;
               if ([key isEqual:@"q"]) {
@@ -718,7 +824,36 @@ void ply_monitor(void) {
       if (event.type != NSEventTypeKeyDown) {
           NSPoint p = [view convertPoint:event.locationInWindow fromView:nil];
           CGFloat y = view.isFlipped ? p.y : view.bounds.size.height - p.y;
+          CGFloat edge = railRight ? view.bounds.size.width - p.x : p.x;
+          BOOL inRail = edge < railWidth && y >= 52;
+          if (event.type == NSEventTypeMouseMoved) {
+              if (railHover) {
+                  BOOL near = y >= 52 && edge < MAX(railWidth + 6, 7);
+                  if (near != nearEdge) {
+                      nearEdge = near;
+                      emit(near ? 85 : 86, 0, 0);
+                  }
+              }
+              return event;
+          }
+          if (event.type == NSEventTypeScrollWheel) {
+              if (!inRail)
+                  return event;
+              emit(87, event.scrollingDeltaY * (event.hasPreciseScrollingDeltas ? 1 : 24), 0);
+              return nil;
+          }
+          if (event.type == NSEventTypeRightMouseDown ||
+              (event.type == NSEventTypeLeftMouseDown && mods == NSEventModifierFlagControl)) {
+              if (!inRail)
+                  return event;
+              emit(88, p.x, y);
+              return nil;
+          }
           if (event.type == NSEventTypeLeftMouseDown) {
+              linkModifier = mods & NSEventModifierFlagOption    ? 2
+                             : mods & NSEventModifierFlagCommand ? 1
+                                                                 : 0;
+              linkTime = event.timestamp;
               if (y < 52)
                   ply_focus_shell();
               else
@@ -728,12 +863,10 @@ void ply_monitor(void) {
           return event;
       }
       if (event.keyCode == 53) {
-          for (PlyTile *tile in canvas.subviews) {
-              if (tile.dragging) {
-                  emit(31, 0, 0);
+          emit(31, 0, 0);
+          for (PlyTile *tile in canvas.subviews)
+              if (tile.dragging)
                   return nil;
-              }
-          }
       }
       NSString *key = event.charactersIgnoringModifiers.lowercaseString;
       const NSUInteger cmd = NSEventModifierFlagCommand, shift = NSEventModifierFlagShift,
@@ -741,6 +874,8 @@ void ply_monitor(void) {
       NSNumber *code = nil;
       if (mods == cmd) {
           code = @{
+              @"t" : @33,
+              @"k" : @36,
               @"l" : @1,
               @"[" : @2,
               @"]" : @3,
@@ -753,11 +888,12 @@ void ply_monitor(void) {
           if (!code && event.window.firstResponder != view)
               code = @{@"c" : @7, @"v" : @8, @"x" : @9, @"a" : @10, @"z" : @11}[key];
       } else if (mods == (cmd | shift)) {
-          code = @{@"d" : @14, @"\r" : @16, @"t" : @17, @"w" : @29}[key];
+          code = @{@"g" : @34, @"d" : @14, @"\r" : @16, @"t" : @17, @"w" : @29}[key];
           if ([key isEqual:@"z"] && event.window.firstResponder != view)
               code = @12;
       } else if (mods == (cmd | opt)) {
           code = @{
+              @"l" : @35,
               @"i" : @5,
               @"o" : @18,
               @"r" : @19,
@@ -771,6 +907,11 @@ void ply_monitor(void) {
               @"]" : @27
           }[key];
       }
+      if (event.keyCode == 48 && (mods == ctrl || mods == (ctrl | shift)))
+          code = mods == ctrl ? @93 : @94;
+      if (mods == cmd && key.length == 1 && [key characterAtIndex:0] >= '1' &&
+          [key characterAtIndex:0] <= '9')
+          code = @(99 + key.integerValue);
       if (event.keyCode >= 123 && event.keyCode <= 126) {
           int dir = event.keyCode - 123;
           if (mods == (cmd | opt))

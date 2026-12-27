@@ -13,3 +13,5 @@ rune.workspace = true
 browser-engine.workspace = true
 url.workspace = true
 multiplexer.workspace = true
+serde.workspace = true
+serde_json.workspace = true

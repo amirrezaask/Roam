@@ -1,6 +1,8 @@
+mod sidebar;
 use super::*;
 use browser_engine::{Input, Tile};
 use multiplexer::{Canvas, Direction::*, Id, Rect};
+use sidebar::{Closed, Editor, Sidebar, Tab};
 use std::time::Instant;
 use std::{cell::Cell, collections::BTreeMap};
 
@@ -45,16 +47,16 @@ enum Drag {
 }
 
 pub(super) struct Workspace {
-    tabs: Vec<Canvas>,
+    tabs: Vec<Tab>,
     active: usize,
     next: Id,
-    closed: Vec<String>,
+    closed: Vec<Closed>,
     inspectors: BTreeMap<Id, Id>,
     floating: Vec<Id>,
     pages: BTreeMap<Id, Navigation>,
     gap: f32,
     radius: i32,
-    rail: bool,
+    side: Sidebar,
     area: Cell<Rect>,
     drag: Option<Drag>,
     hint: Option<(Id, i32)>,
@@ -81,7 +83,7 @@ fn domain(nav: &Navigation) -> String {
 impl Workspace {
     pub(super) fn new() -> Self {
         Self {
-            tabs: vec![Canvas::new(0)],
+            tabs: vec![Tab::new(0, 0)],
             active: 0,
             next: 1,
             closed: vec![],
@@ -90,7 +92,7 @@ impl Workspace {
             pages: BTreeMap::from([(0, Navigation::default())]),
             gap: setting("PLY_GAP", 8., 4., 24.),
             radius: setting("PLY_RADIUS", 10., 0., 24.) as i32,
-            rail: false,
+            side: Sidebar::new(),
             area: Cell::new(Rect::default()),
             drag: None,
             hint: None,
@@ -116,16 +118,19 @@ impl Workspace {
         if self.tabs.len() == 1 {
             return false;
         }
-        self.tabs.remove(self.active);
+        let removed = self.tabs.remove(self.active);
+        if removed.pinned {
+            self.persist();
+        }
         self.active = self.active.min(self.tabs.len() - 1);
         true
     }
     fn extract(&mut self) {
         let id = self.id();
         if self.tab_mut().remove(id) {
-            self.tabs.push(Canvas::new(id));
+            self.tabs.push(Tab::new(self.side.key(), id));
             self.active = self.tabs.len() - 1;
-            self.rail = true;
+            self.side.visible = true;
         }
     }
     fn transfer(&mut self, to: usize) {
@@ -151,6 +156,14 @@ impl Window {
     }
     pub(super) fn update_pages(&mut self, tx: &mut Tx) -> bool {
         let now = Instant::now();
+        let hide = self.ws.side.hide_at.is_some_and(|t| t <= now)
+            && self.ws.drag.is_none()
+            && !self.ws.side.busy()
+            && !self.editing;
+        if hide {
+            self.ws.side.hide_at = None;
+            self.ws.side.visible = false;
+        }
         self.ws.departing.retain(|&(id, deadline)| {
             if now < deadline {
                 return true;
@@ -172,6 +185,13 @@ impl Window {
             {
                 if nav.url != old.url || nav.icon != old.icon || self.initial.is_some() {
                     self.engine.label(id, &domain(&nav), &nav.icon);
+                    self.ws.side.icons.remove(&id);
+                    if let Some((w, h, bytes)) = &nav.favicon {
+                        self.ws
+                            .side
+                            .icons
+                            .insert(id, rune::Pixels::from_shared(*w, *h, bytes.clone()));
+                    }
                 }
                 *old = nav;
                 dirty = true;
@@ -181,6 +201,8 @@ impl Window {
         if self.initial.is_some() && self.engine.navigation(id, None).is_some() {
             self.nav.clone_from(&self.ws.pages[&id]);
             let first = self.initial.take().unwrap();
+            self.restore_pins(tx);
+            self.incoming(tx);
             if !first.is_empty() {
                 self.submit(&first, tx);
             }
@@ -189,11 +211,12 @@ impl Window {
             self.nav.clone_from(&self.ws.pages[&id]);
             dirty = true;
         }
-        dirty
+        self.links(tx) || dirty || hide
     }
     fn select(&mut self, tx: &mut Tx) {
         let id = self.ws.id();
         self.nav.clone_from(&self.ws.pages[&id]);
+        self.ws.side.editor = Editor::Address;
         self.engine.hide_address();
         self.editing = false;
         tx.blur();
@@ -277,11 +300,14 @@ impl Window {
         if let Some((&tools, _)) = self.ws.inspectors.iter().find(|&(_, v)| *v == id) {
             self.dismiss_tools(tools);
         }
+        let snapshot = (self.ws.tab().ids().nth(1).is_none()).then(|| self.ws.snapshot());
         if !self.ws.remove(id) {
             tx.quit();
             return false;
         }
-        self.ws.closed.push(self.ws.pages.remove(&id).unwrap().url);
+        self.ws.side.icons.remove(&id);
+        let url = self.ws.pages.remove(&id).unwrap().url;
+        self.ws.closed.push(snapshot.unwrap_or(Closed::Pane(url)));
         let duration = self.duration();
         if duration > 0. {
             self.engine.depart(id);
@@ -307,6 +333,7 @@ impl Window {
         let area = self.ws.area.get();
         let n = self.ws.tabs.len();
         match code {
+            33..=38 => return self.sidebar_command(code, tx),
             13 | 14 => return self.split(code == 14, "", tx),
             15 => {
                 self.close(tx);
@@ -317,12 +344,7 @@ impl Window {
                 tab.zoom = !tab.zoom;
                 tab.overview = false;
             }
-            17 => {
-                if let Some(url) = self.ws.closed.pop() {
-                    self.split(false, &url, tx);
-                }
-                return;
-            }
+            17 => return self.reopen(tx),
             18 => {
                 let tab = self.ws.tab_mut();
                 tab.overview = !tab.overview;
@@ -342,20 +364,26 @@ impl Window {
                 return;
             }
             26 | 27 => {
-                self.ws.active = (self.ws.active + if code == 26 { n - 1 } else { 1 }) % n;
-                self.select(tx);
+                self.activate(self.ws.switch(code == 27), tx);
                 return;
             }
             28 => {
-                self.ws.rail = !self.ws.rail;
+                self.ws.side.visible = !self.ws.side.visible;
+                self.ws.side.hide_at = None;
                 return;
             }
             29 => {
                 let members: Vec<_> = self.ws.tab().ids().collect();
+                let closed = self.ws.closed.len();
+                let snapshot = self.ws.snapshot();
                 while members.contains(&self.ws.id()) {
                     if !self.close(tx) {
                         break;
                     }
+                }
+                if self.ws.closed.len() > closed {
+                    self.ws.closed.truncate(closed);
+                    self.ws.closed.push(snapshot);
                 }
                 return;
             }
@@ -392,9 +420,12 @@ impl Window {
             self.ws.lift = None;
             self.ws.hint = None;
         }
-        if code == 32 {
+        if let Some(dirty) = self.side_input(code, x, y, tx) {
+            return dirty;
+        }
+        if matches!(code, 32 | 39) {
             if let Some(value) = self.engine.address_text() {
-                self.submit(&value, tx);
+                self.finish_editor(&value, code == 39, x as usize, tx);
             }
             return true;
         }
@@ -402,6 +433,7 @@ impl Window {
             return true;
         }
         if let Some(a) = Engine::shortcut(code) {
+            self.ws.side.editor = Editor::Address;
             self.perform(a, tx);
             return true;
         }
@@ -435,14 +467,6 @@ impl Window {
         match code {
             81 | 82 => {
                 self.ws.drag = None;
-                if x < a.x && y >= a.y {
-                    let i = ((y - a.y) / 42.) as usize;
-                    if i < self.ws.tabs.len() {
-                        self.ws.active = i;
-                        self.select(tx);
-                    }
-                    return true;
-                }
                 if let Some((to, r)) = hit {
                     let grid = self.ws.tab().overview;
                     self.ws.tab_mut().focus(to);
@@ -529,15 +553,10 @@ impl Window {
                                 ));
                             }
                         } else if (x - px).hypot(y - py) > 5. {
-                            if x < 0. || y < 0. || x > a.x + a.w || y > a.y + a.h {
+                            if x < 0. || y < 0. || x > a.w + self.ws.rail_width() || y > a.y + a.h {
                                 self.detach();
-                            } else if x < a.x && y >= a.y {
-                                let index = ((y - a.y) / 42.) as usize;
-                                if index < self.ws.tabs.len() {
-                                    self.ws.transfer(index);
-                                } else {
-                                    self.ws.extract();
-                                }
+                            } else if (x < a.x || x >= a.x + a.w) && y >= a.y {
+                                self.pane_drop(x, y);
                             } else if let Some((to, r)) = hit {
                                 self.ws.tab_mut().place(to, r.edge(x, y));
                             }
@@ -555,15 +574,18 @@ impl Window {
         let ws = &self.ws;
         let tab = ws.tab();
         let theme = tok::theme(true);
-        let left = if ws.rail { 148. } else { 0. };
+        let width = ws.side.width(w);
+        ws.side.measured.set(width);
+        let left = if ws.side.right() { 0. } else { width };
         let area = Rect {
             x: left,
             y: top,
-            w: w - left,
+            w: w - width,
             h: h - top,
         };
         ws.area.set(area);
-        self.engine.canvas(left, d);
+        self.engine
+            .canvas(width, ws.side.right(), ws.side.hover(), d);
         if ws.badge_until.is_some() && w > 630. {
             let name = if self.engine.reduce_motion() {
                 "Reduce Motion".to_string()
@@ -582,50 +604,7 @@ impl Window {
                     .child(text(name).font(tok::type_::BODY).color(theme.text)),
             );
         }
-        if ws.rail {
-            for (i, t) in ws.tabs.iter().enumerate() {
-                let name: String = if ws.inspectors.contains_key(&t.focused()) {
-                    "Developer Tools".into()
-                } else {
-                    domain(&ws.pages[&t.focused()]).chars().take(14).collect()
-                };
-                root = root.child(
-                    el().key(format!("tab-{i}"))
-                        .transition(
-                            rune::Transition::move_edge(rune::Edge::Leading)
-                                .combined(rune::Transition::opacity()),
-                        )
-                        .transition_motion(ease(d), ease(d * 0.7))
-                        .motion(if d > 0. {
-                            rune::Spring::new(d, 0.)
-                        } else {
-                            rune::Spring::NONE
-                        })
-                        .absolute(6., top + 42. * i as f32)
-                        .size(left - 12., 38.)
-                        .radius(8.)
-                        .center()
-                        .fill(if i == ws.active {
-                            theme.control_off
-                        } else {
-                            theme.bg
-                        })
-                        .child(
-                            text(format!("{}   {}", name, t.ids().count()))
-                                .font(tok::type_::BODY)
-                                .color(theme.text),
-                        ),
-                );
-            }
-            root = root.child(
-                text("Drop for new tab")
-                    .key("drop-tab")
-                    .transition(rune::Transition::opacity())
-                    .transition_motion(ease(d), ease(d * 0.5))
-                    .absolute(14., top + 42. * ws.tabs.len() as f32 + 10.)
-                    .color(theme.text_secondary),
-            );
-        }
+        root = ws.sidebar(root, w, h, d);
         let rects = tab.layout(area, ws.gap);
         if let Some(Drag::Divider(to, vertical, _, _)) = ws.drag
             && let Some((_, r)) = rects.iter().find(|(i, _)| *i == to)

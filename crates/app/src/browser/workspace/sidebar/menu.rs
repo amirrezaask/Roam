@@ -1,0 +1,258 @@
+use super::*;
+impl Window {
+    pub(super) fn show_menu(&mut self, row: Row) {
+        self.ws.side.menu = Some(row);
+        self.ws.side.hide_at = None;
+        let mut items: Vec<String> = match row {
+            Row::Group(_) => [
+                "New Tab in Group",
+                "Rename Group",
+                "Change Color",
+                "Change Icon",
+                "Save Group",
+                "Ungroup Tabs",
+                "Close Group",
+                "Open in New Window",
+            ]
+            .map(String::from)
+            .to_vec(),
+            Row::Tab(k) => {
+                let t = &self.ws.tabs[self.ws.index(k).unwrap()];
+                let mut v = [
+                    "Rename Tab",
+                    if t.pinned && !t.favorite {
+                        "Unpin Tab"
+                    } else {
+                        "Pin Tab"
+                    },
+                    if t.favorite {
+                        "Remove Favorite"
+                    } else {
+                        "Add to Favorites"
+                    },
+                    "Close Tab",
+                    "Move to Ungrouped",
+                    "Move to New Group…",
+                ]
+                .map(String::from)
+                .to_vec();
+                v.extend(
+                    self.ws
+                        .side
+                        .groups
+                        .iter()
+                        .map(|g| format!("Move to {}", g.name)),
+                );
+                v
+            }
+            _ => [
+                "New Group…",
+                "Keep Sidebar Visible",
+                "Reveal on Hover",
+                "Shortcut Only",
+                if self.ws.side.right() {
+                    "Move Sidebar Left"
+                } else {
+                    "Move Sidebar Right"
+                },
+            ]
+            .map(String::from)
+            .to_vec(),
+        };
+        if row == Row::Options {
+            let mode = match self.ws.side.library.mode {
+                Mode::Fixed => 1,
+                Mode::Hover => 2,
+                Mode::Shortcut => 3,
+            };
+            items[mode].insert_str(0, "✓  ");
+            let switch = self.ws.side.library.switching;
+            for (mode, label) in [
+                (Switching::Immediate, "Switch Immediately"),
+                (Switching::Preview, "Preview in Sidebar Order"),
+                (Switching::Recent, "Preview Recently Used"),
+            ] {
+                items.push(if mode == switch {
+                    format!("✓  {label}")
+                } else {
+                    label.into()
+                });
+            }
+            items.extend(
+                self.ws
+                    .side
+                    .library
+                    .saved
+                    .iter()
+                    .map(|(g, _)| format!("Open Saved · {}", g.name)),
+            );
+        }
+        self.engine.menu(&items.join("\n"));
+    }
+    pub(super) fn menu_action(&mut self, code: i32, tx: &mut Tx) {
+        let Some(row) = self.ws.side.menu.take() else {
+            return;
+        };
+        let i = (code - 1000) as usize;
+        match row {
+            Row::Tab(k) => {
+                let Some(idx) = self.ws.index(k) else { return };
+                let t = &self.ws.tabs[idx];
+                match i {
+                    0 => self.prompt(Editor::Name(k), &self.ws.label(t)),
+                    1 | 2 => {
+                        let t = &mut self.ws.tabs[idx];
+                        t.pinned = !(t.pinned && t.favorite == (i == 2));
+                        t.favorite = t.pinned && i == 2;
+                        t.group = None;
+                    }
+                    3 => {
+                        self.activate(idx, tx);
+                        self.command(29, tx);
+                    }
+                    4 => self.ws.assign(k, None),
+                    5 => {
+                        self.activate(idx, tx);
+                        self.prompt(Editor::Group, "");
+                    }
+                    _ => {
+                        if let Some(g) = self.ws.side.groups.get(i - 6) {
+                            self.ws.assign(k, Some(g.id));
+                        }
+                    }
+                }
+                self.ws.persist();
+            }
+            Row::Group(k) => {
+                let Some(idx) = self.ws.side.groups.iter().position(|g| g.id == k) else {
+                    return;
+                };
+                let group = &self.ws.side.groups[idx];
+                match i {
+                    0 => self.prompt(Editor::New(Some(k)), ""),
+                    1 => self.prompt(Editor::Rename(k), &group.name.clone()),
+                    2 => self.ws.side.groups[idx].color = (group.color + 1) % 6,
+                    3 => self.ws.side.groups[idx].icon = (group.icon + 1) % ICONS.len(),
+                    4 | 7 => {
+                        let links: Vec<_> = self
+                            .ws
+                            .tabs
+                            .iter()
+                            .filter(|t| t.group == Some(k))
+                            .filter_map(|t| self.ws.link(t))
+                            .collect();
+                        if i == 7 {
+                            self.open_window(group, &links);
+                            return;
+                        }
+                        let group = group.clone();
+                        self.ws
+                            .side
+                            .library
+                            .saved
+                            .retain(|(g, _)| g.name != group.name);
+                        self.ws.side.library.saved.push((group, links));
+                        self.ws.persist();
+                    }
+                    5 | 6 => {
+                        self.ws.side.groups.remove(idx);
+                        if i == 6 {
+                            if self.ws.tabs.iter().all(|t| t.group == Some(k)) {
+                                self.create_tab(HOME, None, String::new(), tx);
+                            }
+                            while let Some(idx) =
+                                self.ws.tabs.iter().position(|t| t.group == Some(k))
+                            {
+                                self.activate(idx, tx);
+                                self.command(29, tx);
+                            }
+                        } else {
+                            for t in &mut self.ws.tabs {
+                                if t.group == Some(k) {
+                                    t.group = None
+                                }
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            _ => {
+                match i {
+                    0 => self.prompt(Editor::Group, ""),
+                    1..=3 => {
+                        self.ws.side.library.mode =
+                            [Mode::Fixed, Mode::Hover, Mode::Shortcut][i - 1];
+                        self.ws.side.visible = i == 1;
+                    }
+                    4 => self.ws.side.library.right = !self.ws.side.right(),
+                    5..=7 => {
+                        self.ws.side.library.switching =
+                            [Switching::Immediate, Switching::Preview, Switching::Recent][i - 5]
+                    }
+                    _ => {
+                        if let Some((mut g, links)) = self.ws.side.library.saved.get(i - 8).cloned()
+                        {
+                            let id = self.ws.side.key();
+                            g.id = id;
+                            g.collapsed = false;
+                            self.ws.side.groups.push(g);
+                            for l in links {
+                                if let Ok(url) = destination(&l.url) {
+                                    self.create_tab(&url, Some(id), l.name, tx);
+                                }
+                            }
+                        }
+                    }
+                }
+                self.ws.persist();
+            }
+        }
+    }
+    fn open_window(&self, group: &Group, links: &[Link]) {
+        use std::process::{Command, Stdio};
+        if links.is_empty() {
+            return;
+        }
+        let result = std::env::current_exe().and_then(|exe| {
+            Command::new(exe)
+                .arg("--open-group")
+                .stdin(Stdio::piped())
+                .spawn()
+        });
+        match result {
+            Ok(mut child) => {
+                let group = group.clone();
+                let links = links.to_vec();
+                std::thread::spawn(move || {
+                    if let Some(pipe) = child.stdin.take()
+                        && let Err(e) = serde_json::to_writer(pipe, &(group, links))
+                    {
+                        eprintln!("Ply group: {e}")
+                    }
+                    let _ = child.wait();
+                });
+            }
+            Err(e) => eprintln!("Ply window: {e}"),
+        }
+    }
+    pub(in crate::browser::workspace) fn incoming(&mut self, tx: &mut Tx) {
+        if std::env::args().nth(1).as_deref() != Some("--open-group") {
+            return;
+        }
+        if let Ok((mut group, links)) =
+            serde_json::from_reader::<_, (Group, Vec<Link>)>(std::io::stdin())
+        {
+            let id = self.ws.side.key();
+            group.id = id;
+            group.collapsed = false;
+            self.ws.side.groups.push(group);
+            self.ws.side.visible = true;
+            for l in links {
+                if let Ok(url) = destination(&l.url) {
+                    self.create_tab(&url, Some(id), l.name, tx);
+                }
+            }
+        }
+    }
+}

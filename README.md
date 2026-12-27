@@ -18,15 +18,18 @@ scripts/ply
 scripts/ply https://example.com
 scripts/check-m1              # Local redirect and scroll check, requires Python 3
 scripts/check-m2              # Four live panes, scrolling, state and layout checks
+scripts/check-m3              # Sidebar, groups, palette and real link clicks
 ```
+
+Use ⌘T for a new tab, ⇧⌘G to group the active tab and ⌘S to toggle the sidebar. Drag tabs between groups. Right-click a row to manage it. The bottom menu controls placement, hover reveal, saved groups and Control-Tab previews.
 
 Press ⌘L or click the magnifier to open a floating field for a web address or Google search. Return opens it and Escape cancels editing. Use ⌘[ and ⌘] for history, ⌘R to reload and ⌥⌘I to toggle Chromium DevTools in an adjacent pane. After building, launch again with `open target/debug/Ply.app`.
 
-**Use test data only.** Sessions are temporary and use Chromium’s mock Keychain to avoid password prompts. Avoid signing in or entering real secrets. Ply leaves macOS Keychain settings alone.
+**Use test data only.** Favorites, pins, saved groups and sidebar settings persist locally. Chromium sessions are temporary and use Chromium’s mock Keychain to avoid password prompts. Avoid signing in or entering real secrets. Ply leaves macOS Keychain settings alone.
 
 Split right with ⌘D, stack below with ⇧⌘D or duplicate the current URL with ⌥⌘D. Click a pane or use ⌥⌘ with the arrow keys to focus it. Its tools appear in the toolbar. Drag dividers to change the proportions. Scrolling stays inside web pages. Press Escape to cancel a drag. Use ⌥⌘A to switch between normal, fast and disabled motion. Toggle zoom with ⇧⌘Return and overview with ⌥⌘O.
 
-See [M2 pane controls and measurements](docs/m2.md) and [M1 navigation](docs/m1.md).
+See [M3 sidebar and groups](docs/m3.md), [M2 pane controls and measurements](docs/m2.md) and [M1 navigation](docs/m1.md).
 
 ## Run the M0 probe
 

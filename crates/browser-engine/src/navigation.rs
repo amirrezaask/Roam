@@ -8,8 +8,9 @@ pub struct Navigation {
     pub back: bool,
     pub forward: bool,
     pub error: Option<String>,
-    popup: Option<String>,
+    pub title: String,
     pub icon: Arc<[u8]>,
+    pub favicon: Option<(u32, u32, Arc<[u8]>)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -57,6 +58,7 @@ unsafe extern "C" {
     fn ply_float(handle: *mut c_void, floating: bool);
     fn ply_remove(handle: *mut c_void);
     fn ply_monitor();
+    fn ply_link_modifier() -> i32;
     fn ply_check_close();
     fn ply_dock(handle: *mut c_void, id: i32) -> *mut c_void;
     fn ply_undock(handle: *mut c_void);
@@ -64,7 +66,10 @@ unsafe extern "C" {
     fn ply_address_hide();
     fn ply_address_error(bytes: *const u8, n: usize);
     fn ply_address_text() -> *const std::ffi::c_char;
-    fn ply_canvas(left: f32, duration: f32);
+    fn ply_canvas(width: f32, right: bool, hover: bool, duration: f32);
+    fn ply_results(bytes: *const u8, n: usize);
+    fn ply_prompt(bytes: *const u8, n: usize);
+    fn ply_menu(bytes: *const u8, n: usize);
     fn ply_presentation_width(handle: *mut c_void) -> f32;
     fn ply_reduce_motion() -> bool;
     fn ply_depart(handle: *mut c_void);
@@ -76,7 +81,7 @@ wrap_download_image_callback! {
     struct Icon { shared: Arc<Shared>, page: String }
     impl DownloadImageCallback {
         fn on_download_image_finished(&self, _url: Option<&CefString>, _status: i32, image: Option<&mut Image>) {
-            if let Some(png) = image.and_then(|i| i.as_png(1., 1, None, None))
+            if let Some(image)=image && let Some(png)=image.as_png(1.,1,None,None)
                 && png.size() < 262144
             {
                 let mut nav = self.shared.navigation.lock().unwrap();
@@ -84,6 +89,14 @@ wrap_download_image_callback! {
                     let mut data = vec![0; png.size()];
                     png.data(Some(&mut data), 0);
                     nav.icon = data.into();
+                    let (mut width,mut height)=(0,0);
+                    if let Some(bitmap)=image.as_bitmap(1.,ColorType::RGBA_8888,AlphaType::POSTMULTIPLIED,Some(&mut width),Some(&mut height))
+                        && (1..=128).contains(&width) && (1..=128).contains(&height)
+                        && bitmap.size()==(width*height*4) as usize {
+                        let mut rgba=vec![0;bitmap.size()];
+                        bitmap.data(Some(&mut rgba),0);
+                        nav.favicon=Some((width as u32,height as u32,rgba.into()));
+                    }
                 }
             }
         }
@@ -106,7 +119,7 @@ wrap_display_handler! {
             {
                 let mut nav = self.shared.navigation.lock().unwrap();
                 nav.url = url.to_string();
-                nav.icon = Arc::default();
+                nav.icon = Arc::default();nav.favicon=None;nav.title.clear();
             }
         }
         fn on_favicon_urlchange(&self, browser: Option<&mut Browser>, urls: Option<&mut CefStringList>) {
@@ -124,6 +137,7 @@ wrap_display_handler! {
         }
         fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
             if let Some(title) = title {
+                self.shared.navigation.lock().unwrap().title=title.to_string();
                 *self.shared.title.lock().unwrap() = title.to_string();
             }
         }
@@ -173,7 +187,75 @@ wrap_load_handler! {
     }
 }
 
-// Until tabs exist, a user-initiated web popup navigates this pane on the next pump.
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum Placement {
+    Current,
+    Pane,
+    Tab,
+}
+
+fn site(url: &url::Url) -> Option<&str> {
+    let host = url.host_str()?;
+    Some(psl::domain_str(host).unwrap_or(host))
+}
+fn placement(from: &str, to: &str, modifier: i32, external: Placement) -> Placement {
+    if modifier == 1 {
+        return Placement::Tab;
+    }
+    if modifier == 2 {
+        return Placement::Current;
+    }
+    if let (Ok(a), Ok(b)) = (url::Url::parse(from), url::Url::parse(to))
+        && matches!(a.scheme(), "http" | "https")
+        && site(&a) != site(&b)
+    {
+        return external;
+    }
+    Placement::Current
+}
+fn route(shared: &Shared, to: String, disposition: WindowOpenDisposition, popup: bool) -> i32 {
+    if !to.starts_with("https://") && !to.starts_with("http://") {
+        return i32::from(popup);
+    }
+    // SAFETY: CEF calls these handlers on the AppKit UI thread.
+    let mut modifier = unsafe { ply_link_modifier() };
+    if modifier == 0 && disposition == WindowOpenDisposition::NEW_BACKGROUND_TAB {
+        modifier = 1
+    }
+    let external = match std::env::var("PLY_EXTERNAL_LINKS").as_deref() {
+        Ok("current") => Placement::Current,
+        Ok("tab") => Placement::Tab,
+        _ => Placement::Pane,
+    };
+    let where_to = placement(
+        &shared.navigation.lock().unwrap().url,
+        &to,
+        modifier,
+        external,
+    );
+    if !popup && where_to == Placement::Current {
+        return 0;
+    }
+    shared.links.lock().unwrap().push_back((where_to, to));
+    1
+}
+wrap_request_handler! {
+    struct Links{shared:Arc<Shared>,}
+    impl RequestHandler{
+        fn on_before_browse(&self,_browser:Option<&mut Browser>,frame:Option<&mut cef::Frame>,request:Option<&mut Request>,gesture:i32,redirect:i32)->i32{
+            if gesture==0||redirect!=0||!frame.is_some_and(|f|f.is_main()!=0){return 0}
+            if let Some(req)=request && req.transition_type()==TransitionType::LINK && CefString::from(&req.method()).to_string()=="GET"{
+                return route(&self.shared,CefString::from(&req.url()).to_string(),WindowOpenDisposition::CURRENT_TAB,false);
+            }
+            0
+        }
+        fn on_open_urlfrom_tab(&self,_browser:Option<&mut Browser>,_frame:Option<&mut cef::Frame>,url:Option<&CefString>,disposition:WindowOpenDisposition,gesture:i32)->i32{
+            if gesture!=0&&let Some(url)=url{return route(&self.shared,url.to_string(),disposition,true);}
+            0
+        }
+    }
+}
+
 wrap_life_span_handler! {
     struct WebLife {
         shared: Arc<Shared>,
@@ -186,7 +268,7 @@ wrap_life_span_handler! {
             _id: i32,
             url: Option<&CefString>,
             _name: Option<&CefString>,
-            _disposition: WindowOpenDisposition,
+            disposition: WindowOpenDisposition,
             gesture: i32,
             _features: Option<&PopupFeatures>,
             _window: Option<&mut WindowInfo>,
@@ -198,10 +280,7 @@ wrap_life_span_handler! {
             if gesture != 0
                 && let Some(url) = url
             {
-                let url = url.to_string();
-                if url.starts_with("https://") || url.starts_with("http://") {
-                    self.shared.navigation.lock().unwrap().popup = Some(url);
-                }
+                return route(&self.shared,url.to_string(),disposition,true);
             }
             1
         }
@@ -216,6 +295,7 @@ wrap_client! {
         shared: Arc<Shared>,
     }
     impl Client {
+        fn request_handler(&self)->Option<RequestHandler>{Some(Links::new(self.shared.clone()))}
         fn display_handler(&self) -> Option<DisplayHandler> {
             Some(Location::new(self.shared.clone()))
         }
@@ -267,6 +347,11 @@ wrap_client! {
 }
 
 impl Engine {
+    pub fn click_id(&self, id: usize, x: i32, y: i32) {
+        if let Some(i) = self.pages.iter().position(|p| p.id == id) {
+            self.click(i, x, y);
+        }
+    }
     pub fn check_close_button(&self) {
         // SAFETY: the M2 probe owns the live main window on the AppKit thread.
         unsafe { ply_check_close() }
@@ -380,9 +465,9 @@ impl Engine {
             unsafe { ply_depart(h) }
         }
     }
-    pub fn canvas(&self, left: f32, duration: f32) {
+    pub fn canvas(&self, width: f32, right: bool, hover: bool, duration: f32) {
         // SAFETY: the Rune view calls this on the main thread.
-        unsafe { ply_canvas(left, duration) }
+        unsafe { ply_canvas(width, right, hover, duration) }
     }
     pub fn arrange(&self, id: usize, t: &Tile) {
         if let Some(handle) = self.handle(id) {
@@ -419,16 +504,13 @@ impl Engine {
     }
     pub fn navigation(&self, id: usize, previous: Option<&Navigation>) -> Option<Navigation> {
         let p = self.page(id)?;
-        let mut state = p.shared.navigation.lock().unwrap();
-        let popup = state.popup.take();
-        if let Some(url) = popup {
-            drop(state);
-            self.navigate(id, &url);
-            return None;
-        }
+        let state = p.shared.navigation.lock().unwrap();
         (previous != Some(&*state)).then(|| state.clone())
     }
 
+    pub fn take_link(&self, id: usize) -> Option<(Placement, String)> {
+        self.page(id)?.shared.links.lock().unwrap().pop_front()
+    }
     pub fn navigate(&self, id: usize, url: &str) {
         if let Some(frame) = self.page(id).and_then(|p| p.browser.main_frame()) {
             frame.load_url(Some(&CefString::from(url)));
@@ -458,6 +540,18 @@ impl Engine {
         }
     }
 
+    pub fn results(&self, rows: &str) {
+        // SAFETY: AppKit copies the borrowed text on the main thread.
+        unsafe { ply_results(rows.as_ptr(), rows.len()) }
+    }
+    pub fn prompt(&self, label: &str) {
+        // SAFETY: the main thread copies the string before returning.
+        unsafe { ply_prompt(label.as_ptr(), label.len()) }
+    }
+    pub fn menu(&self, items: &str) {
+        // SAFETY: AppKit copies all labels before scheduling presentation.
+        unsafe { ply_menu(items.as_ptr(), items.len()) }
+    }
     pub fn show_address(&self, value: &str) {
         // SAFETY: AppKit copies the borrowed UTF-8 bytes synchronously on the UI thread.
         unsafe { ply_address_show(value.as_ptr(), value.len()) }
@@ -522,4 +616,25 @@ pub(super) fn remove(host: &BrowserHost) {
 pub(super) fn undock(handle: *mut c_void) {
     // SAFETY: the canvas retains the proxy until this one main-thread removal.
     unsafe { ply_undock(handle) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn routing() {
+        use Placement::*;
+        let src = "https://a.example.co.uk";
+        assert_eq!(
+            placement(src, "https://b.example.co.uk/path", 0, Pane),
+            Current
+        );
+        assert_eq!(placement(src, "https://other.co.uk", 0, Pane), Pane);
+        assert_eq!(placement(src, src, 1, Pane), Tab);
+        assert_eq!(placement(src, "https://example.net", 2, Pane), Current);
+        assert_eq!(
+            placement("https://a.github.io", "https://b.github.io", 0, Pane),
+            Pane
+        );
+    }
 }

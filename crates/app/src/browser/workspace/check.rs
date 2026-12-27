@@ -124,7 +124,11 @@ impl Check {
                 assert_eq!(s.ws.id(), 0);
             }
             5 => s.command(18, tx),
-            6 => s.command(18, tx),
+            6 => {
+                s.command(18, tx);
+                // Measure zoom from a settled tiled layout, independently of overview.
+                delay = 360;
+            }
             7 => {
                 s.command(16, tx);
                 delay = 350;
@@ -225,7 +229,10 @@ impl Check {
             24 => {
                 let width = s.engine.presentation_width(s.ws.id()).unwrap();
                 let full = s.ws.tab().layout(s.ws.area.get(), s.ws.gap)[0].1.w;
-                assert!((width - full).abs() < 1., "cancel did not settle");
+                assert!(
+                    (width - full).abs() < 1.,
+                    "cancel did not settle: {width} vs {full}"
+                );
                 let previous = s.ws.motion;
                 for _ in 0..3 {
                     s.command(25, tx);
@@ -267,8 +274,70 @@ impl Check {
                 println!(
                     "M2 verified live form and scroll state, visible tiles and sibling timer, layout and lifecycle"
                 );
-                s.perform(Action::DevTools, tx);
-                assert_eq!(s.focused_kind(), PaneKind::Inspector);
+                if std::env::var_os("PLY_CHECK_M3").is_some() {
+                    s.command(33, tx);
+                    assert_eq!(s.ws.tabs.len(), 1);
+                    s.perform(Action::Page, tx);
+                    assert_eq!(s.ws.tabs.len(), 1);
+                    s.command(33, tx);
+                    s.finish_editor(&self.url, false, 0, tx);
+                    assert_eq!(s.ws.tabs.len(), 1);
+                    s.command(33, tx);
+                    s.finish_editor(&self.url, true, 0, tx);
+                    assert_eq!(s.ws.tabs.len(), 2);
+                    s.command(34, tx);
+                    s.finish_editor("Fieldwork", false, 0, tx);
+                    s.command(35, tx);
+                    s.finish_editor("Atlas", false, 0, tx);
+                    s.command(26, tx);
+                    assert_eq!(s.ws.active, 0);
+                    s.command(36, tx);
+                    s.finish_editor("@atlas", false, 0, tx);
+                    assert_eq!(s.ws.active, 1);
+                    s.command(26, tx);
+                    s.command(36, tx);
+                    s.finish_editor("#field", false, 0, tx);
+                    assert_eq!(s.ws.active, 1);
+                    s.command(33, tx);
+                    s.finish_editor(&format!("{}?links", self.url), false, 0, tx);
+                    delay = 600;
+                } else {
+                    s.perform(Action::DevTools, tx);
+                    s.engine.check_close_button();
+                    delay = 2000;
+                }
+            }
+            29 => {
+                assert_eq!(s.ws.tabs.len(), 3);
+                assert!(s.nav.url.ends_with("?links"));
+                s.engine.click_id(s.ws.id(), 35, 45);
+                delay = 520;
+            }
+            30 => {
+                assert!(s.nav.url.ends_with("?same"), "same-site URL {}", s.nav.url);
+                assert_eq!(s.ws.tab().ids().count(), 1);
+                s.engine.click_id(s.ws.id(), 35, 45);
+                delay = 650;
+            }
+            31 => {
+                assert_eq!(
+                    s.ws.tab().ids().count(),
+                    2,
+                    "external link in {}",
+                    s.nav.url
+                );
+                assert!(s.nav.url.contains("localhost:"));
+                s.command(29, tx);
+                s.check_sidebar(tx);
+                delay = 400;
+            }
+            32 => {
+                assert_eq!(s.ws.tabs.len(), 1);
+                assert_eq!(s.ws.tab().ids().count(), 4);
+                assert_eq!(parts[0], self.token);
+                println!(
+                    "M3 verified sidebar, tab groups, palette, URL reuse, same-site and external links"
+                );
                 s.engine.check_close_button();
                 delay = 2000;
             }

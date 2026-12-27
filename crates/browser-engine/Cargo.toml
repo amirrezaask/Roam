@@ -10,6 +10,8 @@ workspace = true
 
 [dependencies]
 cef.workspace = true
+psl.workspace = true
+url.workspace = true
 
 [build-dependencies]
 cc.workspace = true

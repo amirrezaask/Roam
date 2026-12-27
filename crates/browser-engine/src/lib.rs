@@ -1,7 +1,7 @@
 //! CEF and Rune share the main thread. Profiles are disposable during development.
 mod navigation;
 use cef::{args::Args, library_loader::LibraryLoader, *};
-pub use navigation::{Action, Input, Navigation, Tile};
+pub use navigation::{Action, Input, Navigation, Placement, Tile};
 use std::{
     ffi::c_void,
     sync::{
@@ -39,6 +39,7 @@ struct Shared {
     closed: AtomicBool,
     title: Mutex<String>,
     navigation: Mutex<Navigation>,
+    links: Mutex<std::collections::VecDeque<(Placement, String)>>,
 }
 wrap_life_span_handler! {
     struct Life {

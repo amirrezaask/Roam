@@ -1,4 +1,3 @@
-mod workspace;
 use browser_engine::{Action, Engine, Navigation};
 use rune::{AppSpec, Cx, El, Tx, el, text, tok};
 use std::time::Duration;
@@ -159,6 +158,7 @@ macro_rules! glyph {
  static $name:rune::Icon = rune::Icon{name:stringify!($name),view:20.,body:concat!(r#"<path d=""#,$path,r#"" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>"#)};
  };
 }
+mod workspace;
 glyph!(
     SIDEBAR,
     "M4 3h12q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V5q0-2 2-2M8 3v14"
@@ -333,12 +333,14 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         );
     }
     if home && s.single() {
+        let (left, width) = s.ws.home_rect(w);
         root = root.child(
             el().key("home")
                 .transition(rune::Transition::scale(0.965).combined(rune::Transition::opacity()))
                 .transition_motion(ease(d), ease(d * 0.5))
-                .size(w, h - BAR)
-                .absolute(0., BAR)
+                .size(width, h - BAR)
+                .absolute(left, BAR)
+                .frame_motion(ease(d))
                 .center()
                 .child(
                     rune::col()

@@ -1,0 +1,4 @@
+#!/bin/bash
+set -euo pipefail
+export PLY_CHECK_M3=1
+exec "$(dirname "$0")/check-m2"
