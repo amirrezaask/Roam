@@ -53,3 +53,55 @@ void ply_detach(void *handle) {
 }
 
 long ply_number(void) { return root().window.windowNumber; }
+
+// Chromium receives native scroll, trackpad, IME and accessibility events directly.
+// Intercept shell shortcuts only in our own window, including when a page has focus.
+static NSMutableArray<NSNumber *> *commands;
+
+void ply_focus_shell(void) {
+    NSView *shell = root();
+    [shell.window makeFirstResponder:shell];
+}
+
+void ply_monitor(void) {
+    commands = [NSMutableArray array];
+    __weak NSView *shell = root();
+    [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyDown | NSEventMaskLeftMouseDown
+        handler:^NSEvent *(NSEvent *event) {
+            NSView *view = shell;
+            if (!view || event.window != view.window) return event;
+            if (event.type == NSEventTypeLeftMouseDown) {
+                NSPoint point = [view convertPoint:event.locationInWindow fromView:nil];
+                CGFloat y = view.isFlipped ? point.y : view.bounds.size.height - point.y;
+                if (y < 52) ply_focus_shell();
+                else [commands addObject:@6];
+                return event;
+            }
+            NSEventModifierFlags mods = event.modifierFlags &
+                (NSEventModifierFlagCommand | NSEventModifierFlagShift |
+                 NSEventModifierFlagControl | NSEventModifierFlagOption);
+            NSString *key = event.charactersIgnoringModifiers.lowercaseString;
+            NSNumber *cmd = nil;
+            if (mods == NSEventModifierFlagCommand) {
+                cmd = @{@"l":@1, @"[":@2, @"]":@3, @"r":@4}[key];
+                if (!cmd && event.window.firstResponder != view) {
+                    cmd = @{@"c":@7, @"v":@8, @"x":@9, @"a":@10, @"z":@11}[key];
+                }
+            } else if (mods == (NSEventModifierFlagCommand | NSEventModifierFlagOption)
+                       && [key isEqual:@"i"]) {
+                cmd = @5;
+            } else if (mods == (NSEventModifierFlagCommand | NSEventModifierFlagShift)
+                       && [key isEqual:@"z"] && event.window.firstResponder != view) {
+                cmd = @12;
+            }
+            if (!cmd) return event;
+            [commands addObject:cmd];
+            return nil;
+        }];
+}
+
+int ply_command(void) {
+    NSNumber *cmd = commands.firstObject;
+    if (cmd) [commands removeObjectAtIndex:0];
+    return cmd.intValue;
+}

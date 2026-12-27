@@ -1,0 +1,63 @@
+#!/usr/bin/env python3
+"""Exercise CLI navigation, a redirect and Chromium animation timing during scroll."""
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import os
+from pathlib import Path
+import signal
+import subprocess
+import threading
+
+PAGE = b"""<!doctype html><meta charset=utf-8><body>
+<script>
+for (let i=0; i<1000; i++) {
+    const row = document.createElement('p');
+    row.textContent = 'Ply scrolling test ' + i;
+    document.body.appendChild(row);
+}
+const samples = [];
+function frame(t) {
+    scrollBy(0, 16);
+    samples.push(t);
+    if (samples.length < 141) return requestAnimationFrame(frame);
+    if (scrollY < 2200) return;
+    const gaps = samples.slice(21).map((v,i)=>v-samples[i+20]).sort((a,b)=>a-b);
+    document.title = 'Ply scroll ' + scrollY + 'px, rAF median ' +
+        gaps[59].toFixed(2) + ' ms, p95 ' + gaps[113].toFixed(2) + ' ms';
+}
+requestAnimationFrame(frame);
+</script>"""
+
+
+class Fixture(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/start":
+            self.send_response(302)
+            self.send_header("Location", "/scroll")
+            self.end_headers()
+        elif self.path == "/scroll":
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(PAGE)
+        else:
+            self.send_error(404)
+
+
+os.chdir(Path(__file__).resolve().parents[1])
+subprocess.run(["scripts/ply", "--build-only"], check=True)
+exe = Path(os.environ.get("CARGO_TARGET_DIR", "target")) / "debug/Ply.app/Contents/MacOS/Ply"
+with HTTPServer(("127.0.0.1", 0), Fixture) as server:
+    base = f"http://127.0.0.1:{server.server_port}"
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    env = dict(os.environ, PLY_CHECK_URL=base + "/scroll")
+    with subprocess.Popen([exe, base + "/start"], env=env, stdout=subprocess.PIPE,
+                          text=True, start_new_session=True) as proc:
+        try:
+            output, _ = proc.communicate(timeout=25)
+            print(output.strip())
+            if proc.returncode or "Ply scroll " not in output:
+                raise SystemExit("Navigation or scrolling failed")
+        finally:
+            if proc.poll() is None:
+                os.killpg(proc.pid, signal.SIGKILL)
+            server.shutdown()

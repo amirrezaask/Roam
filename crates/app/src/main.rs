@@ -10,7 +10,11 @@ fn main() {
         .unwrap()
         .ends_with("Ply.app/Contents/MacOS/Ply")
     {
-        eprintln!("Run scripts/m0 to bundle Ply with Chromium and its sandbox helpers.");
+        eprintln!("Run scripts/ply to bundle Ply with Chromium and its sandbox helpers.");
+        return;
+    }
+    if std::env::var_os("PLY_M0").is_none() {
+        browser::run();
         return;
     }
     let started = Instant::now();
@@ -324,3 +328,4 @@ mod tests {
         assert!(follow_pointer(&mut last, (301., 114.), Mode::Pair));
     }
 }
+mod browser;

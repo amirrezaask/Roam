@@ -1,5 +1,7 @@
-//! M0 only. CEF lives on the Rune main thread. All fixtures are local.
+//! CEF and Rune share the main thread. Profiles are disposable during development.
+mod navigation;
 use cef::{args::Args, library_loader::LibraryLoader, *};
+pub use navigation::{Action, Navigation};
 use std::{
     ffi::c_void,
     sync::{
@@ -36,6 +38,7 @@ struct Shared {
     surface: Mutex<Surface>,
     closed: AtomicBool,
     title: Mutex<String>,
+    navigation: Mutex<Navigation>,
 }
 wrap_life_span_handler! {
     struct Life {
@@ -160,12 +163,19 @@ pub struct Runtime {
 }
 pub struct Engine {
     stopped: bool,
+    live: bool,
     pages: Vec<Page>,
     offscreen: bool,
     runtime: std::rc::Rc<Runtime>,
 }
 impl Engine {
     pub fn start(offscreen: bool) -> Self {
+        Self::initialize(offscreen, false)
+    }
+    pub fn browser() -> Self {
+        Self::initialize(false, true)
+    }
+    fn initialize(offscreen: bool, live: bool) -> Self {
         let exe = std::env::current_exe().unwrap();
         let loader = LibraryLoader::new(&exe, false);
         assert!(loader.load());
@@ -175,10 +185,11 @@ impl Engine {
         let args = Args::new();
         let main = Some(args.as_main_args());
         assert_eq!(execute_process(main, None, std::ptr::null_mut()), -1);
-        let profile = std::env::temp_dir().join(format!("ply-m0-{}", std::process::id()));
+        let profile = std::env::temp_dir().join(format!("ply-session-{}", std::process::id()));
         std::fs::create_dir(&profile).expect("fresh isolated profile");
         let settings = Settings {
             external_message_pump: 1,
+            command_line_args_disabled: live.into(),
             windowless_rendering_enabled: offscreen.into(),
             root_cache_path: CefString::from(profile.to_str().unwrap()),
             ..Default::default()
@@ -194,9 +205,10 @@ impl Engine {
             1
         );
         assert_eq!(flags.has_switch(Some(&CefString::from("no-sandbox"))), 0);
-        eprintln!("M0 disposable profile: mock Keychain enabled, sandbox enabled");
+        eprintln!("Ply disposable profile: mock Keychain enabled, sandbox enabled");
         Self {
             stopped: false,
+            live,
             pages: Vec::new(),
             offscreen,
             runtime: std::rc::Rc::new(Runtime {
@@ -213,14 +225,21 @@ impl Engine {
             return;
         }
         do_message_loop_work();
+        if !self.pages.is_empty() {
+            return;
+        }
         // SAFETY: parent is borrowed from the live Rune window on the main thread.
         let parent = unsafe { ply_parent() };
-        if !self.pages.is_empty() || parent.is_null() {
+        if parent.is_null() {
             return;
         }
         // SAFETY: the Rune content view is live on the main thread.
         let number = unsafe { ply_number() };
         eprintln!("probe window {number} scale {}", scale());
+        if self.live {
+            self.open_web_page(parent);
+            return;
+        }
         for index in 0..2 {
             let shared = Arc::new(Shared::default());
             let bounds = Rect {
@@ -376,6 +395,9 @@ impl Engine {
             if !p.shared.closed.load(Ordering::Acquire)
                 && let Some(h) = p.browser.host()
             {
+                if h.has_dev_tools() != 0 {
+                    h.close_dev_tools();
+                }
                 if !self.offscreen {
                     // SAFETY: detach the live Alloy child before its Rune parent is destroyed.
                     unsafe { ply_detach(h.window_handle()) };

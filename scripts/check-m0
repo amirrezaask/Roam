@@ -16,7 +16,7 @@ exe = target / "debug/Ply.app/Contents/MacOS/Ply"
 
 
 def measure(view):
-    env = dict(os.environ, PLY_VIEW=view, PLY_SMOKE="1", PLY_METRICS="1")
+    env = dict(os.environ, PLY_M0="1", PLY_VIEW=view, PLY_SMOKE="1", PLY_METRICS="1")
     with tempfile.TemporaryFile(mode="w+") as log:
         proc = subprocess.Popen([exe], env=env, start_new_session=True, stderr=log)
         start = time.monotonic()

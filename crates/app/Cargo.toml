@@ -11,3 +11,4 @@ workspace = true
 [dependencies]
 rune.workspace = true
 browser-engine.workspace = true
+url.workspace = true
