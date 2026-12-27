@@ -9,11 +9,21 @@ Ply is a keyboard-first browser for Apple Silicon Macs running macOS 26 or later
 - [Implementation plan and acceptance checks](docs/implementation-plan.md)
 - [Interactive HTML study](docs/canvas.html) — open locally with `open docs/canvas.html`. The prototype uses offline sample pages.
 
-## Run the scaffold
+## Run the M0 probe
 
-With Rust and Cargo installed, run `cargo run --locked` from the repository root. The executable prints an initialization message and exits. Check its version with `cargo run --locked -- --version`.
+Use an Apple Silicon Mac with macOS 26+, Rust, Xcode command line tools and CMake. The first build fetches the pinned Rune revision and the CEF SDK. Run from the repository root.
 
-The workspace starts with the application in `crates/app`. The next milestone, M0, will validate Rune and Chromium embedding through CEF in `crates/browser-engine`. No browser runtime is bundled yet.
+```sh
+scripts/m0                    # Build and launch the Rune-composited probe
+PLY_VIEW=native scripts/m0    # Compare native CEF child views
+scripts/check-m0              # Four automated launches, requires Python 3
+```
+
+The test window has two local, animated Chromium documents and a Rune waveform. Try Pair, Overview, Slide, Zoom and Palette. Click an input to try text entry. The palette is a visual overlap test. Close the window to end the run.
+
+This development bundle uses disposable profiles and Chromium’s mock Keychain. Use test input only. Never sign in or enter real secrets. The app does not change macOS Keychain settings.
+
+Read the [M0 decision and measurements](docs/m0.md) before extending this into a browser.
 
 ## License
 

@@ -17,6 +17,8 @@ Each milestone ends with a working demonstration and regression checks. The HTML
 | M8 · Release | Verify performance, optional inactive-tab suspension, crash recovery, accessibility and DMG installation on a clean target machine. Check signing, notarization, notices, MIT licensing for original work and manual upgrade instructions. Publish via GitHub Releases when authorized. |
 | M9 · Bitwarden follow-up | If the official extension is unresolved at release, prioritize it immediately afterward. Verify install, unlock, origin-aware autofill, save and update with test accounts. |
 
+See the [M0 rendering decision and evidence](m0.md).
+
 ## M0 decision record
 
 - Demonstrate a responsive Rune event loop with CEF helpers, safe shutdown and repeated open/close. Keep the Chromium sandbox enabled. Test keyboard composition, scrolling, focus, Retina scaling and resize.

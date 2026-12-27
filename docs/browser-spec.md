@@ -1,6 +1,6 @@
 # Ply · Product specification 1.0
 
-Interview complete. This specification defines the first release and explicitly deferred work. Native integration remains unverified.
+Interview complete. This specification defines the first release and explicitly deferred work. See the [M0 integration results](m0.md) for what has been verified.
 
 [Technical architecture](architecture.md) · [Implementation plan](implementation-plan.md) · [Offline interaction study](canvas.html)
 

@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/app"]
+members = ["crates/app", "crates/browser-engine"]
 resolver = "3"
 
 [workspace.package]
@@ -9,6 +9,10 @@ license = "MIT"
 publish = false
 
 [workspace.dependencies]
+cc = "1"
+rune = { git = "https://github.com/anomalyco/rune", rev = "0d3b016b85bc78ebecd6634d0bed019a9b364b83" }
+cef = { version = "=158.1.1", default-features = false, features = ["sandbox"] }
+browser-engine = { path = "crates/browser-engine" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "deny"
@@ -25,3 +29,7 @@ unnecessary_to_owned = "warn"
 needless_pass_by_value = "warn"
 large_types_passed_by_value = "warn"
 assigning_clones = "warn"
+
+# The OSR probe converts full Retina frames inside CEF’s UI callback.
+[profile.dev.package.browser-engine]
+opt-level = 2

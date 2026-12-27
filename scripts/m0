@@ -1,0 +1,41 @@
+#!/bin/bash
+# Build the local, unsigned development bundle. No installation or profile reuse.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
+export CARGO_PROFILE_DEV_DEBUG=0
+export CEF_PATH="${CEF_PATH:-$CARGO_TARGET_DIR/m0/sdk}"
+cargo build --locked --workspace -j 4
+bin="$CARGO_TARGET_DIR/debug"
+framework='Chromium Embedded Framework.framework'
+source=$(find "$CEF_PATH" -type d -name "$framework" -print -quit)
+test -n "$source"
+bundle() {
+    local dir="$1/$2.app/Contents"
+    mkdir -p "$dir/MacOS" "$dir/Resources"
+    cp -c "$bin/$3" "$dir/MacOS/$2"
+    cat > "$dir/Info.plist" <<PLIST
+<plist version="1.0"><dict>
+<key>CFBundleExecutable</key><string>$2</string>
+<key>CFBundleIdentifier</key><string>local.ply.probe$4</string>
+<key>CFBundleName</key><string>$2</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>NSHighResolutionCapable</key><true/>
+<key>LSMinimumSystemVersion</key><string>26.0</string>
+<key>LSUIElement</key><$5/>
+</dict></plist>
+PLIST
+}
+bundle "$bin" Ply ply '' false
+fw="$bin/Ply.app/Contents/Frameworks"
+mkdir -p "$fw"
+if [[ ! -d "$fw/$framework" || "$source/Chromium Embedded Framework" -nt "$fw/$framework/Chromium Embedded Framework" ]]; then
+    cp -cR "$source" "$fw/"
+fi
+for role in '' GPU Renderer Plugin Alerts; do
+    bundle "$fw" "Ply Helper${role:+ ($role)}" ply-helper ".helper${role:+.$role}" true
+done
+if [[ "${1:-}" != "--build-only" ]]; then
+    exec "$bin/Ply.app/Contents/MacOS/Ply"
+fi

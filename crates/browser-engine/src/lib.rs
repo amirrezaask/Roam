@@ -1,0 +1,419 @@
+//! M0 only. CEF lives on the Rune main thread. All fixtures are local.
+use cef::{args::Args, library_loader::LibraryLoader, *};
+use std::{
+    ffi::c_void,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+unsafe extern "C" {
+    fn ply_bootstrap();
+    fn ply_insert(bytes: *const u8, length: usize);
+    fn ply_number() -> i64;
+    fn ply_detach(handle: *mut c_void);
+    fn ply_parent() -> *mut c_void;
+    fn ply_scale() -> f64;
+    fn ply_place(handle: *mut c_void, x: i32, y: i32, w: i32, h: i32, hidden: bool);
+}
+
+#[derive(Default)]
+struct Surface {
+    rect: Rect,
+    scale: f32,
+    frame: Option<Frame>,
+    spare: Vec<u8>,
+}
+pub struct Frame {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+#[derive(Default)]
+struct Shared {
+    surface: Mutex<Surface>,
+    closed: AtomicBool,
+    title: Mutex<String>,
+}
+wrap_life_span_handler! {
+    struct Life {
+        shared: Arc<Shared>,
+    }
+    impl LifeSpanHandler {
+        fn on_before_close(&self, _browser: Option<&mut Browser>) {
+            self.shared.closed.store(true, Ordering::Release);
+        }
+    }
+}
+wrap_display_handler! {
+    struct Display {
+        shared: Arc<Shared>,
+    }
+    impl DisplayHandler {
+        fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
+            if let Some(title) = title {
+                *self.shared.title.lock().unwrap() = title.to_string();
+            }
+        }
+    }
+}
+fn swizzle(bytes: &mut [u8]) {
+    for pixel in bytes.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
+}
+wrap_render_handler! {
+    struct Paint {
+        shared: Arc<Shared>,
+    }
+    impl RenderHandler {
+        fn view_rect(&self, _browser: Option<&mut Browser>, rect: Option<&mut Rect>) {
+            if let Some(r) = rect {
+                *r = self.shared.surface.lock().unwrap().rect.clone();
+            }
+        }
+        fn screen_info(&self, _browser: Option<&mut Browser>, info: Option<&mut ScreenInfo>) -> i32 {
+            let Some(info) = info else { return 0 };
+            let s = self.shared.surface.lock().unwrap();
+            info.device_scale_factor = s.scale;
+            info.rect = s.rect.clone();
+            info.available_rect = s.rect.clone();
+            1
+        }
+        fn on_paint(
+            &self,
+            _browser: Option<&mut Browser>,
+            kind: PaintElementType,
+            _dirty: Option<&[Rect]>,
+            buffer: *const u8,
+            w: i32,
+            h: i32,
+        ) {
+            if kind != PaintElementType::VIEW || buffer.is_null() || w <= 0 || h <= 0 {
+                return;
+            }
+            let mut s = self.shared.surface.lock().unwrap();
+            let mut rgba = std::mem::take(&mut s.spare);
+            rgba.clear();
+            // SAFETY: CEF supplies a complete w×h BGRA view valid for this callback only.
+            rgba.extend_from_slice(unsafe {
+                std::slice::from_raw_parts(buffer, w as usize * h as usize * 4)
+            });
+            swizzle(&mut rgba);
+            s.frame = Some(Frame {
+                width: w as u32,
+                height: h as u32,
+                rgba,
+            });
+        }
+    }
+}
+wrap_client! {
+    struct ProbeClient {
+        shared: Arc<Shared>,
+        offscreen: bool,
+    }
+    impl Client {
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> {
+            Some(Life::new(self.shared.clone()))
+        }
+        fn display_handler(&self) -> Option<DisplayHandler> {
+            Some(Display::new(self.shared.clone()))
+        }
+        fn render_handler(&self) -> Option<RenderHandler> {
+            self.offscreen.then(|| Paint::new(self.shared.clone()))
+        }
+    }
+}
+// Test-only CEF application. Never use these settings with a real browsing profile.
+wrap_app! {
+    struct ProbeApp;
+    impl App {
+        fn on_before_command_line_processing(
+            &self,
+            _process: Option<&CefString>,
+            cmd: Option<&mut CommandLine>,
+        ) {
+            if let Some(cmd) = cmd {
+                for name in [
+                    "use-mock-keychain",
+                    "disable-background-networking",
+                    "disable-sync",
+                    "no-first-run",
+                ] {
+                    cmd.append_switch(Some(&CefString::from(name)));
+                }
+            }
+        }
+    }
+}
+struct Page {
+    browser: Browser,
+    shared: Arc<Shared>,
+}
+// Retain the framework until Rune has drained delayed AppKit callbacks.
+pub struct Runtime {
+    profile: std::path::PathBuf,
+    _library: LibraryLoader,
+}
+pub struct Engine {
+    stopped: bool,
+    pages: Vec<Page>,
+    offscreen: bool,
+    runtime: std::rc::Rc<Runtime>,
+}
+impl Engine {
+    pub fn start(offscreen: bool) -> Self {
+        let exe = std::env::current_exe().unwrap();
+        let loader = LibraryLoader::new(&exe, false);
+        assert!(loader.load());
+        api_hash(sys::CEF_API_VERSION_LAST, 0);
+        // SAFETY: called once on the main thread before Rune creates NSApplication.
+        unsafe { ply_bootstrap() };
+        let args = Args::new();
+        let main = Some(args.as_main_args());
+        assert_eq!(execute_process(main, None, std::ptr::null_mut()), -1);
+        let profile = std::env::temp_dir().join(format!("ply-m0-{}", std::process::id()));
+        std::fs::create_dir(&profile).expect("fresh isolated profile");
+        let settings = Settings {
+            external_message_pump: 1,
+            windowless_rendering_enabled: offscreen.into(),
+            root_cache_path: CefString::from(profile.to_str().unwrap()),
+            ..Default::default()
+        };
+        let mut app = ProbeApp::new();
+        assert_eq!(
+            initialize(main, Some(&settings), Some(&mut app), std::ptr::null_mut()),
+            1
+        );
+        let flags = command_line_get_global().expect("CEF command line");
+        assert_eq!(
+            flags.has_switch(Some(&CefString::from("use-mock-keychain"))),
+            1
+        );
+        assert_eq!(flags.has_switch(Some(&CefString::from("no-sandbox"))), 0);
+        eprintln!("M0 disposable profile: mock Keychain enabled, sandbox enabled");
+        Self {
+            stopped: false,
+            pages: Vec::new(),
+            offscreen,
+            runtime: std::rc::Rc::new(Runtime {
+                profile,
+                _library: loader,
+            }),
+        }
+    }
+    pub fn runtime(&self) -> std::rc::Rc<Runtime> {
+        self.runtime.clone()
+    }
+    pub fn pump(&mut self) {
+        if self.stopped {
+            return;
+        }
+        do_message_loop_work();
+        // SAFETY: parent is borrowed from the live Rune window on the main thread.
+        let parent = unsafe { ply_parent() };
+        if !self.pages.is_empty() || parent.is_null() {
+            return;
+        }
+        // SAFETY: the Rune content view is live on the main thread.
+        let number = unsafe { ply_number() };
+        eprintln!("probe window {number} scale {}", scale());
+        for index in 0..2 {
+            let shared = Arc::new(Shared::default());
+            let bounds = Rect {
+                x: 0,
+                y: 0,
+                width: 400,
+                height: 400,
+            };
+            {
+                let mut s = shared.surface.lock().unwrap();
+                s.rect = bounds.clone();
+                s.scale = scale();
+            }
+            let mut client = ProbeClient::new(shared.clone(), self.offscreen);
+            let info = WindowInfo {
+                parent_view: parent,
+                bounds,
+                runtime_style: RuntimeStyle::ALLOY,
+                windowless_rendering_enabled: self.offscreen.into(),
+                ..Default::default()
+            };
+            let html = include_str!("fixture.html")
+                .replace("PANE", if index == 0 { "Pacific" } else { "Alpine" });
+            let url = format!(
+                "data:text/html;base64,{}",
+                CefString::from(&base64_encode(Some(html.as_bytes())))
+            );
+            let browser = browser_host_create_browser_sync(
+                Some(&info),
+                Some(&mut client),
+                Some(&CefString::from(url.as_str())),
+                Some(&BrowserSettings {
+                    windowless_frame_rate: 60,
+                    ..Default::default()
+                }),
+                None,
+                None,
+            )
+            .expect("create CEF browser");
+            self.pages.push(Page { browser, shared });
+        }
+    }
+    pub fn probe_extension(&self, id: &str) {
+        if id.len() == 32
+            && id.bytes().all(|c| (b'a'..=b'p').contains(&c))
+            && let Some(frame) = self.pages.first().and_then(|p| p.browser.main_frame())
+        {
+            let url = format!("chrome-extension://{id}/popup/index.html");
+            frame.load_url(Some(&CefString::from(url.as_str())));
+        }
+    }
+    pub fn title(&self, i: usize) -> String {
+        self.pages
+            .get(i)
+            .map(|p| p.shared.title.lock().unwrap().clone())
+            .unwrap_or_default()
+    }
+    pub fn frame(&self, i: usize) -> Option<Frame> {
+        self.pages
+            .get(i)?
+            .shared
+            .surface
+            .lock()
+            .unwrap()
+            .frame
+            .take()
+    }
+    pub fn recycle(&self, i: usize, spare: Vec<u8>) {
+        self.pages[i].shared.surface.lock().unwrap().spare = spare;
+    }
+    pub fn layout(&self, i: usize, [x, y, w, h]: [i32; 4], hidden: bool) {
+        let Some(p) = self.pages.get(i) else { return };
+        let Some(host) = p.browser.host() else { return };
+        if self.offscreen {
+            let mut s = p.shared.surface.lock().unwrap();
+            let scale = scale();
+            if s.rect.width != w || s.rect.height != h || s.scale != scale {
+                s.rect.width = w;
+                s.rect.height = h;
+                s.scale = scale;
+                drop(s);
+                host.notify_screen_info_changed();
+                host.was_resized();
+            }
+        } else {
+            // SAFETY: Alloy returns the browser's NSView while its host is live.
+            unsafe { ply_place(host.window_handle(), x, y, w, h, hidden) }
+        }
+    }
+    pub fn click(&self, i: usize, x: i32, y: i32) {
+        if let Some(host) = self.pages.get(i).and_then(|p| p.browser.host()) {
+            host.set_focus(1);
+            let event = MouseEvent { x, y, modifiers: 0 };
+            for up in [0, 1] {
+                host.send_mouse_click_event(Some(&event), MouseButtonType::LEFT, up, 1);
+            }
+        }
+    }
+    pub fn scroll(&self, i: usize, dy: i32) {
+        if let Some(host) = self.pages.get(i).and_then(|p| p.browser.host()) {
+            host.send_mouse_wheel_event(
+                Some(&MouseEvent {
+                    x: 80,
+                    y: 100,
+                    modifiers: 0,
+                }),
+                0,
+                dy,
+            );
+        }
+    }
+    pub fn commit(&self, i: usize, text: &str) {
+        if let Some(host) = self.pages.get(i).and_then(|p| p.browser.host()) {
+            let invalid = Range {
+                from: u32::MAX,
+                to: u32::MAX,
+            };
+            let edit = CefString::from(text);
+            if self.offscreen {
+                host.ime_set_composition(
+                    Some(&edit),
+                    None,
+                    Some(&invalid),
+                    Some(&Range {
+                        from: 0,
+                        to: text.encode_utf16().count() as u32,
+                    }),
+                );
+                host.ime_finish_composing_text(0);
+            } else {
+                // SAFETY: send the fixture string to the current native first responder.
+                unsafe { ply_insert(text.as_ptr(), text.len()) };
+            }
+        }
+    }
+}
+fn scale() -> f32 {
+    // SAFETY: queried on the main thread with a live Rune window.
+    unsafe { ply_scale().max(1.) as f32 }
+}
+impl Drop for Engine {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+impl Engine {
+    pub fn stop(&mut self) {
+        if self.stopped {
+            return;
+        }
+        self.stopped = true;
+        for p in &self.pages {
+            if !p.shared.closed.load(Ordering::Acquire)
+                && let Some(h) = p.browser.host()
+            {
+                if !self.offscreen {
+                    // SAFETY: detach the live Alloy child before its Rune parent is destroyed.
+                    unsafe { ply_detach(h.window_handle()) };
+                }
+                if self.offscreen && !p.shared.closed.load(Ordering::Acquire) {
+                    h.close_browser(1);
+                }
+            }
+        }
+        let start = Instant::now();
+        while self
+            .pages
+            .iter()
+            .any(|p| !p.shared.closed.load(Ordering::Acquire))
+        {
+            if start.elapsed() > Duration::from_secs(5) {
+                eprintln!("CEF close timeout");
+                std::process::exit(1);
+            }
+            do_message_loop_work();
+            std::thread::sleep(Duration::from_millis(2));
+        }
+        self.pages.clear();
+    }
+}
+impl Drop for Runtime {
+    fn drop(&mut self) {
+        shutdown();
+        let _ = std::fs::remove_dir_all(&self.profile);
+        eprintln!("CEF shutdown complete");
+    }
+}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn converts_bgra_and_preserves_alpha() {
+        let mut px = [9, 8, 7, 6, 5, 4, 3, 2];
+        super::swizzle(&mut px);
+        assert_eq!(px, [7, 8, 9, 6, 3, 4, 5, 2]);
+    }
+}

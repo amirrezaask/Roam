@@ -4,6 +4,8 @@
 
 Rust workspace for Apple Silicon on macOS 26+. Rune owns the shell. The browser-engine crate owns Chromium Embedded Framework integration. Keep direct objc2 use out of application code. Transitive dependencies may use it. The boundaries below are an implementation proposal. Create crates as their responsibilities become substantial.
 
+See the [M0 rendering decision and evidence](m0.md).
+
 ## Ownership
 
 | Crate | Responsibility |
