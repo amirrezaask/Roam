@@ -139,7 +139,12 @@ impl Check {
                     "Zoom presentation verified, intermediate frame = {}",
                     self.midflight
                 );
-                s.command(16, tx);
+                assert!(s.zoomed());
+                let focused = s.ws.id();
+                s.unzoom(tx);
+                assert!(!s.zoomed());
+                assert_eq!(s.ws.id(), focused);
+                assert_eq!(s.ws.tab().layout(s.ws.area.get(), s.ws.gap).len(), 4);
             }
             9 => s.command(49, tx),
             10 => s.command(19, tx),

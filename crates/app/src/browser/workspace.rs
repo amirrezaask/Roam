@@ -520,7 +520,7 @@ impl Window {
             };
             root = root.child(
                 el().key("motion-mode")
-                    .absolute(w - 332., 11.)
+                    .absolute(202. + address_width(w, tab.zoom) - 134., 11.)
                     .size(130., 30.)
                     .radius(8.)
                     .fill(theme.control_off)
@@ -636,6 +636,14 @@ impl Window {
             );
         }
         root
+    }
+    pub(super) fn zoomed(&self) -> bool {
+        self.ws.tab().zoom
+    }
+    pub(super) fn unzoom(&mut self, tx: &mut Tx) {
+        if self.zoomed() {
+            self.command(16, tx);
+        }
     }
     pub(super) fn single(&self) -> bool {
         self.ws.tab().zoom || (self.ws.tabs.len() == 1 && self.ws.tab().ids().nth(1).is_none())

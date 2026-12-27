@@ -179,6 +179,16 @@ fn control(
     }
 }
 
+static UNZOOM: rune::Icon = rune::Icon {
+    name: "unzoom-pane",
+    view: 20.,
+    body: r#"<path d="M3 3l5 5M3 8h5V3m9 14-5-5m5 0h-5v5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>"#,
+};
+const UNZOOM_WIDTH: f32 = 32.;
+fn address_width(w: f32, zoomed: bool) -> f32 {
+    w - 400. - if zoomed { UNZOOM_WIDTH + 8. } else { 0. }
+}
+
 fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     let d = s.duration();
     let (w, h) = cx.window_size();
@@ -187,6 +197,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     let top = BAR + if error.is_some() { 34. } else { 0. };
     let home = (s.nav.url == HOME || s.nav.url.is_empty()) && error.is_none();
 
+    let field_width = address_width(w, s.zoomed());
     let field = text_input(&s.field, tok::type_::BODY)
         .key("address")
         .border(
@@ -206,7 +217,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         .single_line()
         .select_all_on_focus(true)
         .absolute(202., 9.)
-        .size(w - 400., 34.)
+        .size(field_width, 34.)
         .radius(10.)
         .padding(8.)
         .fill(t.control_off)
@@ -251,12 +262,31 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
             Action::DevTools,
             true,
         ));
+    if s.zoomed() {
+        root = root.child(
+            interactive(
+                el().key("unzoom")
+                    .label("Unzoom pane")
+                    .role("button")
+                    .help("Unzoom pane  ⇧⌘Return")
+                    .absolute(202. + field_width + 8., 10.)
+                    .size(UNZOOM_WIDTH, 32.)
+                    .radius(8.)
+                    .fill(t.control_off)
+                    .hover_fill(t.text.alpha(0.18))
+                    .center()
+                    .child(rune::icon(&UNZOOM, 18.).color(t.text)),
+                d,
+            )
+            .on_press(Window::unzoom),
+        );
+    }
     if s.nav.loading {
         let progress = f32::from(s.nav.progress) / 100.;
         root = root.child(
             el().key("page-progress")
                 .absolute(211., 41.)
-                .size((w - 418.) * progress, 2.)
+                .size((field_width - 18.) * progress, 2.)
                 .radius(1.)
                 .fill(tok::accent(0, true))
                 .frame_motion(ease(d * 0.7))
