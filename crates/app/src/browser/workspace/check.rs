@@ -35,6 +35,9 @@ impl Check {
         let b = tiles[1].1;
         let (ax, bx, y) = (a.x + a.w / 2., b.x + b.w / 2., a.y + 14.);
         send(s, tx, 80, ax, y);
+        assert_eq!(s.ws.id(), 1);
+        send(s, tx, 81, ax, y);
+        send(s, tx, 84, ax, y);
         assert_eq!(s.ws.id(), 0);
         s.perform(Action::Address, tx);
         assert_eq!(s.engine.address_text().as_deref(), Some(s.nav.url.as_str()));
@@ -229,7 +232,33 @@ impl Check {
                 }
                 assert_eq!(previous, s.ws.motion);
             }
-            _ => {
+            25 => {
+                s.perform(Action::DevTools, tx);
+                assert_eq!(s.focused_kind(), PaneKind::Inspector);
+                delay = 750;
+            }
+            26 => {
+                assert!(s.engine.presentation_width(s.ws.id()).unwrap() > 10.);
+                assert!(s.engine.page_title(s.ws.id()).contains("127.0.0.1"));
+                s.perform(Action::Address, tx);
+                assert!(s.engine.address_text().is_none());
+                s.command(21, tx);
+                assert_eq!(s.ws.pages.len(), 5);
+                s.command(15, tx);
+                assert_eq!(s.focused_kind(), PaneKind::Browser);
+                delay = 300;
+            }
+            27 => {
+                s.split(false, &self.url, tx);
+                s.perform(Action::DevTools, tx);
+                assert_eq!(s.focused_kind(), PaneKind::Inspector);
+                s.command(40, tx);
+                assert_eq!(s.focused_kind(), PaneKind::Browser);
+                s.command(15, tx);
+                assert!(s.ws.inspectors.is_empty());
+                delay = 360;
+            }
+            28 => {
                 assert_eq!(parts[0], self.token);
                 assert_eq!(parts[2], "360");
                 assert_eq!(s.ws.pages.len(), 4);
@@ -238,8 +267,12 @@ impl Check {
                 println!(
                     "M2 verified live form and scroll state, visible tiles and sibling timer, layout and lifecycle"
                 );
-                tx.quit();
+                s.perform(Action::DevTools, tx);
+                assert_eq!(s.focused_kind(), PaneKind::Inspector);
+                s.engine.check_close_button();
+                delay = 2000;
             }
+            _ => panic!("main close button did not exit"),
         }
 
         self.step += 1;

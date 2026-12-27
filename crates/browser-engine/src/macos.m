@@ -2,11 +2,16 @@
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
 
+static void emit(int code, float x, float y);
 @interface PlyApplication : NSApplication
 @property(nonatomic, getter=isHandlingSendEvent) BOOL handlingSendEvent;
 @end
 
 @implementation PlyApplication
+- (void)closeWorkspace:(id)sender {
+    // Defer teardown to Rune's poll, outside AppKit's button tracking loop.
+    emit(30, 0, 0);
+}
 - (void)sendEvent:(NSEvent *)event {
     BOOL previous = self.handlingSendEvent;
     self.handlingSendEvent = YES;
@@ -68,12 +73,6 @@ typedef struct {
 static NSMutableArray<NSValue *> *commands;
 static void emit(int code, float x, float y) {
     PlyEvent e = {code, x, y};
-    if (code == 80 && commands.count) {
-        PlyEvent last;
-        [commands.lastObject getValue:&last size:sizeof(last)];
-        if (last.code == 80)
-            [commands removeLastObject];
-    }
     [commands addObject:[NSValue valueWithBytes:&e objCType:@encode(PlyEvent)]];
 }
 int ply_command(PlyEvent *output) {
@@ -93,6 +92,7 @@ int ply_command(PlyEvent *output) {
 @property BOOL selected, blank, grid, header;
 @property BOOL dragging, leaving, placed, concealed;
 @property NSWindow *floating;
+@property NSWindow *inspector;
 @property int pane;
 @property int hint;
 @property CALayer *target;
@@ -300,6 +300,7 @@ void ply_label(void *handle, const unsigned char *bytes, size_t n, const unsigne
     tile.icon = len ? [[NSImage alloc] initWithData:[NSData dataWithBytes:png length:len]] : nil;
     tile.needsDisplay = YES;
 }
+static void syncInspector(PlyTile *tile);
 void ply_float(void *handle, bool floating) {
     PlyTile *tile = (PlyTile *)((__bridge NSView *)handle).superview;
     if (floating && !tile.floating) {
@@ -333,9 +334,12 @@ void ply_float(void *handle, bool floating) {
         [win makeFirstResponder:tile];
         [win center];
         [win makeKeyAndOrderFront:nil];
+        syncInspector(tile);
         animate(tile.layer, @"opacity", @0, @1, duration * 0.65);
         moveFrom(tile.layer, CGRectInset(tile.layer.frame, 12, 10), duration);
     } else if (!floating && tile.floating) {
+        if (tile.inspector)
+            [tile.floating removeChildWindow:tile.inspector];
         tile.autoresizingMask = NSViewNotSizable;
         tile.subviews.firstObject.autoresizingMask = NSViewNotSizable;
         tile.target.hidden = NO;
@@ -354,14 +358,61 @@ void ply_remove(void *handle) {
         [tile removeFromSuperview];
     }
 }
+// Chrome owns its BridgedContentView. Removing it destroys the inspector.
+// Use an attached borderless window clipped to the tile's content rectangle.
+static BOOL editingAddress;
+static void syncInspector(PlyTile *tile) {
+    NSWindow *tools = tile.inspector;
+    if (!tools)
+        return;
+    if (tile.concealed || tile.grid || (editingAddress && !tile.floating) || tile.dragging) {
+        [tools orderOut:nil];
+        return;
+    }
+    NSView *body = tile.subviews.firstObject;
+    NSRect frame = [tile.window convertRectToScreen:[body convertRect:body.bounds toView:nil]];
+    if (!NSEqualRects(frame, tools.frame))
+        [tools setFrame:frame display:YES];
+    if (tools.parentWindow != tile.window) {
+        [tools.parentWindow removeChildWindow:tools];
+        [tile.window addChildWindow:tools ordered:NSWindowAbove];
+    }
+    if (!tools.visible)
+        [tools orderFront:nil];
+}
+void *ply_dock(void *handle, int pane) {
+    NSView *child = (__bridge NSView *)handle;
+    NSWindow *window = child.window;
+    [window orderOut:nil];
+    window.styleMask = NSWindowStyleMaskBorderless;
+    window.hasShadow = NO;
+    window.movable = NO;
+    window.minSize = NSMakeSize(1, 1);
+    PlyTile *tile = (__bridge PlyTile *)ply_tile(pane);
+    tile.inspector = window;
+    NSView *body = [NSView new];
+    [tile addSubview:body];
+    return (__bridge void *)body;
+}
+void ply_undock(void *handle) {
+    NSView *body = (__bridge NSView *)handle;
+    PlyTile *tile = (PlyTile *)body.superview;
+    [tile.inspector.parentWindow removeChildWindow:tile.inspector];
+    [tile.inspector orderOut:nil];
+    tile.inspector = nil;
+    ply_remove(handle);
+}
 void ply_layout(void *handle, const float *r, int flags, int radius, int hint) {
     NSView *child = (__bridge NSView *)handle;
     PlyTile *tile = (PlyTile *)child.superview;
-    if (tile.floating)
+    if (tile.floating) {
+        syncInspector(tile);
         return;
+    }
     if (flags & 1) {
         if (!tile.concealed) {
             tile.concealed = YES;
+            syncInspector(tile);
             tile.dragging = NO;
             [tile.layer removeAnimationForKey:@"ply.lift"];
             tile.layer.zPosition = 1;
@@ -491,6 +542,7 @@ void ply_layout(void *handle, const float *r, int flags, int radius, int hint) {
         if (!NSEqualRects(body, child.frame))
             child.frame = body;
     }
+    syncInspector(tile);
 }
 void ply_focus_shell(void) {
     NSView *shell = root();
@@ -588,6 +640,9 @@ void ply_address_show(const uint8_t *bytes, size_t n) {
     [panel addSubview:overlay.error];
     [panel addSubview:addressSymbol(@"return")];
     address = overlay;
+    editingAddress = YES;
+    for (PlyTile *tile in canvas.subviews)
+        syncInspector(tile);
     [parent addSubview:overlay];
     overlay.needsLayout = YES;
     [overlay layoutSubtreeIfNeeded];
@@ -596,8 +651,13 @@ void ply_address_show(const uint8_t *bytes, size_t n) {
     animate(overlay.layer, @"opacity", @0, @1, duration * 0.55);
 }
 void ply_address_hide(void) {
+    if (!address)
+        return;
     [address removeFromSuperview];
     address = nil;
+    editingAddress = NO;
+    for (PlyTile *tile in canvas.subviews)
+        syncInspector(tile);
 }
 void ply_address_error(const uint8_t *bytes, size_t n) {
     address.error.stringValue = [[NSString alloc] initWithBytes:bytes
@@ -611,13 +671,24 @@ const char *ply_address_text(void) { return address.field.stringValue.UTF8String
 void ply_monitor(void) {
     commands = [NSMutableArray array];
     __weak NSView *shell = root();
-    __block NSPoint pointer = NSEvent.mouseLocation;
+
+    NSButton *close = [shell.window standardWindowButton:NSWindowCloseButton];
+    close.target = NSApp;
+    close.action = @selector(closeWorkspace:);
     shell.window.acceptsMouseMovedEvents = YES;
-    NSEventMask mask = NSEventMaskKeyDown | NSEventMaskLeftMouseDown | NSEventMaskMouseMoved |
-                       NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp;
+    NSEventMask mask = NSEventMaskKeyDown | NSEventMaskLeftMouseDown | NSEventMaskLeftMouseDragged |
+                       NSEventMaskLeftMouseUp;
     NSEvent * (^handler)(NSEvent *) = ^NSEvent *(NSEvent *event) {
       NSView *view = shell;
-      if (!view || event.window != view.window)
+      if (event.window.parentWindow == view.window && event.window.parentWindow) {
+          if (event.type == NSEventTypeLeftMouseDown) {
+              for (PlyTile *tile in canvas.subviews)
+                  if (tile.inspector == event.window)
+                      emit(91, tile.pane, 0);
+          }
+          if (event.type != NSEventTypeKeyDown)
+              return event;
+      } else if (!view || event.window != view.window)
           return event;
       NSEventModifierFlags mods =
           event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagShift |
@@ -647,13 +718,7 @@ void ply_monitor(void) {
       if (event.type != NSEventTypeKeyDown) {
           NSPoint p = [view convertPoint:event.locationInWindow fromView:nil];
           CGFloat y = view.isFlipped ? p.y : view.bounds.size.height - p.y;
-          if (event.type == NSEventTypeMouseMoved) {
-              NSPoint now = NSEvent.mouseLocation;
-              if (hypot(now.x - pointer.x, now.y - pointer.y) >= 3) {
-                  pointer = now;
-                  emit(80, p.x, y);
-              }
-          } else if (event.type == NSEventTypeLeftMouseDown) {
+          if (event.type == NSEventTypeLeftMouseDown) {
               if (y < 52)
                   ply_focus_shell();
               else
@@ -719,9 +784,13 @@ void ply_monitor(void) {
       }
       if (!code)
           return event;
-      pointer = NSEvent.mouseLocation;
+
       emit(code.intValue, 0, 0);
       return nil;
     };
     [NSEvent addLocalMonitorForEventsMatchingMask:mask handler:handler];
+}
+
+void ply_check_close(void) {
+    [[root().window standardWindowButton:NSWindowCloseButton] performClick:nil];
 }

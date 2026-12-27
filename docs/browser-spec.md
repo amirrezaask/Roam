@@ -10,6 +10,7 @@ An open-source, keyboard-first macOS browser inspired by Arc. Launch and browse 
 ## Browser window
 - Default visual direction is borderless, edge-to-edge page content. Avoid a decorative frame.
 - Offer three sidebar behaviors. Keep it visible and collapsible, hide it until hover or shortcut, or reveal it only by shortcut.
+- The focused pane supplies contextual toolbar actions and shortcuts. Keep sidebar, overview, split and unzoom in stable positions. Browser panes offer navigation, search and inspection. DevTools offers a close action. Every future pane type defines its own controls.
 - Keep the toolbar free of addresses and domain chips. With a browser pane focused, ⌘L or the magnifier opens a floating address editor. Opening a pane leaves the editor hidden. Escape or an outside click cancels.
 - Use conventional, extensively customizable macOS shortcuts. Provide a polished shortcut editor in Settings. Assign alternative bindings for Bookmark and Save Page.
 
@@ -30,7 +31,7 @@ Aim for Rex-style keyboard-driven tiling, including multi-pane layouts, directio
 - Support additional pane types implemented in the application source. A pane must be able to render directly with the GPU without depending on a DOM or JavaScript. A terminal emulator is the motivating example. Ship only the browser pane initially. Future terminal links open in an adjacent browser pane.
 - Keep third-party pane registration out of initial releases. The Wasm extension API is separate.
 - Each tab owns one layout. Each pane holds one item. With only Web available, splitting opens a new browser pane with the command palette focused. Introduce the type picker when multiple types ship. Use direct customizable shortcuts.
-- Focus follows the pointer. Highlight the focused pane with a thin accent border and dim inactive panes slightly.
+- Click a pane or use a focus shortcut to select it. Pointer movement never changes the active pane. Highlight the focused pane with a thin accent border and dim inactive panes slightly.
 - ⌘W closes the focused pane. Its sibling expands to fill the gap. Closing the last pane closes the tab.
 
 ## Layout and interaction
@@ -38,7 +39,7 @@ Aim for Rex-style keyboard-driven tiling, including multi-pane layouts, directio
 - Support swap, move, rotate, equalize, zoom, extract to tab, merge from tab, detach to window, duplicate URL and undo pane close. Zoom fills the content area and hides siblings until restored.
 - Resize by dragging dividers or using incremental keyboard commands. Double-click a divider to equalize.
 - Drag a header onto a pane to split or swap, onto a sidebar tab to merge, into empty sidebar space to create a tab, or outside the window to create a window.
-- Keyboard focus wins until deliberate pointer movement. Animation alone never changes focus. Freeze underlying focus while the palette is open.
+- Keep keyboard focus during pointer movement and animations. Freeze underlying focus while the palette is open.
 - Rex-style headers show favicon, domain and pane controls. Allow configurable gaps and corner radii.
 - Default to expressive, fluid motion. Offer faster transitions and an option to disable animation.
 

@@ -49,6 +49,7 @@ pub(super) struct Workspace {
     active: usize,
     next: Id,
     closed: Vec<String>,
+    inspectors: BTreeMap<Id, Id>,
     floating: Vec<Id>,
     pages: BTreeMap<Id, Navigation>,
     gap: f32,
@@ -84,6 +85,7 @@ impl Workspace {
             active: 0,
             next: 1,
             closed: vec![],
+            inspectors: BTreeMap::new(),
             floating: vec![],
             pages: BTreeMap::from([(0, Navigation::default())]),
             gap: setting("PLY_GAP", 8., 4., 24.),
@@ -161,6 +163,9 @@ impl Window {
             self.ws.badge_until = None;
         }
         for (&id, old) in &mut self.ws.pages {
+            if self.ws.inspectors.contains_key(&id) {
+                continue;
+            }
             if let Some(nav) = self
                 .engine
                 .navigation(id, self.initial.is_none().then_some(old))
@@ -208,8 +213,70 @@ impl Window {
             self.engine.navigate(id, url);
         }
     }
+    pub(super) fn focused_kind(&self) -> PaneKind {
+        if self.ws.inspectors.contains_key(&self.ws.id()) {
+            PaneKind::Inspector
+        } else {
+            PaneKind::Browser
+        }
+    }
+    pub(super) fn inspect(&mut self, tx: &mut Tx) {
+        let source = self.ws.id();
+        if self.focused_kind() == PaneKind::Inspector {
+            self.close(tx);
+            return;
+        }
+        if let Some((&id, _)) = self.ws.inspectors.iter().find(|&(_, v)| *v == source) {
+            self.dismiss_tools(id);
+            self.select(tx);
+            return;
+        }
+        let id = self.ws.next;
+        if !self.engine.inspect(source, id) {
+            return;
+        }
+        self.ws.next += 1;
+        self.ws.inspectors.insert(id, source);
+        self.ws.pages.insert(id, Navigation::default());
+        self.engine.label(id, "Developer Tools", &[]);
+        self.ws.tab_mut().insert(id, Right);
+        self.select(tx);
+    }
+    fn dismiss_tools(&mut self, id: Id) {
+        let source = self.ws.inspectors.remove(&id).unwrap();
+        if let Some(i) = self
+            .ws
+            .tabs
+            .iter()
+            .position(|tab| tab.ids().any(|v| v == id))
+            && !self.ws.tabs[i].remove(id)
+        {
+            self.ws.tabs.remove(i);
+            if self.ws.active >= i {
+                self.ws.active = self.ws.active.saturating_sub(1);
+            }
+        }
+        self.ws.floating.retain(|v| *v != id);
+        self.ws.pages.remove(&id);
+        self.engine.close_page(id);
+        if !self.ws.tabs.is_empty() && self.ws.tab().ids().any(|v| v == source) {
+            self.ws.tab_mut().focus(source);
+        }
+    }
     fn close(&mut self, tx: &mut Tx) -> bool {
         let id = self.ws.id();
+        if self.focused_kind() == PaneKind::Inspector {
+            self.dismiss_tools(id);
+            if self.ws.tabs.is_empty() {
+                tx.quit();
+                return false;
+            }
+            self.select(tx);
+            return true;
+        }
+        if let Some((&tools, _)) = self.ws.inspectors.iter().find(|&(_, v)| *v == id) {
+            self.dismiss_tools(tools);
+        }
         if !self.ws.remove(id) {
             tx.quit();
             return false;
@@ -263,7 +330,9 @@ impl Window {
             }
             19 => self.ws.tab_mut().rotate(),
             20 => self.ws.tab_mut().equalize(),
-            21 => return self.split(false, &self.nav.url.clone(), tx),
+            21 if self.focused_kind() == PaneKind::Browser => {
+                return self.split(false, &self.nav.url.clone(), tx);
+            }
             22 => self.ws.extract(),
             23 if n > 1 => self.ws.transfer((self.ws.active + n - 1) % n),
             24 => self.detach(),
@@ -282,8 +351,8 @@ impl Window {
                 return;
             }
             29 => {
-                let count = self.ws.tab().ids().count();
-                for _ in 0..count {
+                let members: Vec<_> = self.ws.tab().ids().collect();
+                while members.contains(&self.ws.id()) {
                     if !self.close(tx) {
                         break;
                     }
@@ -352,14 +421,10 @@ impl Window {
             }
             return true;
         }
-        if code == 80
-            && (x < a.x
-                || y < a.y
-                || self.editing
-                || self.ws.tab().overview
-                || self.ws.drag.is_some())
-        {
-            return false;
+        if code == 91 {
+            self.ws.tab_mut().focus(x as Id);
+            self.select(tx);
+            return true;
         }
         if matches!(code, 83 | 84) && self.ws.drag.is_none() {
             return false;
@@ -368,16 +433,6 @@ impl Window {
         let hit = rects.iter().copied().find(|(_, r)| r.contains(x, y));
         let id = self.ws.id();
         match code {
-            80 => {
-                if let Some((to, _)) = hit
-                    && to != id
-                {
-                    self.ws.tab_mut().focus(to);
-                    self.select(tx);
-                    return true;
-                }
-                return false;
-            }
             81 | 82 => {
                 self.ws.drag = None;
                 if x < a.x && y >= a.y {
@@ -529,7 +584,11 @@ impl Window {
         }
         if ws.rail {
             for (i, t) in ws.tabs.iter().enumerate() {
-                let name: String = domain(&ws.pages[&t.focused()]).chars().take(14).collect();
+                let name: String = if ws.inspectors.contains_key(&t.focused()) {
+                    "Developer Tools".into()
+                } else {
+                    domain(&ws.pages[&t.focused()]).chars().take(14).collect()
+                };
                 root = root.child(
                     el().key(format!("tab-{i}"))
                         .transition(
@@ -615,7 +674,7 @@ impl Window {
             } else {
                 None
             };
-            let blank = nav.url.is_empty() || nav.url == HOME;
+            let blank = !ws.inspectors.contains_key(&id) && (nav.url.is_empty() || nav.url == HOME);
             self.engine.arrange(
                 id,
                 &Tile {

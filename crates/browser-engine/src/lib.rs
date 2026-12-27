@@ -153,6 +153,7 @@ wrap_app! {
     }
 }
 struct Page {
+    dock: Option<*mut std::ffi::c_void>,
     id: usize,
     browser: Browser,
     shared: Arc<Shared>,
@@ -284,6 +285,7 @@ impl Engine {
             )
             .expect("create CEF browser");
             self.pages.push(Page {
+                dock: None,
                 id: index,
                 browser,
                 shared,
@@ -400,7 +402,16 @@ impl Engine {
         }
         self.stopped = true;
         for p in &self.pages {
-            if !p.shared.closed.load(Ordering::Acquire)
+            if let Some(dock) = p.dock {
+                navigation::undock(dock);
+                if let Some(host) = p.browser.host() {
+                    host.close_browser(1);
+                }
+            }
+        }
+        for p in &self.pages {
+            if p.dock.is_none()
+                && !p.shared.closed.load(Ordering::Acquire)
                 && let Some(h) = p.browser.host()
             {
                 if h.has_dev_tools() != 0 {

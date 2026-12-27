@@ -36,7 +36,7 @@ A window contains tabs, optionally organized into groups. A tab owns an ordered 
 
 Compare embedding native CEF views with offscreen rendering into a composited Rune surface. Test both against the same scrolling, clipping, overlap and input cases. Record whether each path can keep a floating palette above web content and move multiple surfaces without visible tearing. Measure copies, latency, frame times and memory. Do not assume GPU sharing or native view hosting works until demonstrated.
 
-A first-party pane needs lifecycle, focus, input, sizing, drawing or surface attachment, title and available actions. Verify the abstraction with a small GPU test surface. Ship only browser panes. Avoid DOM assumptions in the multiplexer. Defer the third-party Wasm runtime and public interface.
+A first-party pane needs lifecycle, focus, input, sizing, drawing or surface attachment, title and available actions. Verify the abstraction with a small GPU test surface. M2 supports browser panes and their attached DevTools inspectors. The shell selects toolbar actions by focused pane kind. Keep shared window and layout commands stable, and gate pane-specific shortcuts with the same focus rules. Avoid DOM assumptions in the multiplexer. Defer the third-party Wasm runtime and public interface.
 
 ## Data boundaries
 

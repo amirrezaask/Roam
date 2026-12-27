@@ -51,6 +51,12 @@ fn destination(input: &str) -> Result<String, &'static str> {
     Ok(url.into())
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PaneKind {
+    Browser,
+    Inspector,
+}
+
 struct Window {
     engine: Engine,
     ws: Workspace,
@@ -64,6 +70,9 @@ struct Window {
 impl Window {
     fn perform(&mut self, action: Action, tx: &mut Tx) {
         match action {
+            Action::DevTools => self.inspect(tx),
+            Action::Address | Action::Back | Action::Forward | Action::Reload | Action::Stop
+                if self.focused_kind() != PaneKind::Browser => {}
             Action::Address => {
                 let value = if self.nav.url == HOME {
                     ""
@@ -123,7 +132,7 @@ fn poll(s: &mut Window, _: f64, tx: &mut Tx) -> bool {
         }
     }
     while let Some(input) = s.engine.input() {
-        if s.check.is_none() {
+        if s.check.is_none() || input.code == 30 {
             dirty |= s.input(input, tx);
         }
     }
@@ -212,60 +221,75 @@ static UNZOOM: rune::Icon = rune::Icon {
     body: r#"<path d="M3 3l5 5M3 8h5V3m9 14-5-5m5 0h-5v5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>"#,
 };
 const UNZOOM_WIDTH: f32 = 32.;
+// Keep window controls stable. Every new pane kind chooses its own actions here.
+fn pane_toolbar(s: &Window, root: El, w: f32, d: f32) -> El {
+    let t = tok::theme(true);
+    match s.focused_kind() {
+        PaneKind::Inspector => root.child(control(
+            d,
+            "Close Developer Tools  ⌥⌘I",
+            &STOP,
+            w - 152.,
+            Action::DevTools,
+            true,
+        )),
+        PaneKind::Browser => root
+            .child(
+                el().absolute(128., 17.)
+                    .size(1., 18.)
+                    .fill(t.text.alpha(0.13)),
+            )
+            .child(control(
+                d,
+                "Back  ⌘[",
+                &BACK,
+                138.,
+                Action::Back,
+                s.nav.back,
+            ))
+            .child(control(
+                d,
+                "Forward  ⌘]",
+                &FORWARD,
+                168.,
+                Action::Forward,
+                s.nav.forward,
+            ))
+            .child(if s.nav.loading {
+                control(d, "Stop", &STOP, 200., Action::Stop, true)
+            } else {
+                control(d, "Reload  ⌘R", &RELOAD, 200., Action::Reload, true)
+            })
+            .child(control(
+                d,
+                "Search or enter an address  ⌘L",
+                &SEARCH,
+                234.,
+                Action::Address,
+                true,
+            ))
+            .child(control(
+                d,
+                "Developer tools  ⌥⌘I",
+                &TOOLS,
+                w - 152.,
+                Action::DevTools,
+                true,
+            )),
+    }
+}
+
 fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     let d = s.duration();
     let (w, h) = cx.window_size();
     let t = tok::theme(true);
     let error = s.nav.error.as_deref();
     let top = BAR + if error.is_some() { 34. } else { 0. };
-    let home = (s.nav.url == HOME || s.nav.url.is_empty()) && error.is_none();
+    let home = s.focused_kind() == PaneKind::Browser
+        && (s.nav.url == HOME || s.nav.url.is_empty())
+        && error.is_none();
 
-    let mut root = el()
-        .w_full()
-        .h_full()
-        .fill(t.bg)
-        .child(
-            el().absolute(128., 17.)
-                .size(1., 18.)
-                .fill(t.text.alpha(0.13)),
-        )
-        .child(control(
-            d,
-            "Back  ⌘[",
-            &BACK,
-            138.,
-            Action::Back,
-            s.nav.back,
-        ))
-        .child(control(
-            d,
-            "Forward  ⌘]",
-            &FORWARD,
-            168.,
-            Action::Forward,
-            s.nav.forward,
-        ))
-        .child(if s.nav.loading {
-            control(d, "Stop", &STOP, 200., Action::Stop, true)
-        } else {
-            control(d, "Reload  ⌘R", &RELOAD, 200., Action::Reload, true)
-        })
-        .child(control(
-            d,
-            "Search or enter an address  ⌘L",
-            &SEARCH,
-            234.,
-            Action::Address,
-            true,
-        ))
-        .child(control(
-            d,
-            "Developer tools  ⌥⌘I",
-            &TOOLS,
-            w - 152.,
-            Action::DevTools,
-            true,
-        ));
+    let mut root = pane_toolbar(s, el().w_full().h_full().fill(t.bg), w, d);
     if s.zoomed() {
         root = root.child(
             interactive(

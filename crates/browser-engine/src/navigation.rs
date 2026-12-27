@@ -57,6 +57,9 @@ unsafe extern "C" {
     fn ply_float(handle: *mut c_void, floating: bool);
     fn ply_remove(handle: *mut c_void);
     fn ply_monitor();
+    fn ply_check_close();
+    fn ply_dock(handle: *mut c_void, id: i32) -> *mut c_void;
+    fn ply_undock(handle: *mut c_void);
     fn ply_address_show(bytes: *const u8, n: usize);
     fn ply_address_hide();
     fn ply_address_error(bytes: *const u8, n: usize);
@@ -225,23 +228,87 @@ wrap_client! {
     }
 }
 
+fn tile_info(parent: *mut c_void) -> WindowInfo {
+    WindowInfo {
+        parent_view: parent,
+        runtime_style: RuntimeStyle::ALLOY,
+        bounds: Rect {
+            x: 0,
+            y: 0,
+            width: 1,
+            height: 1,
+        },
+        ..Default::default()
+    }
+}
+
+type Created = std::rc::Rc<std::cell::RefCell<Option<Browser>>>;
+wrap_life_span_handler! {
+    struct ToolsLife { created: Created, shared: Arc<Shared>, }
+    impl LifeSpanHandler {
+        fn on_after_created(&self, browser: Option<&mut Browser>) {
+            *self.created.borrow_mut() = browser.cloned();
+        }
+        fn on_before_close(&self, _browser: Option<&mut Browser>) {
+            self.shared.closed.store(true, Ordering::Release);
+        }
+    }
+}
+wrap_client! {
+    struct ToolsClient { created: Created, shared: Arc<Shared>, }
+    impl Client {
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> {
+            Some(ToolsLife::new(self.created.clone(),self.shared.clone()))
+        }
+        fn display_handler(&self)->Option<DisplayHandler> {
+            Some(Location::new(self.shared.clone()))
+        }
+    }
+}
+
 impl Engine {
+    pub fn check_close_button(&self) {
+        // SAFETY: the M2 probe owns the live main window on the AppKit thread.
+        unsafe { ply_check_close() }
+    }
+    pub fn inspect(&mut self, source: usize, id: usize) -> bool {
+        let Some(host) = self.page(source).and_then(|p| p.browser.host()) else {
+            return false;
+        };
+        if host.has_dev_tools() != 0 {
+            return false;
+        }
+        let info = WindowInfo::default();
+        let created = Created::default();
+        let shared = Arc::new(Shared::default());
+        let mut client = ToolsClient::new(created.clone(), shared.clone());
+        host.show_dev_tools(
+            Some(&info),
+            Some(&mut client),
+            Some(&BrowserSettings::default()),
+            None,
+        );
+        let Some(browser) = created.take() else {
+            eprintln!("DevTools creation deferred");
+            return false;
+        };
+        // SAFETY: main thread, freshly created DevTools view.
+        let dock = Some(unsafe { ply_dock(browser.host().unwrap().window_handle(), id as i32) });
+        self.pages.push(Page {
+            dock,
+            id,
+            browser,
+            shared,
+        });
+        true
+    }
+
     pub fn open_web_page(&mut self, id: usize) {
         // SAFETY: the live Rune root retains this new wrapper on the main thread.
         let parent = unsafe { ply_tile(id as i32) };
         let shared = Arc::new(Shared::default());
         let mut client = WebClient::new(shared.clone());
-        let info = WindowInfo {
-            parent_view: parent,
-            runtime_style: RuntimeStyle::ALLOY,
-            bounds: Rect {
-                x: 0,
-                y: 0,
-                width: 1,
-                height: 1,
-            },
-            ..Default::default()
-        };
+        let info = tile_info(parent);
         // Empty cache path keeps cookies and site storage in memory for M1.
         let mut context = self
             .pages
@@ -261,6 +328,7 @@ impl Engine {
         )
         .expect("create Chromium view");
         self.pages.push(Page {
+            dock: None,
             id,
             browser,
             shared,
@@ -276,12 +344,19 @@ impl Engine {
         self.pages.iter().find(|p| p.id == id)
     }
     fn handle(&self, id: usize) -> Option<*mut c_void> {
-        Some(self.page(id)?.browser.host()?.window_handle())
+        let page = self.page(id)?;
+        page.dock
+            .or_else(|| Some(page.browser.host()?.window_handle()))
     }
     pub fn close_page(&mut self, id: usize) {
         if let Some(i) = self.pages.iter().position(|p| p.id == id) {
             let p = self.pages.swap_remove(i);
-            if let Some(h) = p.browser.host() {
+            if let Some(dock) = p.dock {
+                undock(dock);
+                if let Some(h) = p.browser.host() {
+                    h.close_browser(1);
+                }
+            } else if let Some(h) = p.browser.host() {
                 if h.has_dev_tools() != 0 {
                     h.close_dev_tools();
                 }
@@ -421,18 +496,7 @@ impl Engine {
             Action::Forward => b.go_forward(),
             Action::Reload => b.reload(),
             Action::Stop => b.stop_load(),
-            Action::DevTools => {
-                if host.has_dev_tools() != 0 {
-                    host.close_dev_tools();
-                } else {
-                    host.show_dev_tools(
-                        Some(&WindowInfo::default()),
-                        None,
-                        Some(&BrowserSettings::default()),
-                        None,
-                    );
-                }
-            }
+            Action::DevTools => unreachable!("workspace owns inspector placement"),
             edit => {
                 if let Some(f) = b.focused_frame() {
                     match edit {
@@ -453,4 +517,9 @@ impl Engine {
 pub(super) fn remove(host: &BrowserHost) {
     // SAFETY: detach exactly once on the main thread before releasing the browser.
     unsafe { ply_remove(host.window_handle()) }
+}
+
+pub(super) fn undock(handle: *mut c_void) {
+    // SAFETY: the canvas retains the proxy until this one main-thread removal.
+    unsafe { ply_undock(handle) }
 }
