@@ -4,6 +4,7 @@
 
 NSDictionary *ply_terminal_environment(void);
 NSString *ply_terminal_config(void);
+NSString *ply_terminal_scroll_speed(void);
 NSString *ply_terminal_editor(void);
 BOOL ply_terminal_web_external(void);
 BOOL ply_terminal_notify(void);
@@ -15,6 +16,10 @@ static NSMutableDictionary<NSNumber *,NSString *> *terminalLinks;
 @interface PlyTerminal : NSView <NSTextInputClient, NSSearchFieldDelegate>
 @property ghostty_surface_t surface;
 @property int pane;
+@property double scrollSpeed, scrollPixels;
+@property uint64_t scrollRow, scrollRevision;
+@property CGFloat backingScale;
+@property CGDirectDisplayID displayID;
 @property BOOL passthrough, exited, interpreting;
 @property NSInteger matches;
 @property(copy) NSString *lastStatus;
@@ -205,13 +210,31 @@ static ghostty_input_mods_e terminalMods(NSEvent *e) {
 - (void)resizeTerminal {
     if (!_surface || !self.window) return;
     CGFloat scale = self.window.backingScaleFactor;
-    ghostty_surface_set_content_scale(_surface,scale,scale);
+    if (_backingScale != scale) {
+        _backingScale = scale;
+        ghostty_surface_set_content_scale(_surface,scale,scale);
+    }
+    _scrollPixels = 0;
     ghostty_surface_set_size(_surface,MAX(1,round(NSWidth(self.bounds)*scale)),MAX(1,round(NSHeight(self.bounds)*scale)));
-    ghostty_surface_set_display_id(_surface,[self.window.screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue]);
+    [self updateDisplay];
     ghostty_surface_refresh(_surface);
 }
 - (void)viewDidChangeBackingProperties { [self resizeTerminal]; }
-- (void)viewDidMoveToWindow { [self resizeTerminal]; }
+- (void)updateDisplay {
+    CGDirectDisplayID display = [self.window.screen.deviceDescription[@"NSScreenNumber"] unsignedIntValue];
+    if (_surface && display && display != _displayID) {
+        _displayID = display;
+        ghostty_surface_set_display_id(_surface,display);
+    }
+}
+- (void)viewDidMoveToWindow {
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center removeObserver:self name:NSWindowDidChangeScreenNotification object:nil];
+    if (self.window)
+        [center addObserver:self selector:@selector(screenChanged:) name:NSWindowDidChangeScreenNotification object:self.window];
+    [self resizeTerminal];
+}
+- (void)screenChanged:(NSNotification *)note { [self updateDisplay]; }
 - (void)setFrameSize:(NSSize)size {
     [super setFrameSize:size];
     [self resizeTerminal];
@@ -227,7 +250,10 @@ static ghostty_input_mods_e terminalMods(NSEvent *e) {
 }
 - (void)mouseMoved:(NSEvent *)e {
     NSPoint pos = [self convertPoint:e.locationInWindow fromView:nil];
-    if (_surface) ghostty_surface_mouse_pos(_surface,pos.x,pos.y,terminalMods(e));
+    if (!_surface) return;
+    if (_scrollPixels && [self hasCurrentScrollOffset])
+        pos.y += _scrollPixels / _backingScale;
+    ghostty_surface_mouse_pos(_surface,pos.x,pos.y,terminalMods(e));
 }
 - (void)mouseDown:(NSEvent *)e {
     [self.window makeFirstResponder:self];
@@ -259,8 +285,58 @@ static ghostty_input_mods_e terminalMods(NSEvent *e) {
     if (_surface && ghostty_surface_mouse_captured(_surface))
         ghostty_surface_mouse_button(_surface,GHOSTTY_MOUSE_RELEASE,GHOSTTY_MOUSE_RIGHT,terminalMods(e));
 }
+// Ghostty's normal wheel path accumulates a whole cell before changing the
+// viewport. On the primary screen, keep the fractional part in backing pixels.
+- (BOOL)hasCurrentScrollOffset {
+    ghostty_surface_scrollbar_s bar;
+    if (!ghostty_surface_scrollbar(_surface,&bar) || bar.offset != _scrollRow ||
+        bar.row_space_revision != _scrollRevision)
+        _scrollPixels = 0;
+    return _scrollPixels != 0;
+}
+- (BOOL)scrollHistory:(CGFloat)points {
+    ghostty_surface_scrollbar_s bar;
+    if (!ghostty_surface_scrollbar(_surface,&bar) || bar.total <= bar.len) return NO;
+    double height = ghostty_surface_size(_surface).cell_height_px;
+    if (!height) return NO;
+    if (bar.offset != _scrollRow || bar.row_space_revision != _scrollRevision)
+        _scrollPixels = 0;
+    double end = (bar.total - bar.len) * height;
+    double current = bar.offset * height + _scrollPixels;
+    double next = fmin(end, fmax(0, current - points * _backingScale * _scrollSpeed));
+    if (next == current) return YES;
+    uint64_t row = (uint64_t)floor(next / height);
+    double pixels = next - row * height;
+    // Concurrent output or reflow may invalidate the sampled row space.
+    // In that case let Ghostty handle this event against its current grid.
+    if (!ghostty_surface_scroll_to_row_pixel_if_revision(_surface,row,pixels,
+                                                         bar.row_space_revision,&bar))
+        return NO;
+    _scrollPixels = pixels;
+    _scrollRow = bar.offset;
+    _scrollRevision = bar.row_space_revision;
+    return YES;
+}
 - (void)scrollWheel:(NSEvent *)e {
-    if (_surface) ghostty_surface_mouse_scroll(_surface,e.scrollingDeltaX,e.scrollingDeltaY,e.hasPreciseScrollingDeltas);
+    if (!_surface) return;
+    BOOL precise = e.hasPreciseScrollingDeltas;
+    if (precise && e.scrollingDeltaY && !ghostty_surface_mouse_captured(_surface) &&
+        !ghostty_surface_is_alternate_screen(_surface) && [self scrollHistory:e.scrollingDeltaY])
+        return;
+    // TUIs own wheel events. Preserve the native momentum phase for them.
+    ghostty_input_mouse_momentum_e phase = GHOSTTY_MOUSE_MOMENTUM_NONE;
+    switch (e.momentumPhase) {
+        case NSEventPhaseBegan: phase = GHOSTTY_MOUSE_MOMENTUM_BEGAN; break;
+        case NSEventPhaseChanged: phase = GHOSTTY_MOUSE_MOMENTUM_CHANGED; break;
+        case NSEventPhaseEnded: phase = GHOSTTY_MOUSE_MOMENTUM_ENDED; break;
+        case NSEventPhaseCancelled: phase = GHOSTTY_MOUSE_MOMENTUM_CANCELLED; break;
+        case NSEventPhaseStationary: phase = GHOSTTY_MOUSE_MOMENTUM_STATIONARY; break;
+        case NSEventPhaseMayBegin: phase = GHOSTTY_MOUSE_MOMENTUM_MAY_BEGIN; break;
+        default: break;
+    }
+    CGFloat scale = precise ? _backingScale : 1;
+    ghostty_surface_mouse_scroll(_surface,e.scrollingDeltaX*scale,e.scrollingDeltaY*scale,
+                                 (phase << 1) | precise);
 }
 - (void)run:(NSString *)action {
     if (_surface) ghostty_surface_binding_action(_surface,action.UTF8String,strlen(action.UTF8String));
@@ -438,6 +514,7 @@ void *ply_new_terminal(int pane,void *parent) {
     if (!prepareTerminal()) return NULL;
     PlyTerminal *t = [[PlyTerminal alloc] initWithFrame:NSMakeRect(0,0,640,400)];
     t.pane = pane;
+    t.scrollSpeed = ply_terminal_scroll_speed().doubleValue;
     t.directory = parent && [terminal(parent) isKindOfClass:PlyTerminal.class] ? terminal(parent).directory : NSHomeDirectory();
     if (![NSFileManager.defaultManager fileExistsAtPath:t.directory]) t.directory=NSHomeDirectory();
     PlyTile *tile = (__bridge PlyTile *)ply_tile(pane);
@@ -491,6 +568,20 @@ bool ply_terminal_busy(void *p) {
     }
     return true;
 }
+// The isolated M10 shell seeds scrollback. A one-point gesture must move
+// less than a row, and its inverse must land exactly at the live prompt.
+static BOOL checkTerminalScroll(PlyTerminal *t) {
+    ghostty_surface_scrollbar_s bar;
+    if (!ghostty_surface_scrollbar(t.surface,&bar) || !bar.offset) return NO;
+    uint64_t bottom = bar.offset;
+    double height = ghostty_surface_size(t.surface).cell_height_px;
+    double delta = t.backingScale * t.scrollSpeed;
+    return [t scrollHistory:1] && t.scrollRow == bottom - 1 &&
+           fabs(t.scrollPixels - (height - delta)) < 0.01 &&
+           [t scrollHistory:-1] && t.scrollRow == bottom && t.scrollPixels == 0 &&
+           [t scrollHistory:1e6] && !t.scrollRow && !t.scrollPixels &&
+           [t scrollHistory:-1e6] && t.scrollRow == bottom && !t.scrollPixels;
+}
 const char *ply_terminal_value(void *p,int code) {
     PlyTerminal *t=terminal(p);
     if (![t isKindOfClass:PlyTerminal.class]) return NULL;
@@ -498,7 +589,7 @@ const char *ply_terminal_value(void *p,int code) {
         ghostty_surface_size_s size=ghostty_surface_size(t.surface);
         BOOL fits = size.width_px == round(t.frame.size.width*t.window.backingScaleFactor) && size.height_px == round(t.frame.size.height*t.window.backingScaleFactor);
         NSLog(@"M10 presentation %llu size %d,%d frame %@ focus %@ layer %@",t.presented,size.width_px,size.height_px,NSStringFromRect(t.frame),t.window.firstResponder.class,t.layer.class);
-        return (t.presented && fits && t.window.firstResponder==t) ? "ready" : "pending";
+        return (t.presented && fits && t.window.firstResponder==t && checkTerminalScroll(t)) ? "ready" : "pending";
     }
     if (checkingTerminal() && code==5) return [terminalBoard() stringForType:NSPasteboardTypeString].UTF8String;
     if (checkingTerminal() && code==6) return t.matches>0 ? "found":"missing";

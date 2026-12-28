@@ -83,6 +83,9 @@ static NSString *terminalColor(NSString *key) {
     if ([v isKindOfClass:NSString.class] && [pattern firstMatchInString:v options:0 range:NSMakeRange(0, v.length)]) return v;
     return terminalDefaults()[key];
 }
+NSString *ply_terminal_scroll_speed(void) {
+    return terminalChoice(@"scroll", @[ @"0.5", @"1", @"2", @"3" ], @"1");
+}
 NSString *ply_terminal_config(void) {
     NSString *font = terminalValue(@"font");
     if (!terminalFontValid(font)) font = @"Menlo";
@@ -102,7 +105,7 @@ NSString *ply_terminal_config(void) {
         (long)terminalNumber(@"paddingX", 0, 24, 8), (long)terminalNumber(@"paddingY", 0, 24, 6),
         [terminalValue(@"bell") boolValue] ? @"system,no-attention,no-title" : @"no-system,no-attention,no-title",
         [terminalValue(@"mouse") boolValue] ? @"true" : @"false",
-        terminalChoice(@"scroll", @[ @"0.5", @"1", @"2", @"3" ], @"1")];
+        ply_terminal_scroll_speed()];
     if (![terminalValue(@"animation") boolValue]) [s appendString:@"cursor-style-blink = false\n"];
     NSString *integration = [shell hasSuffix:@"zsh"] ? @"zsh" : [shell hasSuffix:@"bash"] ? @"bash" : [shell hasSuffix:@"fish"] ? @"fish" : @"none";
     [s appendFormat:@"shell-integration = %@\n", integration];
