@@ -127,6 +127,12 @@ impl Hub {
                     self.open(id, thread, cwd);
                 }
             }
+            "link" => {
+                let url = string(&e, "url");
+                if url.starts_with("https://") || url.starts_with("http://") {
+                    self.changes.push_back((id, e));
+                }
+            }
             "open" => {
                 let tid = string(&e, "threadId");
                 if let Some(owner) = self.owner(tid) {

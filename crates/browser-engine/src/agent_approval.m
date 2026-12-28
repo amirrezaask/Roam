@@ -29,6 +29,60 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
 - (BOOL)isFlipped { return YES; }
 @end
 
+// The reply uses an AppKit field editor inside a surface shared with the actions.
+@interface PlyApprovalReplySurface : NSView
+@property(nonatomic) BOOL editing;
+@end
+@implementation PlyApprovalReplySurface
+- (BOOL)isFlipped { return YES; }
+- (void)setEditing:(BOOL)editing {
+    _editing = editing;
+    [self setNeedsDisplay:YES];
+}
+- (void)drawRect:(NSRect)dirty {
+    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, .75, .75)
+        xRadius:17 yRadius:17];
+    NSColor *border = self.editing ? NSColor.controlAccentColor : NSColor.separatorColor;
+    [[border colorWithAlphaComponent:self.editing ? .9 : .14] setStroke];
+    path.lineWidth = self.editing ? 1.5 : 1;
+    [path stroke];
+}
+@end
+
+@interface PlyApprovalAction : NSButton
+@property(nonatomic) BOOL pill;
+@property(nonatomic) BOOL primary;
+@end
+@implementation PlyApprovalAction
+- (void)drawRect:(NSRect)dirty {
+    if (!self.pill) { [super drawRect:dirty]; return; }
+    NSRect rect = NSInsetRect(self.bounds, 1, 1);
+    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:rect
+        xRadius:NSHeight(rect) / 2 yRadius:NSHeight(rect) / 2];
+    NSColor *ink = NSColor.labelColor;
+    if (self.primary) {
+        NSColor *fill = self.enabled ? NSColor.labelColor : NSColor.secondaryLabelColor;
+        if (self.highlighted && self.enabled) fill = NSColor.secondaryLabelColor;
+        [fill setFill];
+        [path fill];
+        ink = NSColor.windowBackgroundColor;
+    } else {
+        if (self.highlighted && self.enabled) {
+            [[NSColor.labelColor colorWithAlphaComponent:.07] setFill];
+            [path fill];
+        }
+        [NSColor.separatorColor setStroke];
+        path.lineWidth = 1;
+        [path stroke];
+    }
+    NSFont *font = self.font ?: [NSFont systemFontOfSize:16 weight:NSFontWeightMedium];
+    NSDictionary *attributes = @{ NSFontAttributeName:font, NSForegroundColorAttributeName:ink };
+    NSSize size = [self.title sizeWithAttributes:attributes];
+    [self.title drawAtPoint:NSMakePoint(NSMidX(rect) - size.width / 2, NSMidY(rect) - size.height / 2)
+            withAttributes:attributes];
+}
+@end
+
 @interface PlyAgentApproval : NSView <NSTextFieldDelegate>
 @property(copy) void (^submit)(NSDictionary *event);
 @property(copy) void (^relayout)(void);
@@ -48,10 +102,14 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
     PlyApprovalDocument *_document;
     NSTextField *_title;
     NSImageView *_icon;
+    NSImageView *_pencil;
+    NSButton *_close, *_dictate;
+    PlyApprovalReplySurface *_replySurface;
+    NSTextField *_replyField;
     NSSegmentedControl *_pages;
     NSButton *_deny, *_allow, *_secondary;
     CGFloat _bodyHeight, _width;
-    BOOL _rebuilding;
+    BOOL _rebuilding, _inlineReply;
 }
 
 - (BOOL)isFlipped { return YES; }
@@ -62,12 +120,36 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
         _fields = [NSMutableDictionary dictionary];
         _requests = @[];
         _title = [NSTextField labelWithString:@""];
-        _title.font = [NSFont systemFontOfSize:14 weight:NSFontWeightSemibold];
+        _title.font = [NSFont systemFontOfSize:16 weight:NSFontWeightMedium];
+        _title.textColor = NSColor.secondaryLabelColor;
         [self addSubview:_title];
         _icon = [NSImageView new];
         _icon.imageScaling = NSImageScaleProportionallyDown;
         [_icon setAccessibilityElement:NO];
         [self addSubview:_icon];
+        _close = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"xmark"
+            accessibilityDescription:nil] target:self action:@selector(deny:)];
+        _close.bordered = NO;
+        _close.contentTintColor = NSColor.secondaryLabelColor;
+        _close.keyEquivalent = @"";
+        [_close setAccessibilityLabel:@"Skip question"];
+        [self addSubview:_close];
+        _replySurface = [PlyApprovalReplySurface new];
+        [self addSubview:_replySurface];
+        _pencil = [NSImageView new];
+        _pencil.image = [NSImage imageWithSystemSymbolName:@"pencil" accessibilityDescription:nil];
+        _pencil.contentTintColor = NSColor.secondaryLabelColor;
+        _pencil.imageScaling = NSImageScaleProportionallyDown;
+        [_pencil setAccessibilityElement:NO];
+        [_replySurface addSubview:_pencil];
+        _dictate = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"mic"
+            accessibilityDescription:nil] target:self action:@selector(dictate:)];
+        _dictate.bordered = NO;
+        _dictate.contentTintColor = NSColor.labelColor;
+        _dictate.keyEquivalent = @"";
+        [_dictate setAccessibilityLabel:@"Start dictation"];
+        _dictate.toolTip = @"Start dictation";
+        [_replySurface addSubview:_dictate];
         _pages = [NSSegmentedControl segmentedControlWithLabels:@[@"‹", @"›"]
             trackingMode:NSSegmentSwitchTrackingMomentary target:self action:@selector(page:)];
         _pages.segmentStyle = NSSegmentStyleRounded;
@@ -83,8 +165,14 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
         _document = [[PlyApprovalDocument alloc] initWithFrame:NSZeroRect];
         _scroll.documentView = _document;
         [self addSubview:_scroll];
-        _deny = [NSButton buttonWithTitle:@"Decline" target:self action:@selector(deny:)];
-        _allow = [NSButton buttonWithTitle:@"Allow once" target:self action:@selector(allow:)];
+        _deny = [PlyApprovalAction new];
+        _deny.title = @"Decline";
+        _deny.target = self;
+        _deny.action = @selector(deny:);
+        _allow = [PlyApprovalAction new];
+        _allow.title = @"Allow once";
+        _allow.target = self;
+        _allow.action = @selector(allow:);
         _secondary = [NSButton buttonWithTitle:@"Allow for session" target:self action:@selector(session:)];
         for (NSButton *button in @[_deny, _allow, _secondary]) {
             button.bezelStyle = NSBezelStyleRounded;
@@ -93,6 +181,8 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
             [self addSubview:button];
         }
         _width = frame.size.width;
+        _close.hidden = YES;
+        _replySurface.hidden = YES;
         self.hidden = YES;
     }
     return self;
@@ -162,6 +252,8 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
                 [(NSTextView *)editor setSelectedRange:NSMakeRange(start, MIN(selection.length, length - start))];
             }
         }
+    } else if (_replyField && self.window) {
+        [self.window makeFirstResponder:_replyField];
     }
     if (self.relayout) self.relayout();
 }
@@ -176,8 +268,8 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
 - (void)addText:(NSString *)text code:(BOOL)code muted:(BOOL)muted {
     if (!text.length) return;
     NSTextField *label = [NSTextField wrappingLabelWithString:text];
-    label.font = code ? [NSFont monospacedSystemFontOfSize:11.5 weight:NSFontWeightRegular]
-                      : [NSFont systemFontOfSize:12.5];
+    label.font = code ? [NSFont monospacedSystemFontOfSize:13 weight:NSFontWeightRegular]
+                      : [NSFont systemFontOfSize:muted ? 14 : 17];
     label.textColor = muted ? NSColor.secondaryLabelColor : NSColor.labelColor;
     label.selectable = YES;
     label.lineBreakMode = NSLineBreakByWordWrapping;
@@ -191,12 +283,19 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
 }
 - (void)addEntry:(NSString *)name secret:(BOOL)secret placeholder:(NSString *)placeholder {
     NSTextField *field = secret ? [NSSecureTextField new] : [NSTextField new];
-    field.font = [NSFont systemFontOfSize:13];
+    field.font = [NSFont systemFontOfSize:_inlineReply ? 17 : 14];
     field.placeholderString = placeholder ?: @"Enter answer";
     field.stringValue = plyApprovalString([self draft][name]) ?: @"";
     field.delegate = self;
     [field setAccessibilityLabel:placeholder ?: @"Answer"];
-    [self addControl:field name:name type:@"text"];
+    if (_inlineReply) {
+        field.bordered = NO;
+        field.drawsBackground = NO;
+        field.focusRingType = NSFocusRingTypeNone;
+        _replyField = field;
+        [_replySurface addSubview:field];
+        _fields[name] = @{ @"view":field, @"type":@"text" };
+    } else [self addControl:field name:name type:@"text"];
 }
 - (void)addChoice:(NSString *)name labels:(NSArray *)labels values:(NSArray *)values {
     NSPopUpButton *popup = [[NSPopUpButton alloc] initWithFrame:NSZeroRect pullsDown:NO];
@@ -254,8 +353,42 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
     }
     [self updateButtons];
 }
+- (void)controlTextDidBeginEditing:(NSNotification *)notification {
+    if (notification.object == _replyField) _replySurface.editing = YES;
+}
+- (void)controlTextDidEndEditing:(NSNotification *)notification {
+    if (notification.object == _replyField) _replySurface.editing = NO;
+}
+- (void)dictate:(id)sender {
+    if (!_replyField || !self.window) return;
+    [self.window makeFirstResponder:_replyField];
+    SEL action = NSSelectorFromString(@"startDictation:");
+    if (![NSApp sendAction:action to:nil from:_replyField]) {
+        NSAlert *alert = [NSAlert new];
+        alert.messageText = @"Start dictation";
+        alert.informativeText = @"Enable Dictation in System Settings → Keyboard, then use your configured Dictation shortcut.";
+        [alert addButtonWithTitle:@"OK"];
+        [alert beginSheetModalForWindow:self.window completionHandler:nil];
+    }
+}
 - (void)rebuild {
     _rebuilding = YES;
+    [_replyField removeFromSuperview];
+    _replyField = nil;
+    _replySurface.editing = NO;
+    _replySurface.hidden = YES;
+    _close.hidden = YES;
+    _inlineReply = NO;
+    ((PlyApprovalAction *)_deny).pill = NO;
+    ((PlyApprovalAction *)_allow).pill = NO;
+    _deny.font = [NSFont systemFontOfSize:13];
+    _allow.font = [NSFont systemFontOfSize:13];
+    for (NSButton *button in @[_deny, _allow]) {
+        if (button.superview != self) {
+            [button removeFromSuperview];
+            [self addSubview:button];
+        }
+    }
     for (NSView *view in [_document.subviews copy]) [view removeFromSuperview];
     [_rows removeAllObjects];
     [_fields removeAllObjects];
@@ -270,17 +403,18 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
     BOOL mcp = [method isEqual:@"mcpServer/elicitation/request"];
     _icon.image = [NSImage imageWithSystemSymbolName:(question || mcp ? @"questionmark.bubble" : @"lock.shield")
                             accessibilityDescription:nil];
-    _icon.contentTintColor = question || mcp ? NSColor.systemBlueColor : NSColor.systemOrangeColor;
+    _icon.contentTintColor = question || mcp ? NSColor.secondaryLabelColor : NSColor.systemOrangeColor;
     if (command) title = [params[@"kind"] isEqual:@"writeStdin"] ? @"Allow input to a running command?" : @"Allow this command?";
     else if (file) title = @"Allow these file changes?";
     else if (permission) title = @"Grant additional permissions?";
-    else if (question) title = @"Codex needs your input";
+    else if (question) title = @"Question";
     else if (mcp) title = @"An MCP server needs your input";
     if (_requests.count > 1) title = [title stringByAppendingFormat:@"  ·  %lu of %lu", (unsigned long)_index + 1, (unsigned long)_requests.count];
     _title.stringValue = title;
     [_title setAccessibilityLabel:title];
-    _deny.title = question ? @"Cancel" : @"Decline";
-    _allow.title = question || mcp ? @"Submit" : @"Allow once";
+    _deny.title = question ? @"Skip" : @"Decline";
+    _allow.title = question ? @"Send" : mcp ? @"Submit" : @"Allow once";
+    _close.hidden = !question;
     _allow.hidden = NO;
     _secondary.hidden = !(command || file || permission);
     _secondary.title = permission ? @"Allow for turn" : @"Allow for session";
@@ -319,7 +453,21 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
         _deny.title = @"Deny";
         _secondary.title = @"Grant for turn";
     } else if (question) {
-        for (NSDictionary *raw in plyApprovalArray(params[@"questions"])) {
+        NSArray *questions = plyApprovalArray(params[@"questions"]);
+        NSDictionary *single = questions.count == 1 ? plyApprovalDict(questions.firstObject) : @{};
+        _inlineReply = plyApprovalString(single[@"id"]).length > 0 && !plyApprovalArray(single[@"options"]).count;
+        if (_inlineReply) {
+            _replySurface.hidden = NO;
+            ((PlyApprovalAction *)_deny).pill = YES;
+            ((PlyApprovalAction *)_allow).pill = YES;
+            ((PlyApprovalAction *)_allow).primary = YES;
+            _deny.font = _allow.font = [NSFont systemFontOfSize:16 weight:NSFontWeightMedium];
+            for (NSButton *button in @[_deny, _allow]) {
+                [button removeFromSuperview];
+                [_replySurface addSubview:button];
+            }
+        }
+        for (NSDictionary *raw in questions) {
             NSDictionary *q = plyApprovalDict(raw);
             NSString *name = plyApprovalString(q[@"id"]);
             if (!name.length) continue;
@@ -341,7 +489,7 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
                 [self addChoice:field labels:labels values:values];
                 if ([self draft][field] == NSNull.null)
                     [self addEntry:plyApprovalField(@"other", name) secret:[q[@"isSecret"] boolValue] placeholder:@"Other answer"];
-            } else [self addEntry:field secret:[q[@"isSecret"] boolValue] placeholder:@"Answer"];
+            } else [self addEntry:field secret:[q[@"isSecret"] boolValue] placeholder:_inlineReply ? @"Reply…" : @"Answer"];
         }
     } else if (mcp) {
         [self addText:[NSString stringWithFormat:@"Server: %@", plyApprovalString(params[@"serverName"]) ?: @"Unknown"] code:NO muted:YES];
@@ -607,30 +755,45 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
 }
 - (CGFloat)preferredHeight {
     if (!_request) return 0;
-    CGFloat width = MIN(680, MAX(40, self.bounds.size.width - 32));
-    CGFloat body = [self measureBody:MAX(1, width - 14) place:NO];
-    return 12 + 24 + 6 + MIN(200, body) + 8 + [self placeButtonsAt:0 width:width place:NO] + 12;
+    CGFloat width = MAX(40, self.bounds.size.width - 40);
+    CGFloat contentWidth = MAX(1, width - 44);
+    CGFloat body = MIN(200, [self measureBody:MAX(1, contentWidth - 14) place:NO]);
+    CGFloat actions = _inlineReply ? (width < 360 ? 88 : 54) : [self placeButtonsAt:0 width:contentWidth place:NO];
+    return 70 + body + 10 + actions + 13;
 }
 - (void)layoutContents {
     if (!_request) return;
-    CGFloat width = MIN(680, MAX(40, self.bounds.size.width - 32));
-    CGFloat left = (self.bounds.size.width - width) / 2;
+    CGFloat width = MAX(40, self.bounds.size.width - 40);
+    CGFloat left = 20;
+    CGFloat contentWidth = MAX(1, width - 44);
     CGFloat pageWidth = _pages.hidden ? 0 : 64;
+    CGFloat closeWidth = _close.hidden ? 0 : 30;
     _title.lineBreakMode = NSLineBreakByTruncatingTail;
-    _icon.frame = NSMakeRect(left, 15, 17, 17);
-    _title.frame = NSMakeRect(left + 24, 12, MAX(1, width - pageWidth - 24), 24);
-    if (!_pages.hidden) _pages.frame = NSMakeRect(left + width - 60, 12, 60, 24);
-    CGFloat body = [self measureBody:MAX(1, width - 14) place:YES];
+    _icon.frame = NSMakeRect(left + 22, 23, 18, 18);
+    _title.frame = NSMakeRect(left + 51, 19, MAX(1, width - pageWidth - closeWidth - 73), 26);
+    if (!_pages.hidden) _pages.frame = NSMakeRect(left + width - 22 - closeWidth - 60, 19, 60, 26);
+    if (!_close.hidden) _close.frame = NSMakeRect(left + width - 47, 18, 28, 28);
+    CGFloat body = [self measureBody:MAX(1, contentWidth - 14) place:YES];
     _bodyHeight = MIN(200, body);
-    _scroll.frame = NSMakeRect(left, 42, width, _bodyHeight);
-    _document.frame = NSMakeRect(0, 0, MAX(1, width - 14), MAX(body, _bodyHeight));
-    [self placeButtonsAt:42 + _bodyHeight + 8 width:width place:YES];
-    // Button positions are local to the strip, while layout above uses the centered column.
-    for (NSButton *button in @[_allow, _secondary, _deny]) {
-        if (!button.hidden) {
-            NSRect frame = button.frame;
-            frame.origin.x += left;
-            button.frame = frame;
+    _scroll.frame = NSMakeRect(left + 22, 70, contentWidth, _bodyHeight);
+    _document.frame = NSMakeRect(0, 0, MAX(1, contentWidth - 14), MAX(body, _bodyHeight));
+    if (_inlineReply) {
+        CGFloat replyWidth = MAX(1, width - 20);
+        BOOL stacked = width < 360;
+        _replySurface.frame = NSMakeRect(left + 10, 70 + _bodyHeight + 10, replyWidth, stacked ? 88 : 54);
+        _pencil.frame = NSMakeRect(16, stacked ? 12 : 18, 17, 17);
+        _allow.frame = NSMakeRect(MAX(0, replyWidth - 74), stacked ? 46 : 8, 64, 38);
+        _deny.frame = NSMakeRect(MAX(0, replyWidth - 136), stacked ? 46 : 8, 56, 38);
+        _dictate.frame = NSMakeRect(stacked ? 10 : MAX(0, replyWidth - 182), stacked ? 48 : 10, 32, 34);
+        _replyField.frame = NSMakeRect(46, stacked ? 4 : 10, MAX(1, replyWidth - (stacked ? 58 : 240)), 34);
+    } else {
+        [self placeButtonsAt:70 + _bodyHeight + 10 width:contentWidth place:YES];
+        for (NSButton *button in @[_allow, _secondary, _deny]) {
+            if (!button.hidden) {
+                NSRect frame = button.frame;
+                frame.origin.x += left + 22;
+                button.frame = frame;
+            }
         }
     }
 }
@@ -655,12 +818,12 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
 - (void)drawRect:(NSRect)dirtyRect {
     [super drawRect:dirtyRect];
     if (!_request) return;
-    NSRect rect = NSInsetRect(self.bounds, 8, 3);
+    NSRect rect = NSInsetRect(self.bounds, 20.5, 3.5);
     if (rect.size.width <= 0 || rect.size.height <= 0) return;
-    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:12 yRadius:12];
-    [NSColor.controlBackgroundColor setFill];
+    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:24 yRadius:24];
+    [NSColor.textBackgroundColor setFill];
     [path fill];
-    [[NSColor.separatorColor colorWithAlphaComponent:0.75] setStroke];
+    [[NSColor.labelColor colorWithAlphaComponent:0.10] setStroke];
     path.lineWidth = 1;
     [path stroke];
 }

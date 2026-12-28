@@ -290,6 +290,27 @@ def handle(message):
         if value == "disconnect":
             save()
             sys.exit(0)
+        elif value == "Show a Rust example":
+            add_item(thread, turn, {"type": "commandExecution", "id": identifier("item"),
+                      "command": "cargo test", "aggregatedOutput": "3 tests passed", "exitCode": 0, "status": "completed"})
+            say(thread, turn, """Use **split_at** to borrow two slices without copying the data.
+
+```rust
+fn halves(values: &[u32]) -> (&[u32], &[u32]) {
+    values.split_at(values.len() / 2)
+}
+```
+
+- The left slice contains the first half.
+- The right slice gets the extra element for odd lengths.
+
+| Input | Left | Right |
+| --- | --- | --- |
+| 4 items | 2 | 2 |
+| 5 items | 2 | 3 |
+
+See the [Rust documentation](https://doc.rust-lang.org/std/primitive.slice.html) for `split_at`.""")
+            finish(thread, turn)
         elif value == "hold":
             item = agent_start(thread, turn)
             agent_delta(thread, turn, item, "Streaming fixture")

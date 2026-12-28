@@ -1,7 +1,31 @@
 // Native, per-conversation Agent composer. Included by macos.m under ARC.
+// Colors adapt to the effective appearance, including when a window changes appearance.
+static NSColor *plyComposerColor(CGFloat light, CGFloat dark, CGFloat alpha) {
+    return [NSColor colorWithName:nil dynamicProvider:^NSColor *(NSAppearance *appearance) {
+        BOOL isDark = [[appearance bestMatchFromAppearancesWithNames:
+            @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua];
+        CGFloat value = isDark ? dark : light;
+        return [NSColor colorWithWhite:value alpha:alpha];
+    }];
+}
+
+typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
+    PlyComposerButtonIcon,
+    PlyComposerButtonMenu,
+    PlyComposerButtonFooter,
+    PlyComposerButtonPrimary,
+    PlyComposerButtonUsage,
+    PlyComposerButtonAttachment
+};
+
 @interface PlyComposerButton : NSButton
 @property(nonatomic) BOOL hovered;
+@property(nonatomic) CGFloat fraction;
 @property(nonatomic) BOOL selectedTint;
+@property(nonatomic) PlyComposerButtonStyle composerStyle;
+@property(nonatomic, copy) NSString *decorSymbol;
+@property(nonatomic, strong) NSImage *attachmentImage;
+@property(nonatomic, strong) NSColor *titleColor;
 @end
 @implementation PlyComposerButton
 - (void)updateTrackingAreas {
@@ -14,10 +38,100 @@
 - (void)mouseEntered:(NSEvent *)event { self.hovered = YES; [self setNeedsDisplay:YES]; }
 - (void)mouseExited:(NSEvent *)event { self.hovered = NO; [self setNeedsDisplay:YES]; }
 - (void)drawRect:(NSRect)dirty {
-    if ((self.hovered || self.selectedTint) && self.enabled) {
-        NSColor *color = self.selectedTint ? NSColor.controlAccentColor : NSColor.labelColor;
-        [[color colorWithAlphaComponent:self.selectedTint ? .13 : .07] setFill];
-        [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 1, 1) xRadius:8 yRadius:8] fill];
+    if (self.composerStyle == PlyComposerButtonUsage) {
+        NSPoint center = NSMakePoint(NSMidX(self.bounds), NSMidY(self.bounds));
+        NSBezierPath *ring = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(center.x - 6, center.y - 6, 12, 12)];
+        ring.lineWidth = 2.5;
+        [plyComposerColor(.78, .35, 1) setStroke];
+        [ring stroke];
+        NSBezierPath *arc = [NSBezierPath bezierPath];
+        if (self.fraction>0) [arc appendBezierPathWithArcWithCenter:center radius:6 startAngle:90 endAngle:90-self.fraction*360 clockwise:YES];
+        arc.lineWidth = 2.5;
+        arc.lineCapStyle = NSLineCapStyleRound;
+        [NSColor.secondaryLabelColor setStroke];
+        [arc stroke];
+        if (self.hovered) {
+            [[NSColor.labelColor colorWithAlphaComponent:.06] setFill];
+            [[NSBezierPath bezierPathWithOvalInRect:NSInsetRect(self.bounds, 1, 1)] fill];
+        }
+        return;
+    }
+    if (self.composerStyle == PlyComposerButtonPrimary) {
+        NSRect circle = NSInsetRect(self.bounds, 2, 2);
+        NSColor *fill = self.enabled ? NSColor.labelColor : plyComposerColor(.78, .34, 1);
+        if (self.enabled && (self.hovered || self.highlighted)) fill = NSColor.secondaryLabelColor;
+        [fill setFill];
+        [[NSBezierPath bezierPathWithOvalInRect:circle] fill];
+        NSImage *symbol = [NSImage imageWithSystemSymbolName:self.decorSymbol ?: @"arrow.up"
+                                  accessibilityDescription:nil];
+        symbol = [symbol imageWithSymbolConfiguration:
+            [NSImageSymbolConfiguration configurationWithPointSize:14 weight:NSFontWeightSemibold]];
+        NSColor *tint = self.enabled ? NSColor.windowBackgroundColor : NSColor.secondaryLabelColor;
+        symbol = [symbol imageWithSymbolConfiguration:
+            [NSImageSymbolConfiguration configurationWithPaletteColors:@[tint]]];
+        NSSize size = symbol.size;
+        [symbol drawInRect:NSMakeRect(NSMidX(circle) - size.width / 2, NSMidY(circle) - size.height / 2,
+                                      size.width, size.height) fromRect:NSZeroRect
+                 operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+        return;
+    }
+    if ((self.hovered || self.highlighted || self.selectedTint) && self.enabled) {
+        NSColor *color = NSColor.labelColor;
+        [[color colorWithAlphaComponent:self.selectedTint ? .10 : .07] setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 1, 1) xRadius:9 yRadius:9] fill];
+    }
+    if (self.composerStyle == PlyComposerButtonAttachment) {
+        NSSize imageSize = self.attachmentImage.size;
+        CGFloat scale = imageSize.width > 0 && imageSize.height > 0 ? MIN(26 / imageSize.width, 26 / imageSize.height) : 1;
+        CGFloat iw = imageSize.width * scale, ih = imageSize.height * scale;
+        [self.attachmentImage drawInRect:NSMakeRect(17 - iw / 2, NSMidY(self.bounds) - ih / 2, iw, ih)
+                               fromRect:NSZeroRect operation:NSCompositingOperationSourceOver
+                               fraction:1 respectFlipped:YES hints:nil];
+        NSMutableParagraphStyle *paragraph = [[NSMutableParagraphStyle alloc] init];
+        paragraph.lineBreakMode = NSLineBreakByTruncatingTail;
+        NSDictionary *attributes = @{NSFontAttributeName:self.font, NSForegroundColorAttributeName:NSColor.labelColor,
+                                      NSParagraphStyleAttributeName:paragraph};
+        [self.title drawWithRect:NSMakeRect(36, NSMidY(self.bounds) - 8, MAX(0, NSWidth(self.bounds) - 39), 17)
+                         options:NSStringDrawingTruncatesLastVisibleLine | NSStringDrawingUsesLineFragmentOrigin
+                      attributes:attributes];
+        return;
+    }
+    if (self.composerStyle == PlyComposerButtonMenu || self.composerStyle == PlyComposerButtonFooter) {
+        NSColor *color = self.enabled ? (self.titleColor ?: NSColor.secondaryLabelColor) : NSColor.tertiaryLabelColor;
+        CGFloat left = 7, right = NSWidth(self.bounds) - 7;
+        if (self.decorSymbol.length) {
+            NSImage *symbol = [NSImage imageWithSystemSymbolName:self.decorSymbol accessibilityDescription:nil];
+            symbol = [symbol imageWithSymbolConfiguration:
+                [NSImageSymbolConfiguration configurationWithPointSize:12 weight:NSFontWeightRegular]];
+            symbol = [symbol imageWithSymbolConfiguration:
+                [NSImageSymbolConfiguration configurationWithPaletteColors:@[color]]];
+            NSSize size = symbol.size;
+            [symbol drawInRect:NSMakeRect(left, NSMidY(self.bounds) - size.height / 2, size.width, size.height)
+                      fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1
+                respectFlipped:YES hints:nil];
+            left += size.width + 6;
+        }
+        if (self.composerStyle == PlyComposerButtonMenu) {
+            NSBezierPath *chevron = [NSBezierPath bezierPath];
+            CGFloat x = right - 4, y = NSMidY(self.bounds);
+            [chevron moveToPoint:NSMakePoint(x - 3, y - 1)];
+            [chevron lineToPoint:NSMakePoint(x, y + 2)];
+            [chevron lineToPoint:NSMakePoint(x + 3, y - 1)];
+            chevron.lineWidth = 1.2;
+            [color setStroke];
+            [chevron stroke];
+            right -= 13;
+        }
+        NSMutableParagraphStyle *paragraph = [[NSMutableParagraphStyle alloc] init];
+        paragraph.lineBreakMode = NSLineBreakByTruncatingTail;
+        NSDictionary *attributes = @{NSFontAttributeName:self.font ?: [NSFont systemFontOfSize:12],
+            NSForegroundColorAttributeName:color, NSParagraphStyleAttributeName:paragraph};
+        NSString *title = self.title ?: @"";
+        CGFloat height = ceil(self.font.ascender - self.font.descender + self.font.leading);
+        [title drawWithRect:NSMakeRect(left, NSMidY(self.bounds) - height / 2, MAX(0, right - left), height)
+                    options:NSStringDrawingTruncatesLastVisibleLine | NSStringDrawingUsesLineFragmentOrigin
+                 attributes:attributes];
+        return;
     }
     [super drawRect:dirty];
 }
@@ -35,7 +149,8 @@
 @property(nonatomic, strong) NSScrollView *editorScroll, *chipScroll, *queueScroll;
 @property(nonatomic, strong) NSView *surface, *suggestView;
 @property(nonatomic, strong) PlyComposerButton *attachButton, *modelButton, *effortButton, *moreButton;
-@property(nonatomic, strong) PlyComposerButton *sendButton, *stopButton, *voiceButton, *directoryButton, *permissionButton;
+@property(nonatomic, strong) PlyComposerButton *sendButton, *stopButton, *voiceButton, *directoryButton, *permissionButton, *usageButton;
+@property(nonatomic, strong) NSPopover *attachmentPopover;
 @property(nonatomic, strong) NSTextField *usageLabel, *editingLabel;
 @property(nonatomic, strong) PlyComposerButton *cancelEditButton;
 @property(nonatomic, strong) NSMutableDictionary *state;
@@ -83,8 +198,10 @@ static PlyComposerButton *plyComposerButton(NSString *title, NSString *symbol, N
     button.title = title ?: @"";
     if (symbol.length) {
         button.image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:tip];
+        button.image = [button.image imageWithSymbolConfiguration:
+            [NSImageSymbolConfiguration configurationWithPointSize:16 weight:NSFontWeightRegular]];
         button.imagePosition = NSImageOnly;
-        button.contentTintColor = NSColor.secondaryLabelColor;
+        button.contentTintColor = NSColor.labelColor;
     }
     button.toolTip = tip;
     [button setAccessibilityLabel:tip ?: title];
@@ -100,10 +217,10 @@ static CGFloat plyComposerButtonWidth(NSButton *button, CGFloat maxWidth) {
 - (void)drawRect:(NSRect)dirty {
     [super drawRect:dirty];
     if (!self.string.length) {
-        NSString *hint = @"Ask Codex…  @ files, $ skills, / commands";
+        NSString *hint = @"Work with Codex";
         [hint drawAtPoint:NSMakePoint(0, 3) withAttributes:@{
             NSFontAttributeName:self.font ?: [NSFont systemFontOfSize:14],
-            NSForegroundColorAttributeName:NSColor.placeholderTextColor
+            NSForegroundColorAttributeName:[NSColor.labelColor colorWithAlphaComponent:.25]
         }];
     }
 }
@@ -145,13 +262,10 @@ static CGFloat plyComposerButtonWidth(NSButton *button, CGFloat maxWidth) {
 - (BOOL)isFlipped { return YES; }
 - (void)drawRect:(NSRect)dirty {
     NSRect rect = NSInsetRect(self.bounds, .5, .5);
-    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:14 yRadius:14];
-    [[NSColor.controlBackgroundColor colorWithAlphaComponent:.85] setFill];
+    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:29 yRadius:29];
+    [plyComposerColor(.995, .16, 1) setFill];
     [path fill];
-    NSColor *border = self.composer.editorFocused
-        ? [NSColor.controlAccentColor colorWithAlphaComponent:.62]
-        : [NSColor.separatorColor colorWithAlphaComponent:.8];
-    [border setStroke];
+    [plyComposerColor(.925, .27, 1) setStroke];
     path.lineWidth = 1;
     [path stroke];
 }
@@ -162,6 +276,30 @@ static CGFloat plyComposerButtonWidth(NSButton *button, CGFloat maxWidth) {
 @implementation PlyComposerFlippedView
 - (BOOL)isFlipped { return YES; }
 @end
+
+// A quiet native card for attachments, queued messages and completion results.
+@interface PlyComposerPanel : NSView
+@property(nonatomic) CGFloat radius;
+@end
+@implementation PlyComposerPanel
+- (BOOL)isFlipped { return YES; }
+- (void)drawRect:(NSRect)dirty {
+    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, .5, .5)
+        xRadius:self.radius ?: 12 yRadius:self.radius ?: 12];
+    [plyComposerColor(.985, .19, 1) setFill];
+    [path fill];
+    [plyComposerColor(.87, .29, 1) setStroke];
+    path.lineWidth = 1;
+    [path stroke];
+}
+@end
+
+static NSImage *plyComposerAttachmentImage(NSString *path) {
+    NSString *extension = path.pathExtension.lowercaseString;
+    NSSet *imageExtensions = [NSSet setWithArray:@[@"png", @"jpg", @"jpeg", @"gif", @"heic", @"webp", @"tiff", @"tif", @"bmp"]];
+    NSImage *image = [imageExtensions containsObject:extension] ? [[NSImage alloc] initWithContentsOfFile:path] : nil;
+    return image ?: [NSWorkspace.sharedWorkspace iconForFile:path];
+}
 
 @implementation PlyAgentComposer
 - (BOOL)isFlipped { return YES; }
@@ -181,6 +319,11 @@ static CGFloat plyComposerButtonWidth(NSButton *button, CGFloat maxWidth) {
     _lastWidth = 0;
 
     PlyComposerSurface *surface = [[PlyComposerSurface alloc] initWithFrame:NSZeroRect];
+    surface.wantsLayer = YES;
+    surface.layer.shadowColor = NSColor.blackColor.CGColor;
+    surface.layer.shadowOpacity = .07;
+    surface.layer.shadowRadius = 9;
+    surface.layer.shadowOffset = CGSizeMake(0, -2);
     surface.composer = self;
     _surface = surface;
     [self addSubview:surface];
@@ -196,7 +339,7 @@ static CGFloat plyComposerButtonWidth(NSButton *button, CGFloat maxWidth) {
     _editor.richText = NO;
     _editor.importsGraphics = NO;
     _editor.drawsBackground = NO;
-    _editor.font = [NSFont systemFontOfSize:14];
+    _editor.font = [NSFont systemFontOfSize:18];
     _editor.textColor = NSColor.labelColor;
     _editor.insertionPointColor = NSColor.controlAccentColor;
     _editor.textContainerInset = NSMakeSize(0, 3);
@@ -219,23 +362,33 @@ static CGFloat plyComposerButtonWidth(NSButton *button, CGFloat maxWidth) {
     _chipScroll.autohidesScrollers = YES;
     [surface addSubview:_chipScroll];
 
-    _attachButton = plyComposerButton(@"", @"plus.circle", @"Attach files or folders", self, @selector(attach:));
+    _attachButton = plyComposerButton(@"", @"plus", @"Attach files or folders", self, @selector(attach:));
     _modelButton = plyComposerButton(@"Model", nil, @"Choose model", self, @selector(modelMenu:));
     _effortButton = plyComposerButton(@"Effort", nil, @"Choose reasoning effort", self, @selector(effortMenu:));
     _moreButton = plyComposerButton(@"", @"slider.horizontal.3", @"Composer options", self, @selector(optionsMenu:));
     _voiceButton = plyComposerButton(@"", @"mic", @"Start dictation", self, @selector(dictate:));
-    _sendButton = plyComposerButton(@"", @"arrow.up.circle.fill", @"Send message", self, @selector(send:));
-    _stopButton = plyComposerButton(@"", @"stop.circle", @"Stop running turn", self, @selector(stop:));
-    _sendButton.contentTintColor = NSColor.controlAccentColor;
+    _sendButton = plyComposerButton(@"", @"arrow.up", @"Send message", self, @selector(send:));
+    _stopButton = plyComposerButton(@"", @"stop.fill", @"Stop running turn", self, @selector(stop:));
+    _modelButton.composerStyle = PlyComposerButtonFooter;
+    _effortButton.composerStyle = PlyComposerButtonFooter;
+    _modelButton.font = _effortButton.font = [NSFont systemFontOfSize:16 weight:NSFontWeightRegular];
+    _permissionButton = plyComposerButton(@"Default", nil, @"Choose permission mode", self, @selector(permissionMenu:));
+    _permissionButton.composerStyle = PlyComposerButtonFooter;
+    _permissionButton.font = [NSFont systemFontOfSize:16 weight:NSFontWeightRegular];
+    _modelButton.titleColor = NSColor.labelColor;
+    _permissionButton.titleColor = NSColor.labelColor;
+    _sendButton.composerStyle = _stopButton.composerStyle = PlyComposerButtonPrimary;
+    _sendButton.decorSymbol = @"arrow.up";
+    _stopButton.decorSymbol = @"stop.fill";
+    _usageButton = plyComposerButton(@"", nil, @"Usage and limits", self, @selector(optionsMenu:));
+    _usageButton.composerStyle = PlyComposerButtonUsage;
     _stopButton.contentTintColor = NSColor.secondaryLabelColor;
-    for (NSView *view in @[_attachButton,_modelButton,_effortButton,_moreButton,_voiceButton,_sendButton,_stopButton])
+    for (NSView *view in @[_attachButton,_modelButton,_effortButton,_moreButton,_voiceButton,_sendButton,_stopButton,_permissionButton,_usageButton])
         [surface addSubview:view];
 
     _directoryButton = plyComposerButton(@"Directory", nil, @"Choose working directory", self, @selector(directory:));
-    _permissionButton = plyComposerButton(@"Default", nil, @"Choose permission mode", self, @selector(permissionMenu:));
     _usageLabel = plyComposerLabel(@"", 11, NSColor.secondaryLabelColor);
     [self addSubview:_directoryButton];
-    [self addSubview:_permissionButton];
     [self addSubview:_usageLabel];
 
     _queueScroll = [[NSScrollView alloc] initWithFrame:NSZeroRect];
@@ -244,7 +397,9 @@ static CGFloat plyComposerButtonWidth(NSButton *button, CGFloat maxWidth) {
     _queueScroll.hasVerticalScroller = YES;
     _queueScroll.autohidesScrollers = YES;
     [self addSubview:_queueScroll];
-    _suggestView = [[NSView alloc] initWithFrame:NSZeroRect];
+    PlyComposerPanel *suggestPanel = [[PlyComposerPanel alloc] initWithFrame:NSZeroRect];
+    suggestPanel.radius = 14;
+    _suggestView = suggestPanel;
     [self addSubview:_suggestView];
     _editingLabel = plyComposerLabel(@"Editing queued message", 12, NSColor.secondaryLabelColor);
     _cancelEditButton = plyComposerButton(@"Cancel", nil, @"Cancel queue edit", self, @selector(cancelEdit:));
@@ -282,16 +437,25 @@ static CGFloat plyComposerButtonWidth(NSButton *button, CGFloat maxWidth) {
     [self setNeedsDisplay:YES];
     return [self takePasteboard:sender.draggingPasteboard];
 }
+// A pending approval leaves a compact, single-line reply composer beneath the request.
+- (BOOL)compactComposer {
+    return [plyComposerArray(self.state[@"requests"]) count] > 0 &&
+        !self.attachments.count && self.editorHeight <= 42 && self.bounds.size.width >= 300;
+}
 - (CGFloat)queueHeight {
-    return self.queue.count ? MIN(self.queue.count, 3) * 34 + 4 : 0;
+    return self.queue.count ? MIN(self.queue.count, 3) * 36 + 6 : 0;
 }
 - (CGFloat)suggestionHeight {
-    return self.suggestions.count ? MIN(self.suggestions.count, 5) * 29 + 8 : 0;
+    return self.suggestions.count ? MIN(self.suggestions.count, 5) * 30 + 10 : 0;
 }
-- (CGFloat)chipHeight { return self.attachments.count ? 32 : 0; }
+- (CGFloat)chipHeight { return self.attachments.count ? 46 : 0; }
+- (CGFloat)surfaceHeight {
+    if ([self compactComposer]) return 58;
+    return 128 + MAX(0, self.editorHeight - 42) + [self chipHeight];
+}
 - (CGFloat)preferredHeight {
-    return [self queueHeight] + [self suggestionHeight] + (self.editingIndex >= 0 ? 30 : 0)
-        + 10 + self.editorHeight + [self chipHeight] + 36 + 10 + 31 + 4;
+    return [self queueHeight] + [self suggestionHeight] + (self.editingIndex >= 0 ? 34 : 0)
+        + 10 + [self surfaceHeight] + 18;
 }
 - (void)notifyLayout {
     [self arrangeComposer];
@@ -307,6 +471,9 @@ static CGFloat plyComposerButtonWidth(NSButton *button, CGFloat maxWidth) {
         self.lastWidth = size.width;
         [self arrangeComposer];
         [self measureEditor];
+        [self rebuildQueue];
+        [self rebuildSuggestions];
+        [self notifyLayout];
     }
 }
 - (void)layout {
@@ -325,52 +492,80 @@ static CGFloat plyComposerButtonWidth(NSButton *button, CGFloat maxWidth) {
     BOOL editing = self.editingIndex >= 0;
     self.editingLabel.hidden = self.cancelEditButton.hidden = !editing;
     if (editing) {
-        self.editingLabel.frame = NSMakeRect(10, y + 6, MAX(0, w - 85), 19);
-        self.cancelEditButton.frame = NSMakeRect(MAX(0, w - 65), y + 2, 60, 26);
-        y += 30;
+        self.editingLabel.frame = NSMakeRect(12, y + 7, MAX(0, w - 85), 19);
+        self.cancelEditButton.frame = NSMakeRect(MAX(0, w - 65), y + 3, 60, 26);
+        y += 34;
     }
-    CGFloat chip = [self chipHeight];
-    CGFloat surfaceH = 10 + self.editorHeight + chip + 36 + 10;
-    self.surface.frame = NSMakeRect(0, y, w, surfaceH);
-    self.editorScroll.frame = NSMakeRect(12, 9, MAX(0, w - 24), self.editorHeight);
-    self.editor.frame = NSMakeRect(0, 0, MAX(0, self.editorScroll.contentSize.width),
-                                   MAX(self.editorHeight, self.editor.frame.size.height));
+    y += 10;
+    BOOL compact = [self compactComposer];
+    CGFloat surfaceH = [self surfaceHeight], chip = [self chipHeight];
+    self.surface.frame = NSMakeRect(1, y, MAX(0, w - 2), surfaceH);
+    CGPathRef shadowPath = CGPathCreateWithRoundedRect(NSRectToCGRect(self.surface.bounds), 29, 29, NULL);
+    self.surface.layer.shadowPath = shadowPath;
+    CGPathRelease(shadowPath);
+    CGFloat innerW = MAX(0, w - 2);
+    BOOL running = [self.state[@"running"] boolValue];
+    BOOL hasDraft = [self.editor.string stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length || self.attachments.count;
+    self.stopButton.hidden = !running;
+    self.sendButton.hidden = running && !hasDraft && !editing;
+    self.directoryButton.hidden = YES;
+    self.usageLabel.hidden = YES;
+    self.permissionButton.hidden = compact;
+    self.modelButton.hidden = compact;
+    self.effortButton.hidden = compact;
+    self.usageButton.hidden = compact;
+    self.moreButton.hidden = !compact;
     self.chipScroll.hidden = !chip;
-    self.chipScroll.frame = NSMakeRect(10, 10 + self.editorHeight, MAX(0, w - 20), chip);
-    CGFloat by = 10 + self.editorHeight + chip + 2;
-    self.attachButton.frame = NSMakeRect(8, by, 30, 30);
-    BOOL compact = w < 365;
-    CGFloat right = MAX(0, w - 8);
-    right -= 32; self.sendButton.frame = NSMakeRect(right, by, 32, 30);
-    self.stopButton.hidden = ![self.state[@"running"] boolValue];
-    if (!self.stopButton.hidden) {
-        right -= 30; self.stopButton.frame = NSMakeRect(right, by, 30, 30);
+    if (compact) {
+        self.attachButton.frame = NSMakeRect(10, 12, 34, 34);
+        CGFloat right = innerW - 12;
+        if (!self.stopButton.hidden) {
+            right -= 38; self.stopButton.frame = NSMakeRect(right, 10, 38, 38); right -= 3;
+        }
+        if (!self.sendButton.hidden) {
+            right -= 38; self.sendButton.frame = NSMakeRect(right, 10, 38, 38); right -= 3;
+        }
+        right -= 32; self.voiceButton.frame = NSMakeRect(right, 12, 32, 34);
+        right -= 32; self.moreButton.frame = NSMakeRect(right, 12, 32, 34);
+        self.editorScroll.frame = NSMakeRect(49, 12, MAX(0, right - 53), 34);
+    } else {
+        self.chipScroll.frame = NSMakeRect(16, 13, MAX(0, innerW - 32), chip);
+        self.editorScroll.frame = NSMakeRect(16, 15 + chip, MAX(0, innerW - 32), self.editorHeight);
+        CGFloat by = surfaceH - 47;
+        self.attachButton.frame = NSMakeRect(12, by, 34, 36);
+        CGFloat permissionLimit = innerW < 370 ? 75 : innerW < 520 ? 110 : 180;
+        CGFloat permissionW = MIN(permissionLimit, plyComposerButtonWidth(self.permissionButton, 180));
+        self.permissionButton.frame = NSMakeRect(48, by + 1, permissionW, 34);
+        CGFloat right = innerW - 12;
+        if (!self.stopButton.hidden) {
+            right -= 38; self.stopButton.frame = NSMakeRect(right, by - 1, 38, 38); right -= 3;
+        }
+        if (!self.sendButton.hidden) {
+            right -= 38; self.sendButton.frame = NSMakeRect(right, by - 1, 38, 38); right -= 3;
+        }
+        right -= 32; self.voiceButton.frame = NSMakeRect(right, by, 32, 36);
+        CGFloat available = MAX(0, right - (48 + permissionW) - 6);
+        CGFloat effortW = plyComposerButtonWidth(self.effortButton,115)-6;
+        CGFloat modelW = MIN(plyComposerButtonWidth(self.modelButton,245)-6, MAX(0, available - effortW - 27));
+        self.effortButton.frame = NSMakeRect(right - effortW, by + 1, effortW, 34);
+        self.modelButton.frame = NSMakeRect(right - effortW - modelW, by + 1, modelW, 34);
+        self.usageButton.frame = NSMakeRect(right - effortW - modelW - 26, by + 2, 26, 32);
+        if (available - effortW - 27 < MIN(92,plyComposerButtonWidth(self.modelButton,245)-6)) {
+            self.usageButton.hidden = self.modelButton.hidden = self.effortButton.hidden = YES;
+            self.moreButton.hidden = NO;
+            if (right < 86+permissionW) self.permissionButton.hidden=YES;
+            self.moreButton.frame = NSMakeRect(48 + (self.permissionButton.hidden?0:permissionW), by, 32, 36);
+        }
     }
-    right -= 30; self.voiceButton.frame = NSMakeRect(right, by, 30, 30);
-    right -= 30; self.moreButton.frame = NSMakeRect(right, by, 30, 30);
-    CGFloat mw = MIN(compact ? 100 : 165, MAX(0, right - 41));
-    self.modelButton.frame = NSMakeRect(40, by, mw, 30);
-    CGFloat ew = MIN(75, MAX(0, right - 42 - mw));
-    self.effortButton.hidden = compact || ew < 38;
-    self.effortButton.frame = NSMakeRect(40 + mw, by, ew, 30);
-    self.modelButton.hidden = mw < 35;
-    y += surfaceH;
-    CGFloat footW = MAX(0, w - 4);
-    CGFloat dw = MIN(180, MAX(48, footW * (compact ? .53 : .42)));
-    self.directoryButton.frame = NSMakeRect(2, y + 3, dw, 25);
-    CGFloat pw = MIN(110, MAX(0, footW - dw - 5));
-    self.permissionButton.hidden = pw < 45;
-    self.permissionButton.frame = NSMakeRect(dw + 3, y + 3, pw, 25);
-    CGFloat lx = dw + pw + 6;
-    self.usageLabel.hidden = compact || footW - lx < 45;
-    self.usageLabel.frame = NSMakeRect(lx, y + 7, MAX(0, footW - lx), 17);
+    self.editor.frame = NSMakeRect(0, 0, MAX(0, self.editorScroll.contentSize.width),
+                                   MAX(self.editorScroll.contentSize.height, ceil([self.editor.layoutManager usedRectForTextContainer:self.editor.textContainer].size.height+6)));
 }
 - (void)measureEditor {
     if (!self.editor || self.changing) return;
     NSLayoutManager *layout = self.editor.layoutManager;
     [layout ensureLayoutForTextContainer:self.editor.textContainer];
     CGFloat h = ceil([layout usedRectForTextContainer:self.editor.textContainer].size.height + 6);
-    CGFloat next = MIN(126, MAX(40, h));
+    CGFloat next = MIN(160, MAX(42, h));
     if (fabs(next - self.editorHeight) > .5) {
         self.editorHeight = next;
         [self notifyLayout];
@@ -381,39 +576,89 @@ static CGFloat plyComposerButtonWidth(NSButton *button, CGFloat maxWidth) {
     __block CGFloat x = 0;
     [self.attachments enumerateObjectsUsingBlock:^(NSString *path, NSUInteger idx, __unused BOOL *stop) {
         NSString *name = path.lastPathComponent ?: path;
-        PlyComposerButton *chip = plyComposerButton([name stringByAppendingString:@"  ×"], nil,
-            [@"Remove attachment " stringByAppendingString:path], self, @selector(removeAttachment:));
-        chip.tag = idx;
-        chip.selectedTint = YES;
-        chip.font = [NSFont systemFontOfSize:11 weight:NSFontWeightMedium];
-        CGFloat width = plyComposerButtonWidth(chip, 185);
-        chip.frame = NSMakeRect(x, 2, width, 25);
-        [doc addSubview:chip];
-        x += width + 5;
+        PlyComposerPanel *panel = [[PlyComposerPanel alloc] initWithFrame:NSZeroRect];
+        panel.radius = 10;
+        CGFloat textWidth = ceil([name sizeWithAttributes:@{NSFontAttributeName:[NSFont systemFontOfSize:12 weight:NSFontWeightMedium]}].width);
+        CGFloat width = MIN(220, MAX(82, textWidth + 67));
+        panel.frame = NSMakeRect(x, 2, width, 40);
+        PlyComposerButton *preview = plyComposerButton(name, nil, [@"Preview " stringByAppendingString:path],
+                                                        self, @selector(previewAttachment:));
+        preview.composerStyle = PlyComposerButtonAttachment;
+        preview.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
+        preview.attachmentImage = plyComposerAttachmentImage(path);
+        preview.tag = idx;
+        preview.frame = NSMakeRect(3, 3, width - 27, 34);
+        [panel addSubview:preview];
+        PlyComposerButton *remove = plyComposerButton(@"", @"xmark", [@"Remove attachment " stringByAppendingString:path],
+                                                       self, @selector(removeAttachment:));
+        remove.tag = idx;
+        remove.frame = NSMakeRect(width - 26, 8, 24, 24);
+        [panel addSubview:remove];
+        [doc addSubview:panel];
+        x += width + 6;
     }];
-    doc.frame = NSMakeRect(0, 0, MAX(x, self.chipScroll.contentSize.width), 29);
+    doc.frame = NSMakeRect(0, 0, MAX(x, self.chipScroll.contentSize.width), 44);
     self.chipScroll.documentView = doc;
+}
+- (void)previewAttachment:(NSButton *)sender {
+    if (sender.tag < 0 || (NSUInteger)sender.tag >= self.attachments.count) return;
+    NSString *path = self.attachments[sender.tag];
+    NSViewController *controller = [[NSViewController alloc] init];
+    NSView *view = [[PlyComposerFlippedView alloc] initWithFrame:NSMakeRect(0, 0, 320, 250)];
+    NSImageView *image = [[NSImageView alloc] initWithFrame:NSMakeRect(16, 12, 288, 174)];
+    image.image = plyComposerAttachmentImage(path);
+    image.imageScaling = NSImageScaleProportionallyDown;
+    [view addSubview:image];
+    NSTextField *name = plyComposerLabel(path.lastPathComponent, 14, NSColor.labelColor);
+    name.font = [NSFont systemFontOfSize:14 weight:NSFontWeightSemibold];
+    name.frame = NSMakeRect(16, 192, 288, 20);
+    [view addSubview:name];
+    NSTextField *location = plyComposerLabel(path, 11, NSColor.secondaryLabelColor);
+    location.toolTip = path;
+    location.frame = NSMakeRect(16, 214, 218, 18);
+    [view addSubview:location];
+    PlyComposerButton *open = plyComposerButton(@"Open", nil, @"Open attachment", self, @selector(openAttachment:));
+    open.composerStyle = PlyComposerButtonFooter;
+    open.tag = sender.tag;
+    open.frame = NSMakeRect(243, 211, 60, 25);
+    [view addSubview:open];
+    controller.view = view;
+    NSPopover *popover = [[NSPopover alloc] init];
+    popover.behavior = NSPopoverBehaviorTransient;
+    popover.contentViewController = controller;
+    self.attachmentPopover = popover;
+    [popover showRelativeToRect:sender.bounds ofView:sender preferredEdge:NSRectEdgeMaxY];
+}
+- (void)openAttachment:(NSButton *)sender {
+    if (sender.tag < 0 || (NSUInteger)sender.tag >= self.attachments.count) return;
+    [self.attachmentPopover close];
+    [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:self.attachments[sender.tag]]];
 }
 - (void)rebuildQueue {
     PlyComposerFlippedView *doc = [[PlyComposerFlippedView alloc] initWithFrame:NSZeroRect];
     CGFloat w = MAX(0, self.bounds.size.width);
     [self.queue enumerateObjectsUsingBlock:^(NSDictionary *item, NSUInteger idx, __unused BOOL *stop) {
-        CGFloat y = idx * 34 + 2;
-        NSTextField *label = plyComposerLabel(plyComposerString(item[@"text"]), 12, NSColor.labelColor);
-        label.frame = NSMakeRect(10, y + 6, MAX(0, w - 153), 20);
-        label.toolTip = plyComposerString(item[@"text"]);
-        [doc addSubview:label];
+        CGFloat y = idx * 36 + 3;
+        PlyComposerPanel *row = [[PlyComposerPanel alloc] initWithFrame:NSMakeRect(0, y, w, 34)];
+        row.radius = 10;
+        NSString *text = plyComposerString(item[@"text"]);
+        if (!text.length && [plyComposerArray(item[@"attachments"]) count]) text = @"Attachment";
+        NSTextField *label = plyComposerLabel(text, 12, NSColor.labelColor);
+        label.frame = NSMakeRect(10, 7, MAX(0, w - 136), 20);
+        label.toolTip = text;
+        [row addSubview:label];
         NSArray *icons = @[@"pencil", @"chevron.up", @"chevron.down", @"xmark"];
         NSArray *tips = @[@"Edit queued message", @"Move queued message up", @"Move queued message down", @"Remove queued message"];
         for (NSUInteger op = 0; op < icons.count; op++) {
             PlyComposerButton *button = plyComposerButton(@"", icons[op], tips[op], self, @selector(queueAction:));
             button.tag = (NSInteger)(idx * 4 + op);
             button.enabled = !(op == 1 && idx == 0) && !(op == 2 && idx + 1 == self.queue.count);
-            button.frame = NSMakeRect(MAX(0, w - 139) + op * 32, y, 29, 28);
-            [doc addSubview:button];
+            button.frame = NSMakeRect(MAX(0, w - 124) + op * 29, 3, 27, 28);
+            [row addSubview:button];
         }
+        [doc addSubview:row];
     }];
-    doc.frame = NSMakeRect(0, 0, w, self.queue.count * 34 + 4);
+    doc.frame = NSMakeRect(0, 0, w, self.queue.count * 36 + 6);
     self.queueScroll.documentView = doc;
 }
 - (void)rebuildSuggestions {
@@ -426,9 +671,14 @@ static CGFloat plyComposerButtonWidth(NSButton *button, CGFloat maxWidth) {
         NSString *display = detail.length ? [NSString stringWithFormat:@"%@   ·   %@", title, detail] : title;
         PlyComposerButton *button = plyComposerButton(display, nil, display, self, @selector(selectSuggestion:));
         button.alignment = NSTextAlignmentLeft;
+        NSString *kind = plyComposerString(s[@"kind"]);
+        NSString *symbol = [kind isEqual:@"file"] ? @"doc" : [kind isEqual:@"skill"] ? @"sparkles" : @"command";
+        button.image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil];
+        button.imagePosition = NSImageLeft;
+        button.cell.lineBreakMode = NSLineBreakByTruncatingTail;
         button.tag = i;
         button.selectedTint = ((NSInteger)i == self.suggestionIndex);
-        button.frame = NSMakeRect(4, 4 + i * 29, MAX(0, w - 8), 27);
+        button.frame = NSMakeRect(5, 5 + i * 30, MAX(0, w - 10), 28);
         [self.suggestView addSubview:button];
     }
 }
@@ -479,9 +729,19 @@ static CGFloat plyComposerButtonWidth(NSButton *button, CGFloat maxWidth) {
     self.directoryButton.toolTip = cwd.length ? cwd : @"Choose working directory";
     self.directoryButton.accessibilityLabel = self.directoryButton.toolTip;
     self.permissionButton.title = plyComposerString(model[@"permission"]).length ? model[@"permission"] : @"Default";
+    self.permissionButton.titleColor = [self.permissionButton.title isEqual:@"Workspace Write"]
+        ? [NSColor colorWithName:nil dynamicProvider:^NSColor *(NSAppearance *appearance) {
+            BOOL dark = [[appearance bestMatchFromAppearancesWithNames:
+                @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua];
+            return dark ? [NSColor colorWithSRGBRed:1 green:.60 blue:.35 alpha:1]
+                        : [NSColor colorWithSRGBRed:.60 green:.22 blue:.04 alpha:1];
+        }] : NSColor.labelColor;
     NSMutableArray *status = [NSMutableArray array];
     for (NSString *s in @[plyComposerString(model[@"usage"]), plyComposerString(model[@"limits"])])
         if (s.length) [status addObject:s];
+    NSString *usage=plyComposerString(model[@"usage"]);
+    self.usageButton.fraction=[usage containsString:@"%"]?MIN(1,MAX(0,usage.doubleValue/100)):0;
+    self.usageButton.needsDisplay=YES;
     self.usageLabel.stringValue = [status componentsJoinedByString:@" · "];
     self.usageLabel.toolTip = self.usageLabel.stringValue;
     BOOL running = [model[@"running"] boolValue], disabled = [model[@"disabled"] boolValue];
@@ -491,16 +751,21 @@ static CGFloat plyComposerButtonWidth(NSButton *button, CGFloat maxWidth) {
         button.enabled = !disabled;
     self.sendButton.toolTip = self.editingIndex >= 0 ? @"Save queued message" : running ? @"Queue message" : @"Send message";
     self.sendButton.accessibilityLabel = self.sendButton.toolTip;
-    self.sendButton.image = [NSImage imageWithSystemSymbolName:self.editingIndex >= 0 ? @"checkmark.circle.fill" :
-        running ? @"arrow.down.circle.fill" : @"arrow.up.circle.fill" accessibilityDescription:self.sendButton.toolTip];
+    self.sendButton.decorSymbol = self.editingIndex >= 0 ? @"checkmark" : running ? @"arrow.down" : @"arrow.up";
+    [self.sendButton setNeedsDisplay:YES];
     self.sendButton.enabled = !disabled && ([self.editor.string stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length > 0 || self.attachments.count > 0);
     self.modelButton.selectedTint = [model[@"plan"] boolValue];
+    self.usageButton.toolTip = self.usageLabel.stringValue.length ? self.usageLabel.stringValue : @"Usage and limits";
+    self.permissionButton.toolTip = @"Choose permission mode";
+    self.modelButton.toolTip = @"Choose model";
+    self.effortButton.toolTip = @"Choose reasoning effort";
     [self notifyLayout];
 }
 - (void)updateSend {
     BOOL enabled = ![self.state[@"disabled"] boolValue] &&
         ([self.editor.string stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length || self.attachments.count);
     self.sendButton.enabled = enabled;
+    [self arrangeComposer];
 }
 - (void)emitDraft {
     [self emit:@{@"action":@"draft", @"text":self.editor.string ?: @"", @"attachments":self.attachments.copy}];
@@ -662,6 +927,10 @@ static CGFloat plyComposerButtonWidth(NSButton *button, CGFloat maxWidth) {
 - (void)runCommand:(NSString *)command {
     if ([command isEqual:@"/new"]) [self emit:@{@"action":@"new"}];
     else if ([command isEqual:@"/history"]) [self emit:@{@"action":@"history"}];
+    else if ([command isEqual:@"/clear"]) {
+        [self replaceEditor:@"" attachments:@[]];
+        [self emitDraft];
+    }
     else if ([command isEqual:@"/directory"]) [self directory:nil];
     else if ([command isEqual:@"/model"]) [self modelMenu:self.modelButton];
     else if ([command isEqual:@"/effort"]) [self effortMenu:self.effortButton];
@@ -907,7 +1176,7 @@ static CGFloat plyComposerButtonWidth(NSButton *button, CGFloat maxWidth) {
     [menu addItem:item];
 }
 - (void)showComposerMenu:(NSMenu *)menu at:(NSView *)anchor {
-    if (!anchor || anchor.hidden) anchor = self.moreButton;
+    if (!anchor || anchor.hidden) anchor = self.moreButton.hidden ? self.attachButton : self.moreButton;
     [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, 0) inView:anchor];
 }
 - (void)changeOptions:(NSDictionary *)updates {
@@ -1004,11 +1273,14 @@ static CGFloat plyComposerButtonWidth(NSButton *button, CGFloat maxWidth) {
         [menu addItem:NSMenuItem.separatorItem];
         [self addMenuItem:menu title:self.usageLabel.stringValue checked:NO enabled:NO handler:nil];
     }
-    [self showComposerMenu:menu at:self.moreButton];
+    [self showComposerMenu:menu at:[sender isKindOfClass:NSView.class] ? sender : self.moreButton];
 }
 - (void)attach:(id)sender {
     __weak PlyAgentComposer *weakSelf = self;
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Attach context"];
+    [self addMenuItem:menu title:@"Working directory…" checked:NO enabled:YES handler:^{ [weakSelf directory:nil]; }];
+    [self addMenuItem:menu title:@"Composer settings…" checked:NO enabled:YES handler:^{ [weakSelf optionsMenu:weakSelf.attachButton]; }];
+    [menu addItem:NSMenuItem.separatorItem];
     [self addMenuItem:menu title:@"Files or folders…" checked:NO enabled:YES handler:^{ [weakSelf chooseFiles:nil]; }];
     [self addMenuItem:menu title:@"Take screenshot…" checked:NO enabled:YES handler:^{ [weakSelf captureScreen:nil]; }];
     [self addMenuItem:menu title:@"Paste image" checked:NO enabled:[NSImage canInitWithPasteboard:NSPasteboard.generalPasteboard]

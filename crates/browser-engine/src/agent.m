@@ -15,7 +15,7 @@
 @property PlyAgentHistory *history;
 @property NSTextField *titleField,*status,*notice;
 @property NSButton *more,*recover,*dismiss;
-@property NSBox *divider;
+@property NSArray<NSButton *> *paneButtons;
 - (void)apply:(NSDictionary *)model;
 - (void)route:(NSDictionary *)event;
 @end
@@ -37,6 +37,7 @@ static NSButton *agentButton(NSString *name,NSString *tip,id target, SEL action)
 - (instancetype)initWithFrame:(NSRect)frame {
     if (!(self=[super initWithFrame:frame])) return nil;
     self.wantsLayer=YES;
+    self.clipsToBounds=YES;
     _fontScale=1;
     _composer=[[PlyAgentComposer alloc] initWithFrame:NSZeroRect];
     _timeline=[[PlyAgentTimeline alloc] initWithFrame:NSZeroRect];
@@ -47,13 +48,16 @@ static NSButton *agentButton(NSString *name,NSString *tip,id target, SEL action)
     _history.submit=_composer.submit=_timeline.submit=_approval.submit=submit;
     _approval.relayout=_composer.relayout=^{ [weak setNeedsLayout:YES]; };
     _titleField=[NSTextField labelWithString:@"New conversation"];
-    _titleField.font=[NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
+    _titleField.font=[NSFont systemFontOfSize:16 weight:NSFontWeightSemibold];
     _titleField.lineBreakMode=NSLineBreakByTruncatingTail;
     _status=[NSTextField labelWithString:@"Connecting…"];
     _status.font=[NSFont systemFontOfSize:11 weight:NSFontWeightMedium];
     _status.textColor=NSColor.secondaryLabelColor;
     _more=agentButton(@"ellipsis.circle",@"Agent Options",self,@selector(options:));
-    _divider=[NSBox new];_divider.boxType=NSBoxSeparator;
+    _paneButtons=@[agentButton(@"xmark",@"Close Pane",self,@selector(paneControl:)),
+        agentButton(@"arrow.up.left.and.arrow.down.right",@"Zoom Pane",self,@selector(paneControl:)),
+        agentButton(@"plus",@"Split Pane",self,@selector(paneControl:))];
+    for (NSButton *button in _paneButtons) [self addSubview:button];
     _notice=[NSTextField labelWithString:@""];
     _notice.lineBreakMode=NSLineBreakByTruncatingTail;
     _notice.font=[NSFont systemFontOfSize:12];
@@ -61,29 +65,52 @@ static NSButton *agentButton(NSString *name,NSString *tip,id target, SEL action)
     _recover.bezelStyle=NSBezelStyleAccessoryBarAction;
     _dismiss=agentButton(@"xmark",@"Dismiss",self,@selector(dismiss:));
     _notice.hidden=_recover.hidden=_dismiss.hidden=YES;
-    for(NSView *v in @[_titleField,_status,_more,_divider,_timeline,_approval,_composer,_notice,_recover,_dismiss])
+    for(NSView *v in @[_titleField,_status,_more,_timeline,_approval,_composer,_notice,_recover,_dismiss])
         [self addSubview:v];
     return self;
 }
 - (void)drawRect:(NSRect)r {
-    [NSColor.textBackgroundColor setFill]; NSRectFill(r);
+    [NSColor.textBackgroundColor setFill]; NSRectFill(NSIntersectionRect(r,self.bounds));
+}
+- (void)paneControl:(NSButton *)button {
+    NSInteger index=[self.paneButtons indexOfObjectIdenticalTo:button];
+    if (index<3) emit(132,self.pane,(int[]){15,16,13}[index]);
+}
+- (NSMenu *)menuForEvent:(NSEvent *)event {
+    return headerMenu(self.pane, NO, NO, YES);
 }
 - (void)layout {
     [super layout];
     CGFloat w=NSWidth(self.bounds),h=NSHeight(self.bounds);
-    CGFloat margin=MAX(0,floor((w-820)/2)),width=MAX(1,w-2*margin);
-    CGFloat inset= paneZoom && self.window==root().window ? 54 : 6;
-    CGFloat right=MAX(0,w-inset-28);
-    _more.frame=NSMakeRect(right,7,28,28);
-    _status.hidden=right<245;
+    CGFloat margin=MAX(0,floor((w-998)/2)),width=MAX(1,w-2*margin);
+    PlyTile *tile=[self.superview isKindOfClass:PlyTile.class]?(PlyTile *)self.superview:nil;
+    BOOL shared=tile.header && !tile.floating;
+    CGFloat top=shared?0:44;
+    CGFloat endX=w-(paneZoom && self.window==root().window ? 54 : 6);
+    BOOL controls=!shared && !tile.floating && endX>115;
+    for(NSUInteger i=0;i<3;i++){
+        NSButton *button=_paneButtons[i];
+        button.hidden=!controls;
+        button.frame=NSMakeRect(endX-28*(i+1),8,28,28);
+    }
+    NSButton *zoom=_paneButtons[1];
+    zoom.toolTip=zoom.accessibilityLabel=paneZoom?@"Unzoom Pane":@"Zoom Pane";
+    zoom.image=[NSImage imageWithSystemSymbolName:paneZoom?@"arrow.down.right.and.arrow.up.left":@"arrow.up.left.and.arrow.down.right" accessibilityDescription:zoom.toolTip];
+    CGFloat right=MAX(0,endX-28-(controls?84:0));
+    // Keep the shared pane drag handle and its hit regions unobstructed.
+    NSView *parent=shared?tile:self;
+    if(_more.superview!=parent){[_more removeFromSuperview];[parent addSubview:_more];}
+    _more.frame=shared?NSMakeRect(MAX(0,w-113),2,26,26):NSMakeRect(right,8,28,28);
+    _titleField.hidden=shared;
+    _status.hidden=shared || right<245 || [_status.stringValue isEqual:@"Ready"];
     _status.frame=NSMakeRect(MAX(0,right-96),14,92,16);
     _status.alignment=NSTextAlignmentRight;
-    _titleField.frame=NSMakeRect(16,12,MAX(1,right-20-(_status.hidden?0:100)),19);
-    _divider.frame=NSMakeRect(0,41,w,1);
-    [_composer setFrameSize:NSMakeSize(width,NSHeight(_composer.frame))];
+    _titleField.frame=NSMakeRect(18,11,MAX(1,right-24-(_status.hidden?0:100)),22);
+    CGFloat pad=MIN(19,floor(width*.05));
+    [_composer setFrameSize:NSMakeSize(MAX(1,width-2*pad),NSHeight(_composer.frame))];
     [_approval setFrameSize:NSMakeSize(width,NSHeight(_approval.frame))];
     CGFloat banner=_notice.hidden?0:34;
-    CGFloat remaining=MAX(0,h-42-banner);
+    CGFloat remaining=MAX(0,h-top-banner);
     CGFloat composer=MIN(remaining,[_composer preferredHeight]);
     CGFloat approval=MIN(MAX(0,remaining-composer),[_approval preferredHeight]);
     if (approval<80 && [_approval preferredHeight]>0 && remaining>120) {
@@ -91,7 +118,7 @@ static NSButton *agentButton(NSString *name,NSString *tip,id target, SEL action)
         composer=MIN(composer,remaining-approval);
     }
     CGFloat y=h-composer;
-    _composer.frame=NSMakeRect(margin,y,width,composer);
+    _composer.frame=NSMakeRect(margin+pad,y,MAX(1,width-2*pad),composer);
     y-=approval;
     _approval.frame=NSMakeRect(margin,y,width,approval);
     y-=banner;
@@ -102,7 +129,7 @@ static NSButton *agentButton(NSString *name,NSString *tip,id target, SEL action)
         _recover.frame=NSMakeRect(end-bw,y+4,bw,26);
         _notice.frame=NSMakeRect(margin+14,y+8,MAX(1,end-bw-margin-20),18);
     }
-    _timeline.frame=NSMakeRect(margin,42,width,MAX(0,y-42));
+    _timeline.frame=NSMakeRect(0,top,w,MAX(0,y-top));
 }
 - (void)apply:(NSDictionary *)model {
     _model=model;
@@ -137,6 +164,14 @@ static NSButton *agentButton(NSString *name,NSString *tip,id target, SEL action)
 - (void)dismiss:(id)sender { [self route:@{@"action":[_model[@"uncertain"] boolValue]?@"discard":@"dismiss"}]; }
 - (void)route:(NSDictionary *)event {
     NSString *action=event[@"action"];
+    if ([action isEqual:@"reuse"]) {
+        [_composer focusEditor];
+        NSTextView *editor=_composer.editor;
+        NSString *text=event[@"text"];
+        if(editor.string.length) text=[@"\n" stringByAppendingString:text];
+        [editor insertText:text replacementRange:NSMakeRange(editor.string.length,0)];
+        return;
+    }
     if ([action isEqual:@"directory"]) { [self directory:nil]; return; }
     if ([action isEqual:@"history"]) [_history showFrom:_more activity:NO];
     NSMutableDictionary *e=[event mutableCopy];
@@ -283,8 +318,24 @@ bool ply_agent_probe(int pane,int code) {
     if(code==24){[a route:@{@"action":@"retry"}];return true;}
     if(code==25){[a route:@{@"action":@"cwd",@"path":@"/private/tmp"}];return true;}
     if(code==26)return [a.model[@"cwd"] isEqual:@"/private/tmp"];
-    if(code<10 || code>18 || !c.editor.editable)return false;
-    NSString *text=@[@"approve",@"question",@"hold",@"next",@"steer",@"child",@"Saved draft",@"disconnect",@"after"][code-10];
+    if(code==27) {
+        PlyTile *tile=(PlyTile *)a.superview;
+        if(!a.clipsToBounds || !tile.header || NSMinY(a.frame)<30 || !tile.controls.count) return false;
+        NSMutableArray *views=[NSMutableArray arrayWithObject:a.timeline];
+        BOOL rich=NO, codeBlock=NO, bubble=NO;
+        while(views.count) {
+            NSView *v=views.lastObject;
+            [views removeLastObject];
+            if([v isKindOfClass:PlyRichText.class] && NSHeight(v.frame)>100) rich=YES;
+            if([v isKindOfClass:NSButton.class] && [v.accessibilityLabel isEqual:@"Copy code"]) codeBlock=YES;
+            if([v isKindOfClass:PlyTLRow.class] && [((PlyTLRow *)v).descriptor[@"body"] isEqual:@"question"])
+                bubble=NSWidth(v.frame)<150;
+            [views addObjectsFromArray:v.subviews];
+        }
+        return rich && codeBlock && bubble;
+    }
+    if(code<10 || code>19 || !c.editor.editable)return false;
+    NSString *text=@[@"approve",@"question",@"hold",@"next",@"steer",@"child",@"Saved draft",@"disconnect",@"after",@"Show a Rust example"][code-10];
     [c.editor setSelectedRange:NSMakeRange(0,c.editor.string.length)];
     [c.editor insertText:text replacementRange:c.editor.selectedRange];
     if(code!=16) {

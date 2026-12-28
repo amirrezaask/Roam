@@ -184,7 +184,7 @@ impl Window {
                     *state = e["state"].as_str().unwrap_or_default().into();
                     self.engine.label(id, title, &[]);
                 }
-                Some("jump" | "open") => {
+                Some("jump" | "open" | "link") => {
                     if self.ws.floating.contains(&id) {
                         self.input(
                             Input {
@@ -198,7 +198,11 @@ impl Window {
                     if let Some(i) = self.ws.tabs.iter().position(|t| t.ids().any(|v| v == id)) {
                         self.ws.tabs[i].focus(id);
                         self.activate(i, tx);
-                        if e["action"] == "open"
+                        if e["action"] == "link"
+                            && let Some(url) = e["url"].as_str()
+                        {
+                            self.split(false, url, tx);
+                        } else if e["action"] == "open"
                             && let Some(thread) = e["threadId"].as_str()
                         {
                             self.agent_split(false, thread, tx);

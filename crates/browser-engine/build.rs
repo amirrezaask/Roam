@@ -21,6 +21,7 @@ fn main() {
         "CoreServices",
         "IOKit",
         "CoreImage",
+        "ImageIO",
         "AVFoundation",
         "AudioToolbox",
     ] {
@@ -36,6 +37,8 @@ fn main() {
         "agent_composer",
         "agent_approval",
         "agent_timeline",
+        "agent_rich",
+        "agent_media",
     ] {
         println!("cargo:rerun-if-changed=src/{file}.m");
     }

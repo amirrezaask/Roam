@@ -250,7 +250,8 @@ static NSImage *symbol(NSString *name) {
     CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
     NSColor *primary = [NSColor colorWithWhite:darkUI ? 0.94 : 0.1 alpha:1];
     if (self.header && h > 28) {
-        NSImage *icon = self.icon ?: symbol(@"globe");
+        BOOL agent=[self.subviews.firstObject isKindOfClass:NSClassFromString(@"PlyAgent")];
+        NSImage *icon = self.icon ?: symbol(agent ? @"sparkles" : @"globe");
         [icon drawInRect:NSMakeRect(11, 8, 15, 15)
                   fromRect:NSZeroRect
                  operation:NSCompositingOperationSourceOver
@@ -259,7 +260,7 @@ static NSImage *symbol(NSString *name) {
                      hints:nil];
         NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
         style.lineBreakMode = NSLineBreakByTruncatingTail;
-        [self.domain drawInRect:NSMakeRect(34, 8, MAX(1, w - 133), 17)
+        [self.domain drawInRect:NSMakeRect(34, 8, MAX(1, w - (agent ? 155 : 133)), 17)
                  withAttributes:@{
                      NSFontAttributeName :
                          (monoUI ? [NSFont monospacedSystemFontOfSize:textSize - 1
@@ -480,6 +481,7 @@ void ply_float(void *handle, bool floating) {
     }
 }
 #include "terminal.m"
+static NSMenu *headerMenu(int, BOOL, BOOL, BOOL);
 #include "agent.m"
 void ply_remove(void *handle) {
     ply_terminal_dispose(handle);
@@ -680,6 +682,7 @@ void ply_layout(void *handle, const float *r, int flags, int radius, int hint) {
         CGFloat inset = header ? 2 : 0;
         NSRect body = NSMakeRect(inset, header ? 31 : 0, MAX(1, w - 2 * inset),
                                  MAX(1, h - (header ? 33 : 0)));
+        if ([child isKindOfClass:PlyAgent.class] && trackingChanged) child.needsLayout=YES;
         if (!NSEqualRects(body, child.frame))
             child.frame = body;
     }
