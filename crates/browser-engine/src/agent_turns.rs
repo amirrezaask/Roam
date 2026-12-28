@@ -50,6 +50,27 @@ impl Turns {
         match method {
             "turn/started" | "turn/completed" => self.update_turn(method, &params["turn"]),
             "item/started" | "item/completed" => self.update_item(method, params),
+            "hook/started" | "hook/completed" => {
+                let run = &params["run"];
+                let (Some(turn_id), Some(id)) = (string(params, "turnId"), string(run, "id"))
+                else {
+                    return false;
+                };
+                let hooks = &mut self.turn_mut(turn_id)["hookStats"];
+                if !hooks.is_object() {
+                    *hooks = json!({});
+                }
+                if method == "hook/started" && !hooks[id].is_null() {
+                    return false;
+                }
+                set_field(
+                    hooks,
+                    id,
+                    json!({
+                        "name":run["eventName"], "status":run["status"], "duration":run["durationMs"]
+                    }),
+                )
+            }
             "turn/diff/updated" => {
                 let (Some(id), Some(diff)) = (
                     string(params, "turnId"),
@@ -420,6 +441,21 @@ fn set_field(value: &mut Value, field: &str, new_value: Value) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn hook_summary_survives_completion_and_replay() {
+        let mut turns = Turns::default();
+        let event = json!({"turnId":"t","run":{"id":"a","eventName":"stop","durationMs":9,"entries":["private"]}});
+        assert!(turns.update("hook/completed", &event));
+        assert!(!turns.update("hook/started", &event));
+        turns.update(
+            "turn/completed",
+            &json!({"turn":{"id":"t","status":"completed","items":[]}}),
+        );
+        let hook = &turns.as_slice()[0]["hookStats"]["a"];
+        assert_eq!(hook["duration"], 9);
+        assert!(hook.get("entries").is_none());
+    }
+
     use super::*;
 
     fn delta(id: &str, item: &str, text: &str) -> Value {

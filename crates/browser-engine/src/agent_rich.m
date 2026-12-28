@@ -346,10 +346,11 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
         for (NSUInteger col = 0; col < columns; col++) {
             NSTextTableBlock *block = [[NSTextTableBlock alloc] initWithTable:table startingRow:row
                 rowSpan:1 startingColumn:col columnSpan:1];
-            [block setWidth:5 * _scale type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockPadding];
-            [block setWidth:.5 type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockBorder];
+            [block setWidth:10 * _scale type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockPadding];
+            [block setWidth:0 type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockPadding edge:NSMinXEdge];
+            if (i+1<lines.count)
+                [block setWidth:.5 type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockBorder edge:NSMaxYEdge];
             [block setBorderColor:NSColor.separatorColor];
-            if (!row) block.backgroundColor = PlyRichSurface();
             NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
             style.textBlocks = @[block];
             style.lineBreakMode = NSLineBreakByCharWrapping;

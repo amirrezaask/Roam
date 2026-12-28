@@ -85,13 +85,17 @@ static NSImage *plyMediaImage(NSString *path, NSString *uri, size_t maxPixel) {
     BOOL imageKind = [self.mediaKind isEqual:@"image"];
     NSRect iconRect;
     if (imageKind && self.thumbnail) {
-        NSRect area = NSMakeRect(7, 6, MAX(1, NSWidth(bounds) - 13), MAX(1, NSHeight(bounds) - 28));
+        NSRect area = bounds;
         NSSize size = self.thumbnail.size;
-        CGFloat scale = MIN(NSWidth(area) / MAX(1, size.width), NSHeight(area) / MAX(1, size.height));
+        CGFloat scale = MAX(NSWidth(area) / MAX(1, size.width), NSHeight(area) / MAX(1, size.height));
         NSRect dest = NSMakeRect(NSMidX(area) - size.width * scale / 2,
             NSMidY(area) - size.height * scale / 2, size.width * scale, size.height * scale);
+        [NSGraphicsContext saveGraphicsState];
+        [outline addClip];
         [self.thumbnail drawInRect:dest fromRect:NSZeroRect operation:NSCompositingOperationSourceOver
             fraction:1 respectFlipped:YES hints:nil];
+        [NSGraphicsContext restoreGraphicsState];
+        return;
     } else {
         NSString *symbol = imageKind ? @"photo" :
             ([self.mediaKind isEqual:@"audio"] ? @"waveform" : @"doc");
@@ -194,7 +198,10 @@ static NSImage *plyMediaImage(NSString *path, NSString *uri, size_t maxPixel) {
 }
 - (CGFloat)heightForWidth:(CGFloat)width {
     if (!self.cards.count || width <= 0) return 0;
-    CGFloat gap = 8, cardWidth = MIN(164, width);
+    BOOL imagesOnly = YES;
+    for (PlyMediaCard *card in self.cards)
+        if (![card.mediaKind isEqual:@"image"]) imagesOnly = NO;
+    CGFloat gap = 8, cardWidth = MIN(imagesOnly ? 100 : 164, width);
     NSUInteger columns = MAX(1, MIN(4, (NSUInteger)floor((width + gap) / (cardWidth + gap))));
     CGFloat y = 0;
     for (NSUInteger start = 0; start < self.cards.count; start += columns) {

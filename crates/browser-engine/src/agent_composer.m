@@ -25,6 +25,7 @@ typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
 @property(nonatomic) BOOL selectedTint;
 @property(nonatomic) PlyComposerButtonStyle composerStyle;
 @property(nonatomic, copy) NSString *decorSymbol;
+@property(nonatomic, strong) NSColor *decorColor;
 @property(nonatomic, strong) NSImage *attachmentImage;
 @property(nonatomic, strong) NSColor *titleColor;
 @end
@@ -109,7 +110,7 @@ typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
             symbol = [symbol imageWithSymbolConfiguration:
                 [NSImageSymbolConfiguration configurationWithPointSize:12 weight:NSFontWeightRegular]];
             symbol = [symbol imageWithSymbolConfiguration:
-                [NSImageSymbolConfiguration configurationWithPaletteColors:@[color]]];
+                [NSImageSymbolConfiguration configurationWithPaletteColors:@[self.decorColor ?: color]]];
             NSSize size = symbol.size;
             [symbol drawInRect:NSMakeRect(left, NSMidY(self.bounds) - size.height / 2, size.width, size.height)
                       fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1
@@ -159,26 +160,91 @@ static NSString *plyEffortName(NSString *value) {
     return value.capitalizedString;
 }
 
-// AppKit provides hit testing, snapping, keyboard control and accessibility.
-// Keep the track neutral so the blue label is the primary feedback.
+static NSString *plyModelName(NSString *value) {
+    if (![value.lowercaseString hasPrefix:@"gpt-"]) return value;
+    if ([value containsString:@" "]) return [@"GPT-" stringByAppendingString:[value substringFromIndex:4]];
+    NSArray<NSString *> *parts = [[value substringFromIndex:4] componentsSeparatedByString:@"-"];
+    if (!parts.count) return value;
+    NSMutableString *name = [NSMutableString stringWithFormat:@"GPT-%@", parts[0]];
+    for (NSUInteger i = 1; i < parts.count; i++) [name appendFormat:@" %@", parts[i].capitalizedString];
+    return name;
+}
+
+// Keep AppKit's slider accessibility and keyboard semantics while tracking the
+// pointer continuously. The action is sent once, when tracking finishes.
 @interface PlyEffortSlider : NSSlider
+@property(nonatomic, copy) void (^preview)(NSInteger index);
+@property(nonatomic) BOOL pointerTracking;
+@property(nonatomic) CGFloat trackingFraction;
 @end
 @implementation PlyEffortSlider
 - (void)drawRect:(NSRect)dirty {
     NSRect track = NSInsetRect(self.bounds, 1, (NSHeight(self.bounds)-30)/2);
+    CGFloat start = NSMinX(track)+15, end = NSMaxX(track)-15;
+    CGFloat step = (end-start)/MAX(1,self.numberOfTickMarks-1);
+    CGFloat x = self.pointerTracking ? start + self.trackingFraction*(end-start) : start + self.integerValue*step;
+    x = MIN(NSWidth(self.bounds)-17,MAX(17,x));
     [[NSColor.labelColor colorWithAlphaComponent:.075] setFill];
     [[NSBezierPath bezierPathWithRoundedRect:track xRadius:15 yRadius:15] fill];
-    CGFloat start = NSMinX(track)+16;
-    CGFloat step = (NSWidth(track)-32)/MAX(1,self.numberOfTickMarks-1);
-    [[NSColor.labelColor colorWithAlphaComponent:.18] setFill];
-    for (NSInteger i=0; i<self.numberOfTickMarks; i++)
+    if (x > start) {
+        [NSColor.systemBlueColor setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(NSMinX(track),NSMinY(track),x-NSMinX(track),NSHeight(track))
+                                         xRadius:15 yRadius:15] fill];
+    }
+    for (NSInteger i=0; i<self.numberOfTickMarks; i++) {
+        [[(i < self.integerValue ? NSColor.whiteColor : NSColor.labelColor) colorWithAlphaComponent:.24] setFill];
         [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(start+i*step-2,NSMidY(track)-2,4,4)] fill];
-    NSRect knob = NSMakeRect(start+self.integerValue*step-17,NSMidY(track)-17,34,34);
+    }
+    CGFloat radius = self.pointerTracking ? 19 : 17;
+    NSRect knob = NSMakeRect(x-radius,NSMidY(track)-radius,2*radius,2*radius);
     [NSColor.whiteColor setFill];
     NSBezierPath *path = [NSBezierPath bezierPathWithOvalInRect:knob];
     [path fill];
-    [NSColor.separatorColor setStroke];
+    [[NSColor.blackColor colorWithAlphaComponent:.13] setStroke];
     [path stroke];
+}
+- (void)previewAtPoint:(NSPoint)point {
+    CGFloat start = 16, end = NSWidth(self.bounds)-16;
+    self.trackingFraction = MIN(1,MAX(0,(point.x-start)/MAX(1,end-start)));
+    NSInteger index = (NSInteger)round(self.trackingFraction*MAX(0,self.numberOfTickMarks-1));
+    BOOL changed = index != self.integerValue;
+    if (changed) self.integerValue = index;
+    self.needsDisplay = YES;
+    if (changed && self.preview) self.preview(index);
+
+}
+- (void)mouseDown:(NSEvent *)event {
+    if (!self.enabled) return;
+    [self.window makeFirstResponder:self];
+    self.pointerTracking = YES;
+    [self previewAtPoint:[self convertPoint:event.locationInWindow fromView:nil]];
+}
+- (void)mouseDragged:(NSEvent *)event {
+    if (self.pointerTracking)
+        [self previewAtPoint:[self convertPoint:event.locationInWindow fromView:nil]];
+}
+- (void)mouseUp:(NSEvent *)event {
+    if (!self.pointerTracking) return;
+    [self mouseDragged:event];
+    self.pointerTracking = NO;
+    self.needsDisplay = YES;
+    [NSApp sendAction:self.action to:self.target from:self];
+}
+- (void)keyDown:(NSEvent *)event {
+    NSInteger index = self.integerValue, last = MAX(0,self.numberOfTickMarks-1);
+    switch (event.keyCode) {
+        case 123: case 125: index--; break;
+        case 124: case 126: index++; break;
+        case 115: index = 0; break;
+        case 119: index = last; break;
+        default: [super keyDown:event]; return;
+    }
+    index = MIN(last,MAX(0,index));
+    if (index != self.integerValue) {
+        self.integerValue = index;
+        self.needsDisplay = YES;
+        [NSApp sendAction:self.action to:self.target from:self];
+    }
 }
 @end
 
@@ -190,7 +256,7 @@ static NSString *plyEffortName(NSString *value) {
 @property(nonatomic, strong) NSView *surface, *suggestView;
 @property(nonatomic, strong) PlyComposerButton *attachButton, *modelButton, *moreButton;
 @property(nonatomic,strong) NSPopover *effortPopover;
-@property(nonatomic,strong) NSSlider *effortSlider;
+@property(nonatomic,strong) PlyEffortSlider *effortSlider;
 @property(nonatomic,strong) NSButton *speedToggle, *resetEffort, *persistentButton, *chooseModel;
 @property(nonatomic,strong) NSTextField *effortLabel;
 @property(nonatomic,copy) NSArray<NSString *> *effortLevels;
@@ -255,7 +321,8 @@ static PlyComposerButton *plyComposerButton(NSString *title, NSString *symbol, N
     return button;
 }
 static CGFloat plyComposerButtonWidth(NSButton *button, CGFloat maxWidth) {
-    return MIN(maxWidth, MAX(30, ceil([button.title sizeWithAttributes:@{NSFontAttributeName:button.font}].width) + 22));
+    CGFloat icon = [button isKindOfClass:PlyComposerButton.class] && ((PlyComposerButton *)button).decorSymbol.length ? 18 : 0;
+    return MIN(maxWidth, MAX(30, ceil([button.title sizeWithAttributes:@{NSFontAttributeName:button.font}].width) + 22 + icon));
 }
 
 @implementation PlyComposerTextView
@@ -588,7 +655,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
         right -= 32; self.voiceButton.frame = NSMakeRect(right, by, 32, 36);
         CGFloat available = MAX(0, right - (48 + permissionW) - 6);
         CGFloat effortW = ceil([self.modelButton.suffix sizeWithAttributes:@{NSFontAttributeName:self.modelButton.font}].width)+5;
-        CGFloat ideal = plyComposerButtonWidth(self.modelButton,245)-6;
+        CGFloat ideal = plyComposerButtonWidth(self.modelButton,245)-6+(self.modelButton.decorSymbol.length?20:0);
         CGFloat ring = available >= ideal + effortW + 27 ? 27 : 0;
         self.usageButton.hidden = !ring;
         CGFloat modelW = MIN(ideal, MAX(0, available - effortW - ring));
@@ -765,7 +832,9 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
             break;
         }
     }
-    self.modelButton.title = modelName.length ? modelName : @"Model";
+    self.modelButton.title = modelName.length ? plyModelName(modelName) : @"Model";
+    self.modelButton.decorSymbol = [model[@"fast"] boolValue] ? @"bolt.fill" : nil;
+    self.modelButton.decorColor = NSColor.systemBlueColor;
     NSString *effort = plyComposerString(model[@"effort"]);
     if (newKey) [self.effortPopover close];
     if (!effort.length) effort=plyComposerString([self selectedModel][@"defaultReasoningEffort"]);
@@ -1252,13 +1321,26 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     __weak PlyAgentComposer *weakSelf = self;
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Model"];
     NSString *current = plyComposerString(self.state[@"model"]);
+    [menu addItem:[NSMenuItem sectionHeaderWithTitle:@"Select model"]];
+    for (NSDictionary *entry in plyComposerArray(self.state[@"models"])) {
+        if (![entry[@"isDefault"] boolValue] || [entry[@"hidden"] boolValue]) continue;
+        NSString *identifier=plyComposerString(entry[@"model"]);
+        if (!identifier.length) identifier=plyComposerString(entry[@"id"]);
+        if (!identifier.length) continue;
+        [self addMenuItem:menu title:@"Default" checked:!current.length enabled:YES handler:^{
+            [weakSelf changeOptions:@{@"model":identifier, @"effort":plyComposerString(entry[@"defaultReasoningEffort"]), @"fast":@NO}];
+        }];
+        break;
+    }
+    [menu addItem:[NSMenuItem sectionHeaderWithTitle:@"Recommended set of models"]];
     for (NSDictionary *entry in plyComposerArray(self.state[@"models"])) {
         if ([entry[@"hidden"] boolValue]) continue;
         NSString *model = plyComposerString(entry[@"model"]);
         if (!model.length) model = plyComposerString(entry[@"id"]);
         if (!model.length) continue;
         NSString *name = plyComposerString(entry[@"displayName"]);
-        [self addMenuItem:menu title:name.length ? name : model checked:[current isEqual:model] enabled:YES handler:^{
+        BOOL selected = [current isEqual:model] || [current isEqual:entry[@"id"]];
+        [self addMenuItem:menu title:plyModelName(name.length ? name : model) checked:selected enabled:YES handler:^{
             NSString *effort = plyComposerString(weakSelf.state[@"effort"]);
             BOOL supported = NO;
             for (NSDictionary *option in plyComposerArray(entry[@"supportedReasoningEfforts"]))
@@ -1271,7 +1353,8 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
             [weakSelf changeOptions:updates];
         }];
     }
-    if (!menu.numberOfItems) [self addMenuItem:menu title:@"No models available" checked:NO enabled:NO handler:nil];
+    if (!plyComposerArray(self.state[@"models"]).count)
+        [self addMenuItem:menu title:@"No models available" checked:NO enabled:NO handler:nil];
     [self showComposerMenu:menu at:sender ?: self.modelButton];
 }
 - (void)refreshEffort {
@@ -1288,16 +1371,22 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     NSString *current = plyComposerString(self.state[@"effort"]);
     if (!current.length) current = base;
     NSUInteger index = [levels indexOfObject:current];
-    self.effortLabel.stringValue = current.length ? plyEffortName(current) : @"Default";
+    if (!self.effortSlider.pointerTracking)
+        self.effortLabel.stringValue = current.length ? plyEffortName(current) : @"Default";
     self.chooseModel.title = [self.modelButton.title stringByAppendingString:@" ›"];
     self.effortSlider.enabled = levels.count > 1;
     self.effortSlider.maxValue = MAX(1,(NSInteger)levels.count-1);
     self.effortSlider.numberOfTickMarks = levels.count;
     if (index == NSNotFound) index = [levels indexOfObject:base];
-    self.effortSlider.integerValue = index == NSNotFound ? 0 : index;
+    if (!self.effortSlider.pointerTracking) self.effortSlider.integerValue = index == NSNotFound ? 0 : index;
     self.effortSlider.accessibilityValueDescription = self.effortLabel.stringValue;
     self.speedToggle.enabled = self.supportsFast;
-    self.speedToggle.contentTintColor = [self.state[@"fast"] boolValue] ? NSColor.systemOrangeColor : NSColor.secondaryLabelColor;
+    BOOL fast = [self.state[@"fast"] boolValue];
+    NSImage *bolt = [NSImage imageWithSystemSymbolName:fast ? @"bolt.fill" : @"bolt" accessibilityDescription:@"Fast mode"];
+    bolt = [bolt imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPaletteColors:@[fast ? NSColor.systemBlueColor : NSColor.secondaryLabelColor]]];
+    self.speedToggle.image = bolt;
+    self.speedToggle.contentTintColor = fast ? NSColor.systemBlueColor : NSColor.secondaryLabelColor;
+    self.speedToggle.state = fast ? NSControlStateValueOn : NSControlStateValueOff;
     self.speedToggle.toolTip = [self.state[@"fast"] boolValue] ? @"Disable fast mode" : @"Enable fast mode";
     self.resetEffort.enabled = [levels containsObject:base] && ![base isEqual:current];
     self.persistentButton.hidden = !persistent;
@@ -1321,6 +1410,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
         [self changeOptions:@{@"effort":self.effortLevels[index]}];
 }
 - (void)popoverDidClose:(NSNotification *)note {
+    self.effortSlider.pointerTracking = NO;
     self.modelButton.selectedTint = [self.state[@"plan"] boolValue];
     [self.modelButton setNeedsDisplay:YES];
 }
@@ -1367,6 +1457,15 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
         self.effortSlider.continuous = NO;
         self.effortSlider.allowsTickMarkValuesOnly = YES;
         self.effortSlider.accessibilityLabel = @"Reasoning effort";
+        __weak PlyAgentComposer *weakSelf = self;
+        self.effortSlider.preview = ^(NSInteger index) {
+            PlyAgentComposer *composer = weakSelf;
+            if (index >= 0 && index < (NSInteger)composer.effortLevels.count) {
+                composer.effortLabel.stringValue = plyEffortName(composer.effortLevels[index]);
+                composer.effortSlider.accessibilityValueDescription = composer.effortLabel.stringValue;
+                [composer.effortLabel displayIfNeeded];
+            }
+        };
         [vc.view addSubview:self.effortSlider];
     }
     [self refreshEffort];

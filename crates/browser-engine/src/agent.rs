@@ -192,6 +192,37 @@ impl Hub {
             s.dirty = true;
         }
     }
+    fn branch(&mut self, id: usize, turn: &str) {
+        let Some(s) = self.sessions.get(&id) else {
+            return;
+        };
+        if !self.ready || !s.loaded || s.thread.is_empty() || turn.is_empty() {
+            return;
+        }
+        // Codex forks through a completed turn, inclusively. Only allow a
+        // turn containing an assistant message from this conversation.
+        let valid = s.turns.as_slice().iter().any(|t| {
+            t["id"] == turn
+                && matches!(
+                    t["status"].as_str(),
+                    Some("completed" | "interrupted" | "failed")
+                )
+                && array(&t["items"])
+                    .iter()
+                    .any(|item| item["type"] == "agentMessage")
+        });
+        if !valid {
+            self.fail(id, "Choose a finished assistant response to branch from.");
+            return;
+        }
+        if self.pending.values().any(|(pane, token, method)| {
+            *pane == id && *token == s.token && *method == "thread/fork"
+        }) {
+            return;
+        }
+        let params = json!({"threadId":s.thread,"lastTurnId":turn});
+        self.request(id, "thread/fork", params);
+    }
     fn send(&mut self, id: usize, msg: Value, steer: bool) {
         let Some(s) = self.sessions.get_mut(&id) else {
             return;
@@ -494,6 +525,21 @@ impl Hub {
         self.all();
     }
     fn response(&mut self, id: usize, method: &str, mut v: Value) {
+        if method == "thread/fork" {
+            if !v["error"].is_null() {
+                self.fail(id, string(&v["error"], "message"));
+                return;
+            }
+            let thread = string(&v["result"]["thread"], "id");
+            if thread.is_empty() || self.sessions.get(&id).is_none_or(|s| s.thread == thread) {
+                self.fail(id, "Codex returned an unexpected branch.");
+                return;
+            }
+            // Opening a separate pane leaves the source session and its draft intact.
+            self.changes
+                .push_back((id, json!({"action":"open","threadId":thread})));
+            return;
+        }
         if !v["error"].is_null() {
             let message = string(&v["error"], "message");
             if let Some(s) = self.sessions.get_mut(&id) {
@@ -653,6 +699,71 @@ mod tests {
         hub.receive(json!({"id":3,"result":{"thread":{"id":"old"}}}));
         assert!(hub.sessions[&1].thread.is_empty());
         assert!(hub.pending.is_empty());
+    }
+
+    #[test]
+    fn branch_opens_a_new_thread_without_changing_the_source() {
+        let mut hub = Hub {
+            ready: true,
+            ..Hub::default()
+        };
+        let mut session = Session {
+            token: 1,
+            thread: "source".into(),
+            loaded: true,
+            active: "later".into(),
+            ..Session::default()
+        };
+        session.draft.text = "unsent".into();
+        session.turns.load(vec![
+            json!({"id":"first","status":"completed","items":[{"type":"agentMessage","id":"answer"}]}),
+            json!({"id":"later","status":"inProgress","items":[]}),
+        ]);
+        hub.sessions.insert(1, session);
+        hub.branch(1, "first");
+        assert_eq!(hub.pending[&1], (1, 1, "thread/fork"));
+        hub.branch(1, "first");
+        assert_eq!(hub.pending.len(), 1);
+        hub.receive(json!({"id":1,"result":{"thread":{"id":"fork"}}}));
+        assert_eq!(
+            hub.changes.pop_front(),
+            Some((1, json!({"action":"open","threadId":"fork"})))
+        );
+        let source = &hub.sessions[&1];
+        assert_eq!(source.thread, "source");
+        assert_eq!(source.active, "later");
+        assert_eq!(source.draft.text, "unsent");
+        assert_eq!(source.turns.as_slice().len(), 2);
+    }
+
+    #[test]
+    fn branch_rejects_unfinished_turns_and_preserves_state_on_error() {
+        let mut hub = Hub {
+            ready: true,
+            ..Hub::default()
+        };
+        let mut session = Session {
+            token: 1,
+            thread: "source".into(),
+            loaded: true,
+            active: "running".into(),
+            stopping: true,
+            ..Session::default()
+        };
+        session.turns.load(vec![
+            json!({"id":"first","status":"completed","items":[{"type":"agentMessage","id":"answer"}]}),
+            json!({"id":"running","status":"inProgress","items":[{"type":"agentMessage","id":"partial"}]}),
+        ]);
+        hub.sessions.insert(1, session);
+        hub.branch(1, "running");
+        assert!(hub.pending.is_empty());
+        hub.branch(1, "first");
+        hub.receive(json!({"id":1,"error":{"message":"Fork failed"}}));
+        let source = &hub.sessions[&1];
+        assert_eq!(source.active, "running");
+        assert!(source.stopping);
+        assert_eq!(source.error, "Fork failed");
+        assert!(hub.changes.is_empty());
     }
 
     #[test]

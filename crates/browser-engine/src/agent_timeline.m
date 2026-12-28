@@ -1,6 +1,7 @@
 // Native, selectable conversation history. The caller owns the model and supplies
 // raw Codex turns. Views are reconciled by item identity as deltas arrive.
 #import <AppKit/AppKit.h>
+#import <AVFoundation/AVFoundation.h>
 
 static NSString *plyTLString(id value) {
     return [value isKindOfClass:NSString.class] ? value : @"";
@@ -69,7 +70,12 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
 - (void)activated:(id)sender { if (self.invoke) self.invoke(); }
 @end
 
-@interface PlyTLRow : NSView
+@interface PlyTLRow : NSView <AVSpeechSynthesizerDelegate>
+@property(nonatomic,strong) AVSpeechSynthesizer *speech;
+@property(nonatomic,strong) NSTextField *timeLabel;
+@property(nonatomic,strong) NSArray<NSButton *> *responseButtons;
+@property(nonatomic,copy) NSString *rating;
+@property(nonatomic,copy) void (^branch)(NSString *);
 @property(nonatomic, copy) NSDictionary *descriptor;
 @property(nonatomic, strong) NSTextView *text;
 @property PlyRichText *rich;
@@ -114,8 +120,83 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
     _hoverArea=[[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingMouseEnteredAndExited|NSTrackingActiveInKeyWindow|NSTrackingInVisibleRect owner:self userInfo:nil];
     [self addTrackingArea:_hoverArea];
 }
-- (void)mouseEntered:(NSEvent *)event { _messageCopy.hidden=_reuseButton.hidden=NO; }
-- (void)mouseExited:(NSEvent *)event { _messageCopy.hidden=_reuseButton.hidden=YES; }
+- (void)showActions:(BOOL)show {
+    BOOL pinned=[self.descriptor[@"lastAnswer"] boolValue];
+    _messageCopy.hidden=_reuseButton.hidden=!(show || pinned);
+    _timeLabel.hidden=!show;
+    for (NSButton *button in _responseButtons) button.hidden=!(show || pinned);
+}
+- (void)mouseEntered:(NSEvent *)event { [self showActions:YES]; }
+- (void)mouseExited:(NSEvent *)event { [self showActions:NO]; }
+- (void)showOptions:(NSButton *)sender {
+    NSMenu *menu=[NSMenu new];
+    menu.autoenablesItems=NO;
+    NSMenuItem *branch=[menu addItemWithTitle:@"Branch in new chat" action:@selector(branchChat:) keyEquivalent:@""];
+    branch.image=[NSImage imageWithSystemSymbolName:@"arrow.triangle.branch" accessibilityDescription:nil];
+    branch.target=self;
+    branch.enabled=[self.descriptor[@"branchable"] boolValue];
+    NSMenuItem *stats=[menu addItemWithTitle:@"Hook stats" action:@selector(hookStats:) keyEquivalent:@""];
+    stats.image=[NSImage imageWithSystemSymbolName:@"chart.bar" accessibilityDescription:nil];
+    stats.target=self;
+    [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0,NSHeight(sender.bounds)) inView:sender];
+}
+- (void)branchChat:(id)sender {
+    if (self.branch && [self.descriptor[@"branchable"] boolValue]) self.branch(self.descriptor[@"turnId"]);
+}
+- (void)hookStats:(id)sender {
+    NSMutableArray *lines=[NSMutableArray new];
+    NSDictionary *hooks=plyTLDict(self.descriptor[@"hooks"]);
+    for (NSString *key in [hooks.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+        NSDictionary *run=hooks[key];
+        NSString *duration=[run[@"duration"] isKindOfClass:NSNumber.class] ?
+            [NSString stringWithFormat:@" · %@ ms",run[@"duration"]] : @"";
+        [lines addObject:[NSString stringWithFormat:@"%@ · %@%@",plyTLString(run[@"name"]),plyTLString(run[@"status"]),duration]];
+    }
+    NSAlert *alert=[NSAlert new];
+    alert.messageText=@"Hook stats";
+    alert.informativeText=lines.count ? [lines componentsJoinedByString:@"\n"] : @"No hook events were recorded for this turn.";
+    [alert beginSheetModalForWindow:self.window completionHandler:nil];
+}
+- (void)feedback:(NSButton *)sender {
+    NSMenu *menu=[NSMenu new];
+    [menu addItem:[NSMenuItem sectionHeaderWithTitle:@"Feedback in this view only"]];
+    for (NSString *rating in @[@"Helpful",@"Not helpful"]) {
+        NSMenuItem *item=[menu addItemWithTitle:rating action:@selector(rate:) keyEquivalent:@""];
+        item.target=self;
+        item.state=[rating isEqual:self.rating] ? NSControlStateValueOn : NSControlStateValueOff;
+    }
+    [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0,NSHeight(sender.bounds)) inView:sender];
+}
+- (void)rate:(NSMenuItem *)item {
+    self.rating=[self.rating isEqual:item.title] ? nil : item.title;
+    NSButton *button=self.responseButtons.firstObject;
+    button.image=[NSImage imageWithSystemSymbolName:!self.rating ? @"hand.thumbsup" :
+        ([self.rating isEqual:@"Helpful"] ? @"hand.thumbsup.fill" : @"hand.thumbsdown.fill") accessibilityDescription:@"Feedback"];
+}
+- (void)readAloud:(NSButton *)sender {
+    if (self.speech.speaking) {
+        [self.speech stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
+        return;
+    }
+    self.speech=[AVSpeechSynthesizer new];
+    self.speech.delegate=self;
+    [self.speech speakUtterance:[AVSpeechUtterance speechUtteranceWithString:self.descriptor[@"body"]]];
+    sender.toolTip=sender.accessibilityLabel=@"Stop reading";
+    sender.image=[NSImage imageWithSystemSymbolName:@"stop.fill" accessibilityDescription:sender.toolTip];
+}
+- (void)speechSynthesizer:(AVSpeechSynthesizer *)speech didFinishSpeechUtterance:(AVSpeechUtterance *)utterance {
+    if (speech!=self.speech || self.responseButtons.count<2) return;
+    NSButton *button=self.responseButtons[1];
+    button.toolTip=button.accessibilityLabel=@"Read aloud";
+    button.image=[NSImage imageWithSystemSymbolName:@"speaker.wave.2" accessibilityDescription:button.toolTip];
+}
+- (void)speechSynthesizer:(AVSpeechSynthesizer *)speech didCancelSpeechUtterance:(AVSpeechUtterance *)utterance {
+    [self speechSynthesizer:speech didFinishSpeechUtterance:utterance];
+}
+- (void)viewWillMoveToWindow:(NSWindow *)window {
+    if (!window) [self.speech stopSpeakingAtBoundary:AVSpeechBoundaryImmediate];
+    [super viewWillMoveToWindow:window];
+}
 - (NSButton *)actionButton:(NSString *)symbol title:(NSString *)title action:(SEL)action {
     NSButton *b=[NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:symbol accessibilityDescription:title] target:self action:action];
     b.bordered=NO;
@@ -141,12 +222,15 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
     if ([self.descriptor isEqual:descriptor]) return;
     NSString *kind = descriptor[@"kind"], *body = plyTLString(descriptor[@"body"]);
     CGFloat scale = [descriptor[@"scale"] doubleValue] ?: 1;
+    BOOL sameFooter=[self.descriptor[@"lastAnswer"] isEqual:descriptor[@"lastAnswer"]] && [self.descriptor[@"time"] isEqual:descriptor[@"time"]] &&
+        [self.descriptor[@"final"] isEqual:descriptor[@"final"]];
     self.descriptor=descriptor;
-    if (_rich && [kind isEqual:@"message"]) {
+    if (_rich && sameFooter && (_messageCopy || !body.length) && [kind isEqual:@"message"]) {
         [_rich updateText:body scale:scale];
         return;
     }
     [self.subviews makeObjectsPerformSelector:@selector(removeFromSuperview)];
+    _timeLabel=nil; _responseButtons=nil;
     _rich=nil; _media=nil; _messageCopy=nil; _reuseButton=nil;
     self.text = nil; self.header = nil; self.activityIcon = nil; self.links = [NSMutableArray new];
     if ([kind isEqual:@"message"] || [kind isEqual:@"user"] || [kind isEqual:@"generated"]) {
@@ -178,7 +262,21 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
         }
         if(body.length) {
             _messageCopy=[self actionButton:@"doc.on.doc" title:@"Copy message" action:@selector(copyMessage:)];
-            if (!_rich) _reuseButton=[self actionButton:@"pencil" title:@"Use in composer" action:@selector(reuseMessage:)];
+            if (!_rich) _reuseButton=[self actionButton:@"pencil" title:@"Edit message in composer" action:@selector(reuseMessage:)];
+            if ([descriptor[@"final"] boolValue]) {
+                _responseButtons=@[[self actionButton:@"hand.thumbsup" title:@"Feedback" action:@selector(feedback:)],
+                    [self actionButton:@"speaker.wave.2" title:@"Read aloud" action:@selector(readAloud:)],
+                    [self actionButton:@"ellipsis" title:@"More actions" action:@selector(showOptions:)]];
+            }
+            if ([descriptor[@"lastAnswer"] boolValue]) [self showActions:NO];
+            if ([descriptor[@"time"] doubleValue]>0) {
+                NSDate *date=[NSDate dateWithTimeIntervalSince1970:[descriptor[@"time"] doubleValue]];
+                _timeLabel=[NSTextField labelWithString:[NSDateFormatter localizedStringFromDate:date dateStyle:NSDateFormatterNoStyle timeStyle:NSDateFormatterShortStyle]];
+                _timeLabel.font=[NSFont systemFontOfSize:14*scale];
+                _timeLabel.textColor=NSColor.secondaryLabelColor;
+                _timeLabel.hidden=YES;
+                [self addSubview:_timeLabel];
+            }
         }
         self.needsDisplay=YES;
         return;
@@ -279,7 +377,7 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
         CGFloat vertical=user?round(13*scale):8;
         CGFloat inset=[self.descriptor[@"nested"] boolValue] ? 49*scale : 0;
         CGFloat w=MAX(1,width-pad*2-inset);
-        if (user && _media) w=MIN(w,ceil(_text.textStorage.size.width)+2);
+        if (user) w=MIN(w,ceil(_text.textStorage.size.width)+2);
         CGFloat x=user?width-pad-w:pad+inset;
         self.text.frame = NSMakeRect(x, y+vertical, w, 1);
         NSLayoutManager *manager = self.text.layoutManager;
@@ -290,9 +388,15 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
         y=NSMaxY(_bubble);
     }
     if (_messageCopy) {
-        _messageCopy.frame=NSMakeRect(user?MAX(0,width-28):0,y+1,28,26);
-        _reuseButton.frame=NSMakeRect(MAX(0,width-56),y+1,28,26);
-        y+=28;
+        CGFloat step=MIN(34,width/(user?2:1+_responseButtons.count));
+        _messageCopy.frame=NSMakeRect(user?width-2*step:0,y+3,step,28);
+        _reuseButton.frame=NSMakeRect(width-step,y+3,step,28);
+        for (NSUInteger i=0;i<_responseButtons.count;i++)
+            _responseButtons[i].frame=NSMakeRect((1+i)*step,y+3,step,28);
+        CGFloat used=(user?2:1+_responseButtons.count)*step;
+        CGFloat tw=_timeLabel.fittingSize.width;
+        _timeLabel.frame=NSMakeRect(user?MAX(0,width-used-tw-4):used+4,y+7,width>=used+tw+4?tw:0,21);
+        y+=34;
     }
     for (PlyTLButton *link in self.links) {
         CGFloat h = MAX(24, ceil(22 * scale));
@@ -305,9 +409,9 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
     if ([self.descriptor[@"kind"] isEqual:@"user"]) {
         if (!self.text) return;
         BOOL dark=[[self.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua];
-        NSColor *bubble=dark?[NSColor colorWithSRGBRed:.11 green:.21 blue:.32 alpha:1]:[NSColor colorWithSRGBRed:.905 green:.949 blue:.992 alpha:1];
+        NSColor *bubble=dark?[NSColor colorWithSRGBRed:.10 green:.21 blue:.39 alpha:1]:[NSColor colorWithSRGBRed:.905 green:.949 blue:.992 alpha:1];
         [bubble setFill];
-        CGFloat radius=MIN(29,NSHeight(_bubble)/2);
+        CGFloat radius=MIN(23,NSHeight(_bubble)/2);
         [[NSBezierPath bezierPathWithRoundedRect:_bubble xRadius:radius yRadius:radius] fill];
     } else if ([self.descriptor[@"nested"] boolValue]) {
         [NSColor.separatorColor setFill];
@@ -611,7 +715,7 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
         PlyTLRow *row = _rows[key];
         BOOL user = [row.descriptor[@"kind"] isEqual:@"user"];
         if(user) [_prompts addObject:row];
-        CGFloat w = user ? [row bubbleWidth:contentWidth] : contentWidth;
+        CGFloat w = user ? MAX(MIN(176,contentWidth),[row bubbleWidth:contentWidth]) : contentWidth;
         CGFloat x = user ? (width + contentWidth) / 2 - w : (width - contentWidth) / 2;
         CGFloat h = [row placeAtWidth:w];
         row.frame = NSMakeRect(x, y, w, h);
@@ -660,9 +764,17 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
     return state ? state.boolValue : fallback;
 }
 - (void)toggle:(NSString *)key {
+    // A disclosure is an explicit reading action. Keep it under the pointer.
+    NSRect oldFrame = _rows[key].frame;
+    CGFloat offset = NSMinY(oldFrame)-NSMinY(_scroll.contentView.bounds);
+    _following = NO;
     NSDictionary *d = _rows[key].descriptor;
     _expanded[key] = @(![d[@"expanded"] boolValue]);
     [self render];
+    if (_rows[key]) [self scrollToY:NSMinY(_rows[key].frame)-offset];
+    [self positionTicks];
+    _following = NSHeight(_document.bounds)-NSMaxY(_scroll.contentView.bounds)<2;
+    _latest.hidden = _following;
 }
 - (void)addDescriptor:(NSMutableArray *)list key:(NSString *)key kind:(NSString *)kind
                 title:(NSString *)title body:(NSString *)body expanded:(BOOL)expanded extra:(NSDictionary *)extra {
@@ -682,10 +794,12 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
     BOOL nested = group.count > 1;
     BOOL summary = [first[@"type"] isEqual:@"reasoning"];
     if (nested) {
-        BOOL open = [self expanded:gid fallback:YES];
+        BOOL open = [self expanded:gid fallback:active];
         NSString *title = summary ? plyTLActionTitle(first,cwd) :
             ([first[@"type"] isEqual:@"commandExecution"] ? (active ? @"Running commands" : @"Command history") :
              (active ? @"Using tools" : @"Tool activity"));
+        if (!summary && !active && [[group filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"type == %@",@"commandExecution"]] count]==group.count)
+            title=[NSString stringWithFormat:@"Ran %lu commands",(unsigned long)group.count];
         [self addDescriptor:list key:gid kind:@"fold" title:[title componentsSeparatedByString:@"\n"].firstObject
                        body:nil expanded:open extra:@{@"symbol":@"display"}];
         if (!open) return;
@@ -773,7 +887,16 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
         for (NSDictionary *item in items.reverseObjectEnumerator)
             if ([item isKindOfClass:NSDictionary.class] && [item[@"type"] isEqual:@"agentMessage"] &&
                 ![item[@"phase"] isEqual:@"commentary"]) {answer=item;break;}
-        BOOL fold=!active && answer && items.count>2;
+        BOOL fold=NO;
+        if (!active && answer) {
+            for (NSDictionary *item in items) {
+                if (item==answer) break;
+                if (![item isKindOfClass:NSDictionary.class] || [item[@"type"] isEqual:@"userMessage"]) continue;
+                if ([item[@"type"] isEqual:@"reasoning"] && !plyTLActionTitle(item,cwd).length) continue;
+                fold=YES;
+                break;
+            }
+        }
         BOOL showing=YES, added=NO;
         for (NSDictionary *raw in items) {
             if (![raw isKindOfClass:NSDictionary.class]) continue;
@@ -819,9 +942,16 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
                     BOOL user = [type isEqual:@"userMessage"];
                     NSMutableArray *attachments=[NSMutableArray new];
                     NSString *body = user ? plyTLInput(plyTLArray(raw[@"content"]),attachments) : plyTLString(raw[@"text"]);
+                    id timestamp=raw[user?@"startedAtMs":@"completedAtMs"];
+                    id fallback=turn[user?@"startedAt":@"completedAt"];
+                    double seconds=[timestamp isKindOfClass:NSNumber.class] ? [timestamp doubleValue]/1000 :
+                        ([fallback isKindOfClass:NSNumber.class] ? [fallback doubleValue] : 0);
                     if (body.length || attachments.count)
                         [self addDescriptor:list key:[@"message:" stringByAppendingString:key]
-                            kind:user ? @"user" : @"message" title:nil body:body expanded:NO extra:@{@"attachments":attachments}];
+                            kind:user ? @"user" : @"message" title:nil body:body expanded:NO extra:@{@"attachments":attachments,@"time":@(seconds),
+                                @"lastAnswer":@(raw==answer && !active && turn==plyTLArray(_model[@"turns"]).lastObject),
+                                @"final":@(raw==answer && !active),@"turnId":turnID,@"hooks":plyTLDict(turn[@"hookStats"]),
+                                @"branchable":@([turn[@"status"] isEqual:@"completed"] && ![_model[@"running"] boolValue])}];
                 } else if (diff) {
                     NSUInteger fileIndex = 0;
                     for (NSDictionary *change in plyTLArray(raw[@"changes"])) {
@@ -890,6 +1020,9 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
             row.toggle = ^(NSString *identifier) { [weakSelf toggle:identifier]; };
             row.openURL = ^(NSString *url) {
                 if (weakSelf.submit) weakSelf.submit(@{@"action":@"link",@"url":url});
+            };
+            row.branch = ^(NSString *turnID) {
+                if (weakSelf.submit) weakSelf.submit(@{@"action":@"branch",@"turnId":turnID});
             };
             row.reuse = ^(NSString *text) {
                 if (weakSelf.submit) weakSelf.submit(@{@"action":@"reuse",@"text":text});

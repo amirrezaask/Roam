@@ -168,8 +168,21 @@ static NSButton *agentButton(NSString *name,NSString *tip,id target, SEL action)
         [_composer focusEditor];
         NSTextView *editor=_composer.editor;
         NSString *text=event[@"text"];
-        if(editor.string.length) text=[@"\n" stringByAppendingString:text];
-        [editor insertText:text replacementRange:NSMakeRange(editor.string.length,0)];
+        NSString *draft=[editor.string copy];
+        if (!draft.length) {
+            [editor insertText:text replacementRange:NSMakeRange(0,0)];
+            return;
+        }
+        NSString *key=_model[@"key"];
+        NSAlert *alert=[NSAlert new];
+        alert.messageText=@"Replace your current draft?";
+        alert.informativeText=@"This loads the earlier message for editing. Nothing will be sent.";
+        [alert addButtonWithTitle:@"Cancel"];
+        [alert addButtonWithTitle:@"Replace Draft"];
+        [alert beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse result) {
+            if (result==NSAlertSecondButtonReturn && [key isEqual:self.model[@"key"]] && [draft isEqual:editor.string])
+                [editor insertText:text replacementRange:NSMakeRange(0,draft.length)];
+        }];
         return;
     }
     if ([action isEqual:@"directory"]) { [self directory:nil]; return; }
@@ -322,17 +335,24 @@ bool ply_agent_probe(int pane,int code) {
         PlyTile *tile=(PlyTile *)a.superview;
         if(!a.clipsToBounds || !tile.header || NSMinY(a.frame)<30 || !tile.controls.count) return false;
         NSMutableArray *views=[NSMutableArray arrayWithObject:a.timeline];
-        BOOL rich=NO, codeBlock=NO, bubble=NO;
+        BOOL rich=NO, codeBlock=NO, bubble=NO, actions=NO;
         while(views.count) {
             NSView *v=views.lastObject;
             [views removeLastObject];
+            if([v isKindOfClass:PlyTLRow.class] && ((PlyTLRow *)v).responseButtons.count==3) {
+                PlyTLRow *row=(PlyTLRow *)v;
+                [row showActions:YES];
+                actions=!row.messageCopy.hidden && !row.responseButtons.lastObject.hidden &&
+                    NSMaxX(row.responseButtons.lastObject.frame)<=NSWidth(row.bounds)+0.01;
+                [row showActions:NO];
+            }
             if([v isKindOfClass:PlyRichText.class] && NSHeight(v.frame)>100) rich=YES;
             if([v isKindOfClass:NSButton.class] && [v.accessibilityLabel isEqual:@"Copy code"]) codeBlock=YES;
             if([v isKindOfClass:PlyTLRow.class] && [((PlyTLRow *)v).descriptor[@"body"] isEqual:@"question"])
-                bubble=NSWidth(v.frame)<150;
+                bubble=NSWidth(((PlyTLRow *)v).bubble)<150;
             [views addObjectsFromArray:v.subviews];
         }
-        return rich && codeBlock && bubble;
+        return rich && codeBlock && bubble && actions;
     }
     if(code<10 || code>19 || !c.editor.editable)return false;
     if(code==10) {
@@ -342,8 +362,23 @@ bool ply_agent_probe(int pane,int code) {
         if(![c.effortLabel.stringValue isEqual:@"Persistent"]) return false;
         [c adjustEffort:c.resetEffort];
         if(![c.effortLabel.stringValue isEqual:@"Medium"]) return false;
-        c.effortSlider.integerValue=2;
-        [c adjustEffort:c.effortSlider];
+        // Exercise the real popover hit target and verify preview vs commit.
+        PlyEffortSlider *slider=c.effortSlider;
+        NSWindow *window=slider.window;
+        if (!window) return false;
+        NSEvent *(^pointer)(NSEventType,CGFloat)=^NSEvent *(NSEventType type,CGFloat fraction) {
+            NSPoint p=[slider convertPoint:NSMakePoint(NSWidth(slider.bounds)*fraction,NSMidY(slider.bounds)) toView:nil];
+            return [NSEvent mouseEventWithType:type location:p modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime
+                windowNumber:window.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1];
+        };
+        NSEvent *down=pointer(NSEventTypeLeftMouseDown,.35);
+        NSView *rootView=window.contentView;
+        if ([rootView hitTest:[rootView.superview convertPoint:down.locationInWindow fromView:nil]]!=slider) return false;
+        [window sendEvent:down];
+        [window sendEvent:pointer(NSEventTypeLeftMouseDragged,.65)];
+        BOOL preview=[c.effortLabel.stringValue isEqual:@"High"] && [c.modelButton.suffix isEqual:@"Medium"];
+        [window sendEvent:pointer(NSEventTypeLeftMouseUp,.65)];
+        if (!preview) return false;
         [c.effortPopover close];
         if(![c.modelButton.suffix isEqual:@"High"]) return false;
     }

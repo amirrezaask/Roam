@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Offline JSONL Codex app-server fixture. State is confined to PLY_FIXTURE_DIR."""
+import copy
 import json
 import os
 from pathlib import Path
@@ -253,6 +254,23 @@ def handle(message):
         result["thread"] = thread_view(thread)
         reply(request_id, result)
         notify("thread/started", {"thread": thread_view(thread)})
+    elif method == "thread/fork":
+        source = state["threads"].get(params.get("threadId"))
+        last_id = params.get("lastTurnId")
+        index = next((i for i, t in enumerate(source["turns"]) if t["id"] == last_id), None) if source else None
+        if source is None or index is None or source["turns"][index]["status"] == "inProgress":
+            error(request_id, "Finished source turn not found")
+        else:
+            thread_id = "test-" + str(state["threadCounter"] + 1)
+            state["threadCounter"] += 1
+            fork = thread_record(thread_id, source["cwd"])
+            fork.update(forkedFromId=source["id"], model=source["model"],
+                        reasoningEffort=source["reasoningEffort"], preview=source["preview"],
+                        turns=copy.deepcopy(source["turns"][:index + 1]))
+            state["threads"][thread_id] = fork
+            save()
+            reply(request_id, metadata(fork))
+            notify("thread/started", {"thread": thread_view(fork)})
     elif method in ("thread/resume", "thread/read"):
         thread = state["threads"].get(params.get("threadId"))
         if thread is None:

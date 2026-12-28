@@ -127,6 +127,7 @@ impl Hub {
                     self.open(id, thread, cwd);
                 }
             }
+            "branch" => self.branch(id, string(&e, "turnId")),
             "link" => {
                 let url = string(&e, "url");
                 if url.starts_with("https://") || url.starts_with("http://") {
