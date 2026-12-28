@@ -157,6 +157,7 @@ macro_rules! glyph {
  static $name:rune::Icon = rune::Icon{name:stringify!($name),view:20.,body:concat!(r#"<path d=""#,$path,r#"" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>"#)};
  };
 }
+mod chrome;
 mod preferences;
 mod workspace;
 glyph!(FORWARD, "M7 4l6 6-6 6");

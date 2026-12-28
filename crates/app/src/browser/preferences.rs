@@ -238,6 +238,8 @@ pub struct Startup {
 }
 #[derive(Default)]
 pub struct Preferences {
+    chrome: Option<super::chrome::Job>,
+    chrome_status: String,
     dir: Option<PathBuf>,
     pub commands: Vec<Command>,
     pub look: Appearance,
@@ -305,9 +307,11 @@ impl Preferences {
         p
     }
     pub(super) fn pending_edit(&self) -> bool {
-        self.dir
-            .as_ref()
-            .is_some_and(|dir| Self::stamps(dir) != self.stamp)
+        self.chrome.is_some()
+            || self
+                .dir
+                .as_ref()
+                .is_some_and(|dir| Self::stamps(dir) != self.stamp)
     }
     pub(super) fn portable(&self) -> Result<[Vec<u8>; 2], String> {
         if self.dir.is_none() || !self.error.is_empty() {
@@ -392,6 +396,17 @@ impl Preferences {
         Ok(())
     }
     fn apply(&mut self, dir: &Path, r: Request) -> Result<(), String> {
+        if r.action == "chrome" {
+            if self.chrome.is_some() {
+                return Err("Chrome import already running.".into());
+            }
+            let profile = r.path.ok_or("Choose a Chrome profile folder.")?;
+            let selection = serde_json::from_value(r.value.unwrap_or_default())
+                .map_err(|_| "Choose data to import.")?;
+            self.chrome = Some(super::chrome::start(profile, selection)?);
+            self.chrome_status = "Importing from Chrome…".into();
+            return Ok(());
+        }
         let index = match r.section.as_str() {
             "look" => 0,
             "keys" => 1,
@@ -455,6 +470,15 @@ impl Preferences {
         let request = engine.settings_request();
         let first = self.checked.is_none();
         let mut changed = first;
+        if self.chrome.as_ref().is_some_and(|job| job.is_finished())
+            && let Some(job) = self.chrome.take()
+        {
+            self.chrome_status = job
+                .join()
+                .unwrap_or(Err("Import interrupted."))
+                .unwrap_or_else(String::from);
+            changed = true;
+        }
         if let Some(raw) = request {
             let result = self
                 .dir
@@ -484,7 +508,13 @@ impl Preferences {
             self.dark = dark;
         }
         if changed {
-            engine.settings_sync(&serde_json::json!({"startup":self.startup,"private":browser_engine::private_window(),"look":self.look,"keys":self.keys,"commands":self.commands,"dark":self.dark,"error":self.error}).to_string());
+            let model = serde_json::json!({
+                "chromeStatus":self.chrome_status, "importing":self.chrome.is_some(),
+                "startup":self.startup, "private":browser_engine::private_window(),
+                "look":self.look, "keys":self.keys, "commands":self.commands,
+                "dark":self.dark, "error":self.error
+            });
+            engine.settings_sync(&model.to_string());
         }
         self.inspector = inspector;
         changed

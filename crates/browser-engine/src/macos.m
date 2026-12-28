@@ -1114,6 +1114,10 @@ bool ply_check_hover(void) {
     return false;
 }
 bool ply_check_aux_close(void) {
+    NSDictionary *flags = chromeSelection(NSControlStateValueOn, NSControlStateValueOff);
+    if (flags[@"history"] != (__bridge id)kCFBooleanTrue ||
+        flags[@"bookmarks"] != (__bridge id)kCFBooleanFalse)
+        return false;
     ply_open_settings();
     if (!checkClose(prefs.window))
         return false;

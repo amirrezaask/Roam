@@ -77,6 +77,12 @@ static NSTextField *label(NSView *parent, NSRect frame, NSString *title, BOOL mu
     [parent addSubview:l];
     return l;
 }
+// Boxing a comparison directly can serialize it as a JSON number instead of a bool.
+static NSDictionary *chromeSelection(NSControlStateValue history, NSControlStateValue bookmarks) {
+    return @{@"history": history == NSControlStateValueOn ? @YES : @NO,
+             @"bookmarks": bookmarks == NSControlStateValueOn ? @YES : @NO};
+}
+
 @interface PlySettings : NSObject <NSSearchFieldDelegate, NSWindowDelegate>
 @property(strong) NSWindow *window;
 @property(strong) NSSegmentedControl *tabs, *scope;
@@ -405,6 +411,37 @@ static PlySettings *prefs;
     values[sender.identifier] = sender.state == NSControlStateValueOn ? @YES : @NO;
     [self send:@"edit" value:values path:nil];
 }
+- (void)importChrome {
+    NSOpenPanel *panel = NSOpenPanel.openPanel;
+    panel.title = @"Import from Google Chrome";
+    panel.message = @"Quit Chrome, then choose a profile folder such as Default or Profile 1.";
+    panel.prompt = @"Import";
+    panel.canChooseDirectories = YES;
+    panel.canChooseFiles = NO;
+    panel.allowsMultipleSelection = NO;
+    panel.directoryURL = [NSURL fileURLWithPath:
+        [@"~/Library/Application Support/Google/Chrome" stringByExpandingTildeInPath] isDirectory:YES];
+    NSButton *history = [NSButton checkboxWithTitle:@"Browsing history" target:nil action:nil];
+    NSButton *marks = [NSButton checkboxWithTitle:@"Bookmarks and folder tags" target:nil action:nil];
+    history.state = marks.state = NSControlStateValueOn;
+    NSTextField *note = [NSTextField wrappingLabelWithString:
+        @"Existing entries are kept. History stays local. Eligible bookmarks may sync if Git Sync is enabled. Cookies and passwords stay in Chrome."];
+    note.preferredMaxLayoutWidth = 390;
+    note.font = [NSFont systemFontOfSize:12];
+    note.textColor = NSColor.secondaryLabelColor;
+    NSStackView *options = [NSStackView stackViewWithViews:@[history, marks, note]];
+    options.orientation = NSUserInterfaceLayoutOrientationVertical;
+    options.alignment = NSLayoutAttributeLeading;
+    options.spacing = 8;
+    options.edgeInsets = NSEdgeInsetsMake(8, 12, 12, 12);
+    [options setFrameSize:options.fittingSize];
+    panel.accessoryView = options;
+    panel.accessoryViewDisclosed = YES;
+    [panel beginSheetModalForWindow:_window completionHandler:^(NSModalResponse result) {
+        if (result != NSModalResponseOK) return;
+        [prefs send:@"chrome" value:chromeSelection(history.state, marks.state) path:panel.URL.path];
+    }];
+}
 - (CGFloat)startup:(NSView *)doc {
     CGFloat y = 22;
     for (NSArray *row in @[
@@ -434,7 +471,15 @@ static PlySettings *prefs;
     }
     label(doc, NSMakeRect(30, y + 10, 555, 23),
           @"Private windows always start fresh and discard their website data on quit.", YES);
-    return y + 50;
+    if ([snapshot[@"private"] boolValue]) return y + 50;
+    y += 52;
+    PlyButton *importer = button(doc, NSMakeRect(22, y, 210, 32), @"Import from Chrome…",
+                                ^(__unused PlyButton *b) { [prefs importChrome]; });
+    importer.enabled = ![snapshot[@"importing"] boolValue];
+    NSString *status = snapshot[@"chromeStatus"];
+    label(doc, NSMakeRect(30, y + 36, 555, 23),
+          status.length ? status : @"Add history and bookmarks from a Chrome profile.", YES);
+    return y + 72;
 }
 - (void)render {
     _recording = nil;

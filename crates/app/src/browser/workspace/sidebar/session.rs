@@ -61,7 +61,7 @@ impl History {
                 url TEXT NOT NULL,
                 title TEXT NOT NULL,
                 visited_at INTEGER NOT NULL DEFAULT (unixepoch())
-            );",
+            ); CREATE INDEX IF NOT EXISTS visits_by_time ON visits(visited_at DESC,id DESC);",
         )?;
         Ok(Self {
             db,
@@ -73,7 +73,7 @@ impl History {
         let mut stmt = self.db.prepare(
             "SELECT title, url FROM visits
             WHERE instr(lower(title || '   ·   ' || url),lower(?1)) > 0
-            ORDER BY id DESC LIMIT 7",
+            ORDER BY visited_at DESC, id DESC LIMIT 7",
         )?;
         stmt.query_map([query], |r| Ok((r.get(0)?, r.get(1)?)))?
             .collect()
@@ -299,6 +299,16 @@ mod tests {
         let reloaded = History::load(history.db).unwrap();
         assert_eq!(reloaded.search("").unwrap().len(), 3);
         assert_eq!(reloaded.search("").unwrap()[0].1, "https://example.org/");
+    }
+
+    #[test]
+    fn older_imports_do_not_hide_recent_local_visits() {
+        let mut history = History::load(Connection::open_in_memory().unwrap()).unwrap();
+        history
+            .observe(1, &page("https://recent.example/", "Recent"))
+            .unwrap();
+        history.db.execute("INSERT INTO visits(url,title,visited_at) VALUES('https://old.example/','Older',100)",[]).unwrap();
+        assert_eq!(history.search("").unwrap()[0].0, "Recent");
     }
 
     #[test]
