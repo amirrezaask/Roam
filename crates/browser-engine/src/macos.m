@@ -105,6 +105,44 @@ int ply_command(PlyEvent *output) {
     return 1;
 }
 
+static BOOL darkUI = YES, monoUI;
+
+// Only invalidate the control that changed. Tracking never becomes first responder
+// or intercepts clicks intended for Chromium or the pane drag handler.
+@interface PlyHover : NSObject
+@property(weak) NSView *view;
+@property NSTrackingArea *area;
+@property BOOL inside;
+@end
+@implementation PlyHover
+- (instancetype)initWithView:(NSView *)view rect:(NSRect)rect {
+    if (!(self = [super init]))
+        return nil;
+    _view = view;
+    _area = [[NSTrackingArea alloc] initWithRect:rect
+        options:NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow
+        owner:self userInfo:nil];
+    [view addTrackingArea:_area];
+    return self;
+}
+- (void)mouseEntered:(NSEvent *)event {
+    _inside = YES;
+    [_view setNeedsDisplayInRect:_area.rect];
+}
+- (void)mouseExited:(NSEvent *)event {
+    _inside = NO;
+    [_view setNeedsDisplayInRect:_area.rect];
+}
+@end
+
+static void drawHover(NSPoint center, CGFloat diameter, BOOL pressed) {
+    CGFloat opacity = darkUI ? 0.11 : 0.055;
+    [[NSColor.labelColor colorWithAlphaComponent:pressed ? opacity * 2 : opacity] setFill];
+    CGFloat r = diameter / 2;
+    [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(center.x - r, center.y - r,
+                                                       diameter, diameter)] fill];
+}
+
 // The wrapper can change windows without removing CEF's own view from its parent.
 // Removing the CEF view itself would initiate browser shutdown.
 @interface PlyTile : NSView <NSWindowDelegate>
@@ -117,9 +155,9 @@ int ply_command(PlyEvent *output) {
 @property int pane;
 @property int hint;
 @property CALayer *target;
+@property NSArray<PlyHover *> *controls;
 @end
 static void syncInspector(PlyTile *tile);
-static BOOL darkUI = YES, monoUI;
 static NSColor *accent;
 static NSString *addressHint;
 static CGFloat textSize = 13;
@@ -131,6 +169,25 @@ static NSImage *symbol(NSString *name) {
     return [image imageWithSymbolConfiguration:config];
 }
 @implementation PlyTile
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    BOOL show = self.header && !self.grid && !self.floating;
+    if (show && self.controls.count && NSMaxX(self.controls.firstObject.area.rect) == self.bounds.size.width)
+        return;
+    for (PlyHover *hover in self.controls)
+        [self removeTrackingArea:hover.area];
+    self.controls = nil;
+    if (!show)
+        return;
+    NSMutableArray *areas = [NSMutableArray arrayWithCapacity:3];
+    for (int i = 0; i < 3; i++) {
+        // Match the right-edge distances in Workspace's header hit test.
+        NSRect rect = NSMakeRect(self.bounds.size.width - 30 - 28 * i, 0, i ? 28 : 30, 31);
+        [areas addObject:[[PlyHover alloc] initWithView:self rect:rect]];
+    }
+    self.controls = areas;
+    [self setNeedsDisplayInRect:NSMakeRect(self.bounds.size.width - 86, 0, 86, 31)];
+}
 - (BOOL)mouseDownCanMoveWindow {
     return NO;
 }
@@ -188,11 +245,14 @@ static NSImage *symbol(NSString *name) {
                  }];
         NSArray *icons = @[ @"xmark", @"arrow.up.left.and.arrow.down.right", @"plus" ];
         for (int i = 0; i < 3; i++) {
+            BOOL hover = self.controls[i].inside && !self.dragging && !self.concealed;
+            if (hover)
+                drawHover(NSMakePoint(w - 16.5 - i * 28, 15.5), 23, NO);
             NSImage *img = symbol(icons[i]);
             [img drawInRect:NSMakeRect(w - 23 - i * 28, 9, 13, 13)
                       fromRect:NSZeroRect
                      operation:NSCompositingOperationSourceOver
-                      fraction:0.85
+                      fraction:hover ? 1 : 0.85
                 respectFlipped:YES
                          hints:nil];
         }
@@ -369,6 +429,7 @@ void ply_float(void *handle, bool floating) {
         tile.alphaValue = 1;
         tile.target.hidden = YES;
         tile.header = NO;
+        [tile updateTrackingAreas];
         tile.grid = NO;
         tile.layer.borderWidth = 0;
         tile.layer.cornerRadius = 0;
@@ -563,7 +624,10 @@ void ply_layout(void *handle, const float *r, int flags, int radius, int hint) {
         tile.selected = selected;
         tile.blank = blank;
         tile.grid = grid;
+        BOOL trackingChanged = tile.header != header || resized || arriving;
         tile.header = header;
+        if (trackingChanged)
+            [tile updateTrackingAreas];
         tile.hint = hint;
 
         tile.layer.cornerRadius = header ? radius : 0;
@@ -983,6 +1047,45 @@ static BOOL checkClose(NSWindow *window) {
         return NO;
     [button performClick:nil];
     return !window.isVisible;
+}
+// Render the live control twice. A point inside the disc changes while the
+// corner stays clear. This also catches AppKit painting a bezel over our fill.
+static NSBitmapImageRep *paintControl(PlyHover *hover, BOOL inside) {
+    NSView *view = hover.view;
+    NSRect rect = hover.area.rect;
+    NSBitmapImageRep *bitmap = [view bitmapImageRepForCachingDisplayInRect:rect];
+    if (inside)
+        [hover mouseEntered:nil];
+    else
+        [hover mouseExited:nil];
+    [view cacheDisplayInRect:rect toBitmapImageRep:bitmap];
+    return bitmap;
+}
+static BOOL checkHover(PlyHover *hover) {
+    if (!hover || ![hover.view.trackingAreas containsObject:hover.area])
+        return NO;
+    BOOL saved = hover.inside;
+    NSBitmapImageRep *idle = paintControl(hover, NO);
+    NSBitmapImageRep *over = paintControl(hover, YES);
+    hover.inside = saved;
+    [hover.view setNeedsDisplayInRect:hover.area.rect];
+    NSInteger x = over.pixelsWide / 2, y = over.pixelsHigh / 6;
+    return ![[idle colorAtX:x y:y] isEqual:[over colorAtX:x y:y]] &&
+            [[idle colorAtX:1 y:1] isEqual:[over colorAtX:1 y:1]];
+}
+bool ply_check_hover(void) {
+    PlyToolButton *download = (PlyToolButton *)tools[@61];
+    if (!checkHover(download.hover))
+        return false;
+    for (PlyTile *tile in canvas.subviews) {
+        if (tile.header && !tile.concealed && tile.controls.count == 3) {
+            for (PlyHover *hover in tile.controls)
+                if (!checkHover(hover))
+                    return false;
+            return true;
+        }
+    }
+    return false;
 }
 bool ply_check_aux_close(void) {
     ply_open_settings();

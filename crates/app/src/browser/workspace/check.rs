@@ -162,6 +162,8 @@ impl Check {
                 s.command(24, tx);
             }
             17 => {
+                s.engine.check_hover();
+                println!("Verified circular toolbar and pane hover feedback");
                 s.engine.check_aux_close();
                 let event = std::iter::from_fn(|| s.engine.input())
                     .find(|e| e.code == 90)

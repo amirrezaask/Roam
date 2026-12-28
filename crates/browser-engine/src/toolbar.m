@@ -1,4 +1,15 @@
 // Included by macos.m. AppKit tracks native clicks and keyboard focus.
+@interface PlyToolButton : NSButton
+@property PlyHover *hover;
+@end
+@implementation PlyToolButton
+- (void)drawRect:(NSRect)dirty {
+    if (self.enabled && (self.hover.inside || self.highlighted))
+        drawHover(NSMakePoint(NSMidX(self.bounds), NSMidY(self.bounds)), 29, self.highlighted);
+    [super drawRect:dirty];
+}
+@end
+
 // Send stable tab identifiers back to Rust, never transient segment indices.
 @interface PlyTabs : NSSegmentedControl
 @property(copy) NSArray *items;
@@ -48,16 +59,19 @@ static NSView *capsule(NSInteger tag, CGFloat x, CGFloat width) {
 static void tool(NSView *view, NSInteger code, NSString *symbol, NSString *title, CGFloat x, BOOL enabled) {
     NSButton *button = tools[@(code)];
     if (!button) {
-        button = [NSButton buttonWithTitle:@"" target:NSApp action:@selector(sidebarAction:)];
+        PlyToolButton *control = [[PlyToolButton alloc] initWithFrame:NSMakeRect(0, 0, 32, 32)];
+        control.hover = [[PlyHover alloc] initWithView:control rect:control.bounds];
+        control.title = @"";
+        control.target = NSApp;
+        control.action = @selector(sidebarAction:);
+        control.bordered = NO;
+        button = control;
         button.tag = code;
         button.imagePosition = NSImageOnly;
-        button.bezelStyle = NSBezelStyleAccessoryBarAction;
-        button.showsBorderOnlyWhileMouseInside = YES;
         button.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:15
                                                          weight:NSFontWeightRegular];
         button.imageScaling = NSImageScaleProportionallyDown;
         tools[@(code)] = button;
-
     }
     if (button.superview != view) [view addSubview:button];
     if (![button.accessibilityLabel isEqual:title]) {
