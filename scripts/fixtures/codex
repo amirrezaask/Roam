@@ -202,7 +202,7 @@ def handle(message):
         model = {"id": MODEL, "model": MODEL, "upgrade": None, "upgradeInfo": None,
                  "availabilityNux": None, "displayName": "Fixture model",
                  "description": "Offline fixture model", "modelSpecialty": None, "hidden": False,
-                 "supportedReasoningEfforts": [{"reasoningEffort": "medium", "description": "Medium"}],
+                 "supportedReasoningEfforts": [{"reasoningEffort": level, "description": level.title()} for level in ("low", "medium", "high", "xhigh", "persistent")],
                  "defaultReasoningEffort": "medium", "inputModalities": ["text"],
                  "supportsPersonality": False, "multiAgentVersion": None, "additionalSpeedTiers": [],
                  "serviceTiers": [], "defaultServiceTier": None, "availableAccessPrograms": None,
@@ -290,6 +290,14 @@ def handle(message):
         if value == "disconnect":
             save()
             sys.exit(0)
+        elif value == "Show work":
+            add_item(thread, turn, {"type": "reasoning", "id": identifier("item"),
+                     "summary": ["**Checking the workspace**"]})
+            add_item(thread, turn, {"type": "commandExecution", "id": identifier("item"),
+                     "command": "/bin/zsh -lc 'cargo test'", "aggregatedOutput": "3 tests passed",
+                     "exitCode": 0, "status": "completed"})
+            add_item(thread, turn, {"type": "webSearch", "id": identifier("item"),
+                     "query": "Rust documentation"})
         elif value == "Show a Rust example":
             add_item(thread, turn, {"type": "commandExecution", "id": identifier("item"),
                       "command": "cargo test", "aggregatedOutput": "3 tests passed", "exitCode": 0, "status": "completed"})

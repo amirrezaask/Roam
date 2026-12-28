@@ -80,6 +80,7 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
 @property(copy) void (^openURL)(NSString *);
 @property(copy) void (^reuse)(NSString *);
 @property(nonatomic, strong) PlyTLButton *header;
+@property(nonatomic, strong) NSImageView *activityIcon;
 @property(nonatomic, strong) NSMutableArray<PlyTLButton *> *links;
 @property(nonatomic, copy) void (^toggle)(NSString *);
 @property(nonatomic, copy) void (^openThread)(NSString *);
@@ -147,7 +148,7 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
     }
     [self.subviews makeObjectsPerformSelector:@selector(removeFromSuperview)];
     _rich=nil; _media=nil; _messageCopy=nil; _reuseButton=nil;
-    self.text = nil; self.header = nil; self.links = [NSMutableArray new];
+    self.text = nil; self.header = nil; self.activityIcon = nil; self.links = [NSMutableArray new];
     if ([kind isEqual:@"message"] || [kind isEqual:@"user"] || [kind isEqual:@"generated"]) {
         if ([kind isEqual:@"message"]) {
             _rich=[[PlyRichText alloc] initWithFrame:NSZeroRect];
@@ -185,18 +186,32 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
     if ([kind isEqual:@"pending"] || [kind isEqual:@"fold"] || [kind isEqual:@"diff"] || [kind isEqual:@"agent"] || [kind isEqual:@"action"]) {
         PlyTLButton *button = [[PlyTLButton alloc] initWithFrame:NSZeroRect];
         button.title = plyTLString(descriptor[@"title"]);
-        button.font = [NSFont systemFontOfSize:([kind isEqual:@"fold"]?17:15) * scale];
+        button.font = [NSFont systemFontOfSize:(descriptor[@"symbol"] || [kind isEqual:@"fold"] || [kind isEqual:@"pending"] ? 18 : 15) * scale];
         button.contentTintColor=NSColor.secondaryLabelColor;
         NSString *symbol = [descriptor[@"expanded"] boolValue] ? @"chevron.down" : @"chevron.right";
         button.image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil];
+        button.image = [button.image imageWithSymbolConfiguration:
+            [NSImageSymbolConfiguration configurationWithPointSize:11*scale weight:NSFontWeightRegular]];
         button.imagePosition = NSImageRight;
+        if (descriptor[@"symbol"]) {
+            self.activityIcon = [NSImageView imageViewWithImage:[NSImage imageWithSystemSymbolName:descriptor[@"symbol"] accessibilityDescription:nil]];
+            self.activityIcon.contentTintColor = NSColor.secondaryLabelColor;
+            self.activityIcon.imageScaling = NSImageScaleProportionallyUpOrDown;
+            [self addSubview:self.activityIcon];
+            if ([kind isEqual:@"action"]) button.image = nil;
+        }
         button.attributedTitle=[[NSAttributedString alloc] initWithString:[button.title stringByAppendingString:@"  "] attributes:@{NSFontAttributeName:button.font,NSForegroundColorAttributeName:NSColor.secondaryLabelColor}];
         button.toolTip = [descriptor[@"expanded"] boolValue] ? @"Collapse details" : @"Expand details";
         NSString *key = descriptor[@"id"];
         __weak typeof(self) weakSelf = self;
         button.invoke = ^{ if (weakSelf.toggle) weakSelf.toggle(key); };
-        if([kind isEqual:@"pending"]) {
-            button.image=nil;button.enabled=NO;button.toolTip=nil;
+        if([kind isEqual:@"pending"] || [descriptor[@"leaf"] boolValue]) {
+            button.image=nil;
+            button.invoke=nil;
+            button.action=NULL;
+            button.toolTip=nil;
+            button.accessibilityRole=NSAccessibilityStaticTextRole;
+            [(NSButtonCell *)button.cell setHighlightsBy:NSNoCellMask];
         }
         self.header = button;
         [self addSubview:button];
@@ -250,15 +265,22 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
     }
     if (self.header) {
         CGFloat headerHeight = MAX(26, ceil(28 * scale));
-        self.header.frame = NSMakeRect(0,0,MIN(width,ceil(self.header.fittingSize.width)+8),headerHeight);
+        CGFloat indent = [self.descriptor[@"nested"] boolValue] ? 30*scale : 0;
+        if (self.activityIcon) {
+            headerHeight = ceil(42 * scale);
+            self.activityIcon.frame = NSMakeRect(indent,12*scale,18*scale,18*scale);
+            indent += 29*scale;
+        }
+        self.header.frame = NSMakeRect(indent,0,MAX(0,MIN(width-indent,ceil(self.header.fittingSize.width)+8)),headerHeight);
         y = headerHeight + 1;
     }
     if (self.text) {
         CGFloat pad=user?MIN(width*.32,20*scale):10;
         CGFloat vertical=user?round(13*scale):8;
-        CGFloat w=MAX(1,width-pad*2);
+        CGFloat inset=[self.descriptor[@"nested"] boolValue] ? 49*scale : 0;
+        CGFloat w=MAX(1,width-pad*2-inset);
         if (user && _media) w=MIN(w,ceil(_text.textStorage.size.width)+2);
-        CGFloat x=user?width-pad-w:pad;
+        CGFloat x=user?width-pad-w:pad+inset;
         self.text.frame = NSMakeRect(x, y+vertical, w, 1);
         NSLayoutManager *manager = self.text.layoutManager;
         [manager ensureLayoutForTextContainer:self.text.textContainer];
@@ -287,8 +309,10 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
         [bubble setFill];
         CGFloat radius=MIN(29,NSHeight(_bubble)/2);
         [[NSBezierPath bezierPathWithRoundedRect:_bubble xRadius:radius yRadius:radius] fill];
-    } else if ([self.descriptor[@"kind"] isEqual:@"diff"] ||
-               [self.descriptor[@"kind"] isEqual:@"action"]) {
+    } else if ([self.descriptor[@"nested"] boolValue]) {
+        [NSColor.separatorColor setFill];
+        NSRectFill(NSMakeRect(round(9*[self.descriptor[@"scale"] doubleValue]),0,1,NSHeight(self.bounds)));
+    } else if ([self.descriptor[@"kind"] isEqual:@"diff"]) {
         [NSColor.separatorColor setStroke];
         NSBezierPath *line = [NSBezierPath bezierPath];
         [line moveToPoint:NSMakePoint(0, .5)];
@@ -335,16 +359,32 @@ static NSString *plyTLInput(NSArray *content, NSMutableArray *attachments) {
 }
 static NSString *plyTLActionTitle(NSDictionary *item, NSString *cwd) {
     NSString *type = plyTLString(item[@"type"]);
-    if ([type isEqual:@"commandExecution"]) return [@"Run  " stringByAppendingString:plyTLString(item[@"command"])];
+    BOOL live = [item[@"status"] isEqual:@"inProgress"];
+    if ([type isEqual:@"commandExecution"]) {
+        NSString *command = plyTLString(item[@"command"]);
+        for (NSString *prefix in @[@"/bin/zsh -lc '",@"/bin/bash -lc '",@"/bin/sh -c '", @"zsh -lc '", @"bash -lc '"]) {
+            if (command.length > prefix.length && [command hasPrefix:prefix] && [command hasSuffix:@"'"]) {
+                command = [command substringWithRange:NSMakeRange(prefix.length,command.length-prefix.length-1)];
+                break;
+            }
+        }
+        return [(live ? @"Running " : @"Ran ") stringByAppendingString:command];
+    }
     if ([type isEqual:@"mcpToolCall"] || [type isEqual:@"dynamicToolCall"]) {
+        NSString *title = plyTLString(plyTLDict(item[@"arguments"])[@"title"]);
+        if (title.length) return title;
         NSString *server = plyTLString(item[@"server"]), *tool = plyTLString(item[@"tool"]);
         return server.length ? [NSString stringWithFormat:@"%@ · %@", server, tool] : tool;
     }
-    if ([type isEqual:@"webSearch"]) return [@"Search  " stringByAppendingString:plyTLString(item[@"query"])];
+    if ([type isEqual:@"webSearch"]) return [(live ? @"Searching the web for " : @"Searched the web for ") stringByAppendingString:plyTLString(item[@"query"])];
     if ([type isEqual:@"imageView"]) return [@"View  " stringByAppendingString:plyTLShortPath(plyTLString(item[@"path"]), cwd)];
     if ([type isEqual:@"imageGeneration"]) return @"Generate image";
     if ([type isEqual:@"sleep"]) return @"Wait";
-    if ([type isEqual:@"reasoning"]) return @"Reasoning";
+    if ([type isEqual:@"reasoning"]) {
+        NSString *summary = [plyTLArray(item[@"summary"]) componentsJoinedByString:@"\n"];
+        return [[summary stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]
+            stringByReplacingOccurrencesOfString:@"**" withString:@""];
+    }
     if ([type isEqual:@"plan"]) return @"Plan";
     if ([type isEqual:@"contextCompaction"]) return @"Compact conversation";
     if ([type isEqual:@"enteredReviewMode"] || [type isEqual:@"exitedReviewMode"]) return @"Review";
@@ -575,7 +615,7 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
         CGFloat x = user ? (width + contentWidth) / 2 - w : (width - contentWidth) / 2;
         CGFloat h = [row placeAtWidth:w];
         row.frame = NSMakeRect(x, y, w, h);
-        y += h + (user ? 30 : ([row.descriptor[@"kind"] isEqual:@"action"]?5:12));
+        y += h + (user ? 30 : (row.descriptor[@"symbol"] ? 0 : 12));
     }
     _document.frame = NSMakeRect(0, 0, width, MAX(size.height, y + 8));
     if (_following) [self scrollToY:NSHeight(_document.bounds)];
@@ -638,21 +678,38 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
                  cwd:(NSString *)cwd to:(NSMutableArray *)list {
     if (!group.count) return;
     NSString *gid = [@"group:" stringByAppendingString:key];
-    BOOL open = [self expanded:gid fallback:YES];
-    NSString *title=active?@"Working":(group.count==1?plyTLActionTitle(group.firstObject,cwd):[NSString stringWithFormat:@"%lu actions",(unsigned long)group.count]);
-    if (group.count>1) [self addDescriptor:list key:gid kind:@"fold" title:title body:nil expanded:open extra:nil];
-    if (!open) return;
+    NSDictionary *first = group.firstObject;
+    BOOL nested = group.count > 1;
+    BOOL summary = [first[@"type"] isEqual:@"reasoning"];
+    if (nested) {
+        BOOL open = [self expanded:gid fallback:YES];
+        NSString *title = summary ? plyTLActionTitle(first,cwd) :
+            ([first[@"type"] isEqual:@"commandExecution"] ? (active ? @"Running commands" : @"Command history") :
+             (active ? @"Using tools" : @"Tool activity"));
+        [self addDescriptor:list key:gid kind:@"fold" title:[title componentsSeparatedByString:@"\n"].firstObject
+                       body:nil expanded:open extra:@{@"symbol":@"display"}];
+        if (!open) return;
+    }
     for (NSDictionary *item in group) {
+        NSString *type = plyTLString(item[@"type"]);
         NSString *idKey = [@"action:" stringByAppendingString:plyTLString(item[@"_timelineId"])];
         NSString *body = plyTLActionBody(item);
-        BOOL inProgress = [plyTLString(item[@"status"]) isEqual:@"inProgress"];
-        BOOL detail = [self expanded:idKey fallback:inProgress && body.length > 0];
         NSString *title = plyTLActionTitle(item, cwd);
+        if (nested && summary && item == first) {
+            NSRange newline = [title rangeOfString:@"\n"];
+            if (newline.location == NSNotFound) continue;
+            title = [[title substringFromIndex:NSMaxRange(newline)] stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+            if (!title.length) continue;
+        }
+        BOOL detail = body.length && [self expanded:idKey fallback:NO];
         NSString *status = plyTLString(item[@"status"]);
         if ([status isEqual:@"failed"] || [status isEqual:@"declined"])
             title = [title stringByAppendingFormat:@" · %@", status];
-        [self addDescriptor:list key:idKey kind:@"action" title:title body:detail ? body : @""
-                   expanded:detail extra:nil];
+        NSString *symbol = @{@"commandExecution":@"terminal", @"webSearch":@"magnifyingglass",
+            @"imageView":@"photo", @"imageGeneration":@"photo", @"plan":@"checklist"}[type] ?: @"display";
+        [self addDescriptor:list key:idKey kind:@"action" title:[title componentsSeparatedByString:@"\n"].firstObject
+                   body:detail ? body : @"" expanded:detail
+                   extra:@{@"symbol":symbol,@"nested":@(nested),@"leaf":@(!body.length)}];
     }
 }
 - (void)appendDiff:(NSString *)diff path:(NSString *)path key:(NSString *)key to:(NSMutableArray *)list {
@@ -725,6 +782,7 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
             index++;
             NSString *key = [NSString stringWithFormat:@"%@/%@", turnID, itemID];
             NSString *type = plyTLString(raw[@"type"]);
+            if ([type isEqual:@"reasoning"] && !plyTLActionTitle(raw,cwd).length) continue;
             if ([type isEqual:@"imageGeneration"]) {
                 NSString *result=plyTLString(raw[@"result"]);
                 NSString *path=plyTLString(raw[@"savedPath"]);
@@ -819,7 +877,7 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
     }
     if ([_model[@"running"] boolValue] && ![_model[@"requests"] count] &&
         (!list.count || [list.lastObject[@"kind"] isEqual:@"user"])) {
-        [self addDescriptor:list key:@"thinking" kind:@"pending" title:@"Thinking…" body:nil expanded:NO extra:nil];
+        [self addDescriptor:list key:@"thinking" kind:@"pending" title:@"Thinking" body:nil expanded:NO extra:nil];
     }
     NSMutableDictionary *next = [NSMutableDictionary new];
     NSMutableArray *order = [NSMutableArray new];

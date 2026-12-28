@@ -335,6 +335,18 @@ bool ply_agent_probe(int pane,int code) {
         return rich && codeBlock && bubble;
     }
     if(code<10 || code>19 || !c.editor.editable)return false;
+    if(code==10) {
+        [c effortMenu:c.modelButton];
+        if(!c.effortPopover.shown || c.effortLevels.count!=4) return false;
+        [c adjustEffort:c.persistentButton];
+        if(![c.effortLabel.stringValue isEqual:@"Persistent"]) return false;
+        [c adjustEffort:c.resetEffort];
+        if(![c.effortLabel.stringValue isEqual:@"Medium"]) return false;
+        c.effortSlider.integerValue=2;
+        [c adjustEffort:c.effortSlider];
+        [c.effortPopover close];
+        if(![c.modelButton.suffix isEqual:@"High"]) return false;
+    }
     NSString *text=@[@"approve",@"question",@"hold",@"next",@"steer",@"child",@"Saved draft",@"disconnect",@"after",@"Show a Rust example"][code-10];
     [c.editor setSelectedRange:NSMakeRange(0,c.editor.string.length)];
     [c.editor insertText:text replacementRange:c.editor.selectedRange];
