@@ -30,6 +30,15 @@ fn main() {
     println!("cargo:rustc-link-lib=z");
     println!("cargo:rustc-link-search=native={}", kit.display());
     println!("cargo:rustc-link-lib=static=plyghostty");
+    for file in [
+        "agent",
+        "agent_history",
+        "agent_composer",
+        "agent_approval",
+        "agent_timeline",
+    ] {
+        println!("cargo:rerun-if-changed=src/{file}.m");
+    }
     println!("cargo:rerun-if-changed=src/surfaces.m");
     println!("cargo:rustc-link-lib=framework=MetalKit");
     println!("cargo:rustc-link-lib=framework=Metal");

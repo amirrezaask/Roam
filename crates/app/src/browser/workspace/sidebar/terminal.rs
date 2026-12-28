@@ -25,7 +25,10 @@ impl Window {
                     }
                 }
             }
-            128..=130 if matches!(self.ws.panes.get(&id), Some(Pane::Terminal(_))) => {
+            128..=130
+                if matches!(self.ws.panes.get(&id), Some(Pane::Terminal(_)))
+                    || (code == 130 && self.engine.agent_busy(id)) =>
+            {
                 if self.ws.floating.contains(&id) {
                     self.input(
                         Input {

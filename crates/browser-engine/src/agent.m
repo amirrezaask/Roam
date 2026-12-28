@@ -1,0 +1,296 @@
+// The canvas owns the view. Only immutable event copies cross the Rune poll boundary.
+#import <UserNotifications/UserNotifications.h>
+#include "agent_history.m"
+#include "agent_timeline.m"
+#include "agent_approval.m"
+#include "agent_composer.m"
+
+@interface PlyAgent : NSView
+@property int pane;
+@property CGFloat fontScale;
+@property(copy) NSDictionary *model;
+@property PlyAgentComposer *composer;
+@property PlyAgentTimeline *timeline;
+@property PlyAgentApproval *approval;
+@property PlyAgentHistory *history;
+@property NSTextField *titleField,*status,*notice;
+@property NSButton *more,*recover,*dismiss;
+@property NSBox *divider;
+- (void)apply:(NSDictionary *)model;
+- (void)route:(NSDictionary *)event;
+@end
+static NSMapTable<NSNumber *,PlyAgent *> *agentViews;
+static NSMutableArray<NSDictionary *> *agentEvents;
+static NSString *const agentCLI = @"PlyAgentExecutable";
+static NSString *const agentNotifications = @"PlyAgentNotifications";
+
+static NSButton *agentButton(NSString *name,NSString *tip,id target, SEL action) {
+    NSButton *button=[NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:name accessibilityDescription:tip] target:target action:action];
+    button.bordered=NO;
+    button.bezelStyle=NSBezelStyleToolbar;
+    button.showsBorderOnlyWhileMouseInside=YES;
+    button.accessibilityLabel=button.toolTip=tip;
+    return button;
+}
+@implementation PlyAgent
+- (BOOL)isFlipped { return YES; }
+- (instancetype)initWithFrame:(NSRect)frame {
+    if (!(self=[super initWithFrame:frame])) return nil;
+    self.wantsLayer=YES;
+    _fontScale=1;
+    _composer=[[PlyAgentComposer alloc] initWithFrame:NSZeroRect];
+    _timeline=[[PlyAgentTimeline alloc] initWithFrame:NSZeroRect];
+    _approval=[[PlyAgentApproval alloc] initWithFrame:NSZeroRect];
+    _history=[PlyAgentHistory new];
+    __weak PlyAgent *weak=self;
+    void (^submit)(NSDictionary *)=^(NSDictionary *event){ [weak route:event]; };
+    _history.submit=_composer.submit=_timeline.submit=_approval.submit=submit;
+    _approval.relayout=_composer.relayout=^{ [weak setNeedsLayout:YES]; };
+    _titleField=[NSTextField labelWithString:@"New conversation"];
+    _titleField.font=[NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
+    _titleField.lineBreakMode=NSLineBreakByTruncatingTail;
+    _status=[NSTextField labelWithString:@"Connecting…"];
+    _status.font=[NSFont systemFontOfSize:11 weight:NSFontWeightMedium];
+    _status.textColor=NSColor.secondaryLabelColor;
+    _more=agentButton(@"ellipsis.circle",@"Agent Options",self,@selector(options:));
+    _divider=[NSBox new];_divider.boxType=NSBoxSeparator;
+    _notice=[NSTextField labelWithString:@""];
+    _notice.lineBreakMode=NSLineBreakByTruncatingTail;
+    _notice.font=[NSFont systemFontOfSize:12];
+    _recover=[NSButton buttonWithTitle:@"" target:self action:@selector(resolve:)];
+    _recover.bezelStyle=NSBezelStyleAccessoryBarAction;
+    _dismiss=agentButton(@"xmark",@"Dismiss",self,@selector(dismiss:));
+    _notice.hidden=_recover.hidden=_dismiss.hidden=YES;
+    for(NSView *v in @[_titleField,_status,_more,_divider,_timeline,_approval,_composer,_notice,_recover,_dismiss])
+        [self addSubview:v];
+    return self;
+}
+- (void)drawRect:(NSRect)r {
+    [NSColor.textBackgroundColor setFill]; NSRectFill(r);
+}
+- (void)layout {
+    [super layout];
+    CGFloat w=NSWidth(self.bounds),h=NSHeight(self.bounds);
+    CGFloat margin=MAX(0,floor((w-820)/2)),width=MAX(1,w-2*margin);
+    CGFloat inset= paneZoom && self.window==root().window ? 54 : 6;
+    CGFloat right=MAX(0,w-inset-28);
+    _more.frame=NSMakeRect(right,7,28,28);
+    _status.hidden=right<245;
+    _status.frame=NSMakeRect(MAX(0,right-96),14,92,16);
+    _status.alignment=NSTextAlignmentRight;
+    _titleField.frame=NSMakeRect(16,12,MAX(1,right-20-(_status.hidden?0:100)),19);
+    _divider.frame=NSMakeRect(0,41,w,1);
+    [_composer setFrameSize:NSMakeSize(width,NSHeight(_composer.frame))];
+    [_approval setFrameSize:NSMakeSize(width,NSHeight(_approval.frame))];
+    CGFloat banner=_notice.hidden?0:34;
+    CGFloat remaining=MAX(0,h-42-banner);
+    CGFloat composer=MIN(remaining,[_composer preferredHeight]);
+    CGFloat approval=MIN(MAX(0,remaining-composer),[_approval preferredHeight]);
+    if (approval<80 && [_approval preferredHeight]>0 && remaining>120) {
+        approval=MIN(remaining*0.55,[_approval preferredHeight]);
+        composer=MIN(composer,remaining-approval);
+    }
+    CGFloat y=h-composer;
+    _composer.frame=NSMakeRect(margin,y,width,composer);
+    y-=approval;
+    _approval.frame=NSMakeRect(margin,y,width,approval);
+    y-=banner;
+    if (banner) {
+        CGFloat bw=_recover.hidden?0:MIN(width/2,MAX(64,_recover.fittingSize.width+8));
+        CGFloat end=margin+width-(_dismiss.hidden?12:38);
+        _dismiss.frame=NSMakeRect(margin+width-34,y+4,26,26);
+        _recover.frame=NSMakeRect(end-bw,y+4,bw,26);
+        _notice.frame=NSMakeRect(margin+14,y+8,MAX(1,end-bw-margin-20),18);
+    }
+    _timeline.frame=NSMakeRect(margin,42,width,MAX(0,y-42));
+}
+- (void)apply:(NSDictionary *)model {
+    _model=model;
+    _titleField.stringValue=[model[@"title"] length]?model[@"title"]:@"New conversation";
+    _titleField.toolTip=_titleField.stringValue;
+    _status.stringValue=[model[@"connected"] boolValue]?model[@"state"]:@"Offline";
+    _status.textColor=[model[@"requests"] count]?NSColor.systemOrangeColor:NSColor.secondaryLabelColor;
+    NSString *msg=model[@"error"], *label=nil,*action=nil;
+    if (![model[@"connected"] boolValue] || (![model[@"ready"] boolValue] && ![model[@"signedOut"] boolValue])) {
+        if (msg.length) {action=@"retry";label=@"Reconnect";}
+        else msg=[model[@"connected"] boolValue]?@"Opening conversation…":@"Starting Codex…";
+    } else if ([model[@"signedOut"] boolValue]) {
+        msg=@"Sign in with your Codex account.";label=@"Sign In";action=@"login";
+    } else if ([model[@"uncertain"] boolValue]) {
+        msg=@"Delivery unconfirmed. Check the conversation before resending.";label=@"Restore Draft";action=@"restore";
+    } else if (!msg.length && [model[@"paused"] boolValue] && [model[@"queue"] count] && ![model[@"running"] boolValue]) {
+        msg=@"Queue paused";label=@"Resume Queue";action=@"runQueue";
+    }
+    _notice.stringValue=_notice.toolTip=msg?:@"";
+    _notice.hidden=!msg.length;_recover.hidden=!action;
+    _recover.identifier=action;_recover.title=label?:@"";
+    _dismiss.hidden=!msg.length || (action && ![action isEqual:@"restore"]);
+    _dismiss.toolTip=[action isEqual:@"restore"]?@"Discard unconfirmed draft":@"Dismiss";
+    [_history apply:model];
+    [_approval apply:model];
+    [_composer apply:model];
+    NSMutableDictionary *display=[model mutableCopy];display[@"fontScale"]=@(_fontScale);
+    [_timeline apply:display];
+    self.needsLayout=YES;
+}
+- (void)resolve:(NSButton *)sender { if(sender.identifier)[self route:@{@"action":sender.identifier}]; }
+- (void)dismiss:(id)sender { [self route:@{@"action":[_model[@"uncertain"] boolValue]?@"discard":@"dismiss"}]; }
+- (void)route:(NSDictionary *)event {
+    NSString *action=event[@"action"];
+    if ([action isEqual:@"directory"]) { [self directory:nil]; return; }
+    if ([action isEqual:@"history"]) [_history showFrom:_more activity:NO];
+    NSMutableDictionary *e=[event mutableCopy];
+    e[@"paneID"]=@(_pane);e[@"key"]=_model[@"key"]?:@"";
+    if ([action isEqual:@"draft"] && [agentEvents.lastObject[@"paneID"] isEqual:@(_pane)] &&
+        [agentEvents.lastObject[@"action"] isEqual:@"draft"]) [agentEvents removeLastObject];
+    [agentEvents addObject:e];
+}
+- (void)directory:(id)sender {
+    if ([_model[@"running"] boolValue]) {NSBeep();return;}
+    NSMenu *m=[NSMenu new];
+    [m addItemWithTitle:@"Choose Folder…" action:@selector(choose:) keyEquivalent:@""].target=self;
+    if ([_model[@"recent"] count]) [m addItem:[NSMenuItem sectionHeaderWithTitle:@"Recent Folders"]];
+    for (NSString *path in _model[@"recent"]) {
+        NSMenuItem *item=[m addItemWithTitle:path.stringByAbbreviatingWithTildeInPath action:@selector(folder:) keyEquivalent:@""];
+        item.target=self;item.representedObject=path;
+        if ([path isEqual:_model[@"cwd"]]) item.state=NSControlStateValueOn;
+    }
+    [m popUpMenuPositioningItem:nil atLocation:NSEvent.mouseLocation inView:nil];
+}
+- (void)folder:(NSMenuItem *)item { [self route:@{@"action":@"cwd",@"path":item.representedObject}]; }
+- (void)choose:(NSMenuItem *)item {
+    BOOL binary=item.tag==1;
+    NSOpenPanel *panel=NSOpenPanel.openPanel;
+    panel.canChooseDirectories=!binary;panel.canChooseFiles=binary;
+    panel.title=binary?@"Choose Codex Executable":@"Working Directory";
+    panel.directoryURL=[NSURL fileURLWithPath:_model[@"cwd"] isDirectory:YES];
+    NSString *key=_model[@"key"];
+    [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse result){
+        if (result!=NSModalResponseOK || ![key isEqual:self.model[@"key"]])return;
+        if (!binary) [self route:@{@"action":@"cwd",@"path":panel.URL.path}];
+        else if ([NSFileManager.defaultManager isExecutableFileAtPath:panel.URL.path]) {
+            [NSUserDefaults.standardUserDefaults setObject:panel.URL.path forKey:agentCLI];
+            [self route:@{@"action":@"retry"}];
+        } else NSBeep();
+    }];
+}
+- (void)automatic:(id)sender {
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:agentCLI];
+    [self route:@{@"action":@"retry"}];
+}
+- (void)notify:(id)sender {
+    NSUserDefaults *d=NSUserDefaults.standardUserDefaults;
+    BOOL enable=![d boolForKey:agentNotifications];
+    [d setBool:enable forKey:agentNotifications];
+    if (enable) [UNUserNotificationCenter.currentNotificationCenter requestAuthorizationWithOptions:UNAuthorizationOptionAlert completionHandler:^(BOOL granted,__unused NSError *error){
+        if(!granted)[d setBool:NO forKey:agentNotifications];
+    }];
+}
+- (void)defaults:(id)sender { [self route:@{@"action":@"defaults"}]; }
+- (void)retry:(id)sender { [self route:@{@"action":@"retry"}]; }
+- (void)options:(id)sender {
+    NSMenu *m=[NSMenu new];
+    [m addItemWithTitle:@"Use Choices for New Conversations" action:@selector(defaults:) keyEquivalent:@""].target=self;
+    NSMenuItem *notice=[m addItemWithTitle:@"Agent Notifications" action:@selector(notify:) keyEquivalent:@""];
+    notice.target=self;notice.state=[NSUserDefaults.standardUserDefaults boolForKey:agentNotifications];
+    [m addItem:NSMenuItem.separatorItem];
+    [m addItem:[NSMenuItem sectionHeaderWithTitle:@"Codex App Server"]];
+    [m addItemWithTitle:@"Reconnect" action:@selector(retry:) keyEquivalent:@""].target=self;
+    NSMenuItem *select=[m addItemWithTitle:@"Choose Executable…" action:@selector(choose:) keyEquivalent:@""];
+    select.target=self;select.tag=1;
+    NSMenuItem *automatic=[m addItemWithTitle:@"Detect Automatically" action:@selector(automatic:) keyEquivalent:@""];
+    automatic.target=self;automatic.state=![NSUserDefaults.standardUserDefaults stringForKey:agentCLI].length;
+    [m popUpMenuPositioningItem:nil atLocation:NSMakePoint(0,NSHeight(_more.bounds)) inView:_more];
+}
+@end
+
+void *ply_agent_create(int pane) {
+    if(!agentViews){agentViews=[NSMapTable strongToWeakObjectsMapTable];agentEvents=[NSMutableArray array];}
+    PlyAgent *agent=[[PlyAgent alloc] initWithFrame:NSMakeRect(0,0,500,500)];
+    agent.pane=pane;
+    [agentViews setObject:agent forKey:@(pane)];
+    [(__bridge NSView *)ply_tile(pane) addSubview:agent];
+    return (__bridge void *)agent;
+}
+const char *ply_agent_executable(void) {
+    NSString *path=NSProcessInfo.processInfo.environment[@"PLY_CODEX_BIN"]?:[NSUserDefaults.standardUserDefaults stringForKey:agentCLI];
+    return (path?:@"").UTF8String;
+}
+const char *ply_agent_event(void) {
+    static NSString *last;
+    NSDictionary *event=agentEvents.firstObject;
+    if(!event)return NULL;
+    [agentEvents removeObjectAtIndex:0];
+    last=[[NSString alloc]initWithData:[NSJSONSerialization dataWithJSONObject:event options:0 error:nil] encoding:NSUTF8StringEncoding];
+    return last.UTF8String;
+}
+void ply_agent_model(void *handle,const unsigned char *bytes,size_t n) {
+    NSData *data=[NSData dataWithBytesNoCopy:(void *)bytes length:n freeWhenDone:NO];
+    NSDictionary *m=[NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if (m) [(__bridge PlyAgent *)handle apply:m];
+}
+void ply_agent_login(const unsigned char *bytes,size_t n){
+    NSURL *url=[NSURL URLWithString:[[NSString alloc]initWithBytes:bytes length:n encoding:NSUTF8StringEncoding]];
+    if ([url.scheme isEqual:@"https"]) [NSWorkspace.sharedWorkspace openURL:url];
+}
+void ply_agent_notify(int pane,const unsigned char *bytes,size_t n) {
+    if (![NSUserDefaults.standardUserDefaults boolForKey:agentNotifications] || (NSApp.active && activePane==pane))return;
+    UNMutableNotificationContent *content=[UNMutableNotificationContent new];
+    content.title=@"Ply · Agent";
+    content.body=[[NSString alloc]initWithBytes:bytes length:n encoding:NSUTF8StringEncoding];
+    [UNUserNotificationCenter.currentNotificationCenter addNotificationRequest:[UNNotificationRequest requestWithIdentifier:NSUUID.UUID.UUIDString content:content trigger:nil] withCompletionHandler:nil];
+}
+void ply_agent_command(int pane,int code) {
+    PlyAgent *view=[agentViews objectForKey:@(pane)];
+    if (code==136) {
+        if(!view)view=agentViews.objectEnumerator.nextObject;
+        [view.history showFrom:view.window==root().window && !view.hiddenOrHasHiddenAncestor?view.more:root() activity:YES];
+    } else if (code==135) [view route:@{@"action":@"history"}];
+    else if (code==134) [view route:@{@"action":@"new"}];
+    else if (code==137) [view route:@{@"action":@"stop"}];
+    else if (code>=77 && code<=79 && view) {
+        view.fontScale=code==79?1:MIN(2,MAX(.75,view.fontScale+(code==77?.1:-.1)));
+        if(view.model)[view apply:view.model];
+    }
+}
+
+// Exercise the native editor and controls only in the isolated loopback fixture.
+bool ply_agent_probe(int pane,int code) {
+    if (!getenv("PLY_CHECK_M11") || !getenv("PLY_CHECK_URL") || !getenv("PLY_FIXTURE_DIR"))return false;
+    const char *binary=getenv("PLY_CODEX_BIN");
+    if (!binary || ![@(binary) hasSuffix:@"/scripts/fixtures/codex"]) return false;
+    PlyAgent *a=[agentViews objectForKey:@(pane)];
+    if(!a || !a.model)return false;
+    PlyAgentComposer *c=a.composer;
+    if(code==0)return ![a.model[@"disabled"] boolValue] && NSHeight(c.frame)>0 && NSHeight(a.timeline.frame)>0;
+    if(code==1)return [a.approval preferredHeight]>0 && [a.model[@"requests"] count]>0;
+    if(code==2)return [c.editor.string isEqual:@"Saved draft"];
+    if(code==3)return [a.model[@"connected"] boolValue]==NO;
+    if(code==4)return [a.model[@"threadId"] isEqual:@"child-1"];
+    if(code==5)return [a.model[@"queue"] count]==1;
+    if(code==6)return [a.model[@"threadId"] isEqual:@"test-1"];
+    if(code==7)return [a.model[@"turns"] count]>=2;
+    if(code==8)return [a.model[@"queue"] count]==0 && ![a.model[@"running"] boolValue];
+    if(code==9)return [a.model[@"state"] isEqual:@"Working"];
+    if(code==20 || code==21) {
+        NSDictionary *q=[a.model[@"requests"] firstObject];
+        if(!q)return false;
+        NSDictionary *result=code==20?@{@"decision":@"accept"}:@{@"answers":@{@"choice":@{@"answers":@[@"First"]}}};
+        [a route:@{@"action":@"answer",@"id":q[@"id"],@"result":result}];return true;
+    }
+    if(code==22){[a route:@{@"action":@"open",@"threadId":@"child-1"}];return true;}
+    if(code==23){[a route:@{@"action":@"resume",@"threadId":@"test-1"}];return true;}
+    if(code==24){[a route:@{@"action":@"retry"}];return true;}
+    if(code==25){[a route:@{@"action":@"cwd",@"path":@"/private/tmp"}];return true;}
+    if(code==26)return [a.model[@"cwd"] isEqual:@"/private/tmp"];
+    if(code<10 || code>18 || !c.editor.editable)return false;
+    NSString *text=@[@"approve",@"question",@"hold",@"next",@"steer",@"child",@"Saved draft",@"disconnect",@"after"][code-10];
+    [c.editor setSelectedRange:NSMakeRange(0,c.editor.string.length)];
+    [c.editor insertText:text replacementRange:c.editor.selectedRange];
+    if(code!=16) {
+        if(!c.sendButton.enabled)return false;
+        if(code==14)[NSApp sendAction:c.sendButton.action to:c from:c];
+        else [c.sendButton performClick:nil];
+    }
+    return true;
+}

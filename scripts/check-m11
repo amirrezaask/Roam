@@ -1,0 +1,19 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+export PLY_CONFIG_DIR="$work/config" PLY_DATA_DIR="$work/data" PLY_FIXTURE_DIR="$work"
+export PLY_CODEX_BIN="$PWD/scripts/fixtures/codex" PLY_CHECK_M11=1
+scripts/check-m2
+python3 - "$work/requests.jsonl" <<'PY'
+import json,sys,time
+time.sleep(.4)
+rows=[json.loads(line) for line in open(sys.argv[1])]
+starts=[r['params'] for r in rows if r.get('method')=='turn/start']
+assert not any(r['threadId']=='child-1' for r in starts)
+assert sum(r['input'][0]['text']=='disconnect' for r in starts)==1
+assert any(r['input'][0]['text']=='next' for r in starts)
+assert sum(r.get('method')=='turn/interrupt' for r in rows)>=2
+assert any(r.get('method')=='turn/steer' for r in rows)
+PY

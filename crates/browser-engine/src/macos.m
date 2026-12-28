@@ -480,6 +480,7 @@ void ply_float(void *handle, bool floating) {
     }
 }
 #include "terminal.m"
+#include "agent.m"
 void ply_remove(void *handle) {
     ply_terminal_dispose(handle);
     @autoreleasepool {
@@ -674,7 +675,7 @@ void ply_layout(void *handle, const float *r, int flags, int radius, int hint) {
         if (child.hidden && !blank && !arriving)
             animate(child.layer, @"opacity", @0, @1, duration * 0.75);
         child.hidden = blank;
-        if (selected && arriving && ([child isKindOfClass:PlyMetalTest.class] || [child isKindOfClass:PlyTerminal.class]))
+        if (selected && arriving && ([child isKindOfClass:PlyAgent.class] || [child isKindOfClass:PlyMetalTest.class] || [child isKindOfClass:PlyTerminal.class]))
             ply_surface_focus(handle);
         CGFloat inset = header ? 2 : 0;
         NSRect body = NSMakeRect(inset, header ? 31 : 0, MAX(1, w - 2 * inset),
@@ -1127,8 +1128,9 @@ void ply_monitor(void) {
                       PlyTile *tile = [hit isKindOfClass:PlyTile.class] ? (PlyTile *)hit : nil;
                       NSView *body = tile.subviews.firstObject;
                       BOOL terminal = [body isKindOfClass:PlyTerminal.class];
-                      BOOL web = !tile.inspector && !terminal && ![body isKindOfClass:PlyMetalTest.class];
-                      NSMenu *menu = headerMenu(tile ? tile.pane : activePane, web, terminal);
+                      BOOL agent = [body isKindOfClass:PlyAgent.class];
+                      BOOL web = !agent && !tile.inspector && !terminal && ![body isKindOfClass:PlyMetalTest.class];
+                      NSMenu *menu = headerMenu(tile ? tile.pane : activePane, web, terminal, agent);
                       [NSMenu popUpContextMenu:menu withEvent:event forView:view];
                       return nil;
                   }
@@ -1165,6 +1167,25 @@ void ply_monitor(void) {
           for (PlyTile *tile in canvas.subviews)
               if (tile.dragging)
                   return nil;
+      }
+      if ([event.window.firstResponder isKindOfClass:NSTextView.class]) {
+          NSTextView *text=(NSTextView *)event.window.firstResponder;
+          if (text.hasMarkedText) return event;
+          if (mods == NSEventModifierFlagCommand || mods == (NSEventModifierFlagCommand | NSEventModifierFlagShift)) {
+              NSString *letter = event.charactersIgnoringModifiers.lowercaseString;
+              NSString *edit = mods == NSEventModifierFlagCommand
+                  ? @{@"a":@"selectAll:", @"c":@"copy:", @"v":@"paste:", @"x":@"cut:", @"z":@"undo:"}[letter]
+                  : ([letter isEqual:@"z"] ? @"redo:" : nil);
+              if (edit)
+                  for (NSView *ancestor = text; ancestor; ancestor = ancestor.superview)
+                      if ([ancestor isKindOfClass:PlyAgent.class]) {
+                          [NSApp sendAction:NSSelectorFromString(edit) to:nil from:nil];
+                          return nil;
+                      }
+          }
+          if ([(NSView *)text isKindOfClass:PlyComposerTextView.class] &&
+              (event.keyCode==36 || event.keyCode==76 || event.keyCode==48 ||
+               !(mods & (NSEventModifierFlagCommand|NSEventModifierFlagControl)))) return event;
       }
       NSString *key = event.charactersIgnoringModifiers.lowercaseString;
       const NSUInteger cmd = NSEventModifierFlagCommand, shift = NSEventModifierFlagShift,

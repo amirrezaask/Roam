@@ -39,6 +39,12 @@ void *ply_test_surface(int pane) {
     return (__bridge void *)surface;
 }
 void ply_surface_focus(void *handle) {
+    if ([terminal(handle) isKindOfClass:PlyAgent.class]) {
+        PlyAgent *a=(__bridge PlyAgent *)handle;
+        if (![a.window.firstResponder isKindOfClass:NSView.class] || ![(NSView *)a.window.firstResponder isDescendantOf:a])
+            [a.composer focusEditor];
+        return;
+    }
     if ([terminal(handle) isKindOfClass:PlyTerminal.class]) {
         PlyTerminal *t=terminal(handle);
         if (!t.search.currentEditor) [t.window makeFirstResponder:t];
@@ -49,11 +55,13 @@ void ply_surface_focus(void *handle) {
         [surface.window makeFirstResponder:surface.field];
 }
 bool ply_surface_dirty(void *handle) {
+    if ([terminal(handle) isKindOfClass:PlyAgent.class]) return [((__bridge PlyAgent *)handle).model[@"running"] boolValue];
     if ([terminal(handle) isKindOfClass:PlyTerminal.class]) return ply_terminal_busy(handle);
     NSTextField *field = ((__bridge PlyMetalTest *)handle).field;
     return (field.currentEditor.string ?: field.stringValue).length > 0;
 }
 void ply_surface_clear(void *handle) {
+    if ([terminal(handle) isKindOfClass:PlyAgent.class]) return;
     if ([terminal(handle) isKindOfClass:PlyTerminal.class]) return;
     NSTextField *field = ((__bridge PlyMetalTest *)handle).field;
     field.currentEditor.string = @"";
@@ -125,9 +133,12 @@ static void appendPaneActions(NSMenu *menu, int pane) {
         paneItem(menu,pane,code,@(label),icon);
     }
 }
-static NSMenu *headerMenu(int pane, BOOL web, BOOL terminal) {
+static NSMenu *headerMenu(int pane, BOOL web, BOOL terminal, BOOL agent) {
     NSMenu *menu = [NSMenu new];
-    if (web) {
+    if (agent) {
+        paneItem(menu,pane,134,@"New Conversation",@"square.and.pencil");
+        paneItem(menu,pane,135,@"Conversation History",@"clock");
+    } else if (web) {
         paneItem(menu,pane,1,@"Open Location…",@"magnifyingglass");
         paneItem(menu,pane,21,@"Duplicate Pane",@"plus.square.on.square");
         paneItem(menu,pane,5,@"Developer Tools",@"chevron.left.forwardslash.chevron.right");
@@ -143,13 +154,13 @@ void ply_pick_pane(bool test, bool down, float x, float y) {
     menu.anchor = NSMakePoint(x,y);
     menu.minimumWidth = 212;
     [menu addItem:[NSMenuItem sectionHeaderWithTitle:down ? @"Split Down" : @"Split Right"]];
-    for (int i = 0; i < (test ? 3 : 2); ++i) {
-        NSMenuItem *item = [menu addItemWithTitle:@[@"Browser",@"Terminal",@"Metal Test"][i]
-                                            action:@selector(sidebarAction:) keyEquivalent:@[@"b",@"t",@"m"][i]];
+    for (int i = 0; i < (test ? 4 : 3); ++i) {
+        NSMenuItem *item = [menu addItemWithTitle:@[@"Browser",@"Terminal",@"Agent",@"Metal Test"][i]
+                                            action:@selector(sidebarAction:) keyEquivalent:@[@"b",@"t",@"a",@"m"][i]];
         item.keyEquivalentModifierMask = 0;
         item.target = NSApp;
-        item.tag = i == 1 ? 72 : i == 2 ? 71 : 70;
-        item.image = [NSImage imageWithSystemSymbolName:@[@"globe",@"terminal",@"cube"][i]
+        item.tag = i == 1 ? 72 : i == 2 ? 138 : i == 3 ? 71 : 70;
+        item.image = [NSImage imageWithSystemSymbolName:@[@"globe",@"terminal",@"sparkles",@"cube"][i]
                                accessibilityDescription:nil];
     }
     [NSApp performSelector:@selector(showPaneMenu:) withObject:menu afterDelay:0];
@@ -158,7 +169,7 @@ static NSAlert *quitAlert;
 void ply_confirm_quit(void) {
     quitAlert = [NSAlert new];
     quitAlert.messageText = @"Quit Ply?";
-    quitAlert.informativeText = @"Running terminal jobs will stop and unsaved pane contents will be lost.";
+    quitAlert.informativeText = @"Active agent turns and terminal jobs will stop. Codex conversations can be reopened.";
     [quitAlert addButtonWithTitle:@"Quit"];
     [quitAlert addButtonWithTitle:@"Cancel"].keyEquivalent = @"\033";
     [quitAlert beginSheetModalForWindow:root().window completionHandler:^(NSModalResponse result) {

@@ -89,7 +89,17 @@ impl Workspace {
                         .filter(|t| t.group == Some(k))
                         .count()
                         .to_string();
-                    (g.name.clone(), Some(ICONS[g.icon % ICONS.len()]))
+                    let mark = self
+                        .tabs
+                        .iter()
+                        .filter(|t| t.group == Some(k))
+                        .map(|t| self.attention(t))
+                        .find(|m| !m.is_empty())
+                        .unwrap_or_default();
+                    (
+                        format!("{mark}{}", g.name),
+                        Some(ICONS[g.icon % ICONS.len()]),
+                    )
                 }
                 Row::Tab(k) => {
                     let t = &self.tabs[self.index(k).unwrap()];

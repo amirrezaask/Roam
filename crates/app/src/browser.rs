@@ -55,6 +55,7 @@ enum PaneKind {
     Browser,
     Inspector,
     Terminal,
+    Agent,
     Metal,
 }
 
@@ -130,6 +131,7 @@ fn poll(s: &mut Window, _: f64, tx: &mut Tx) -> bool {
     s.engine.pump();
     let mut dirty = s.preferences();
     dirty |= s.update_pages(tx);
+    dirty |= s.update_agents(tx);
     if s.last_tick.elapsed() >= Duration::from_millis(300) {
         s.lifecycle(std::time::Instant::now());
         s.local_tick(s.ws.prefs.startup.restore, false);

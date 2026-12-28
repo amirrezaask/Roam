@@ -245,7 +245,28 @@ impl Workspace {
     fn group(&self, id: Id) -> Option<&Group> {
         self.side.groups.iter().find(|g| g.id == id)
     }
+    fn attention(&self, t: &Tab) -> &'static str {
+        let mut mark = "";
+        for id in t.ids() {
+            if let Some(Pane::Agent { state, .. }) = self.panes.get(&id) {
+                match state.as_str() {
+                    "Needs input" | "Attention" => return "◆ ",
+                    "Working" | "Stopping" | "Opening" => mark = "● ",
+                    _ => {}
+                }
+            }
+        }
+        mark
+    }
     fn label(&self, t: &Tab) -> String {
+        let mark = self.attention(t);
+        if mark.is_empty() {
+            self.tab_title(t)
+        } else {
+            format!("{mark}{}", self.tab_title(t))
+        }
+    }
+    fn tab_title(&self, t: &Tab) -> String {
         if !t.name.is_empty() {
             return t.name.clone();
         }

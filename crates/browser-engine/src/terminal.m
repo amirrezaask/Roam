@@ -298,6 +298,7 @@ static ghostty_input_mods_e terminalMods(NSEvent *e) {
         [menu addItem:NSMenuItem.separatorItem];
         paneItem(menu,_pane,111,@"Find in Terminal…",@"magnifyingglass");
         paneItem(menu,_pane,112,@"Clear Terminal",@"eraser");
+        paneItem(menu,_pane,133,@"Open Agent Here",@"sparkles");
         NSMenuItem *shell = [menu addItemWithTitle:@"Shell" action:nil keyEquivalent:@""];
         shell.submenu = [self directoryMenu];
         appendPaneActions(menu,_pane);
@@ -674,8 +675,8 @@ void ply_terminal_action(void *p,int code,const char *query) {
 }
 void ply_confirm_job(int pane,bool tab) {
     NSAlert *alert=[NSAlert new];
-    alert.messageText=tab ? @"Close this tab and stop its jobs?" : @"Stop the running job?";
-    alert.informativeText=@"Closing will terminate the foreground process.";
+    alert.messageText=tab ? @"Close this tab and stop its jobs?" : @"Stop the running task?";
+    alert.informativeText=@"Closing stops active agent turns and foreground jobs.";
     [alert addButtonWithTitle:@"Cancel"];
     [alert addButtonWithTitle:@"Stop and Close"];
     [alert beginSheetModalForWindow:root().window completionHandler:^(NSModalResponse result){

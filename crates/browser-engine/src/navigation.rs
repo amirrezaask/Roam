@@ -109,6 +109,7 @@ unsafe extern "C" {
     fn ply_link_modifier() -> i32;
     fn ply_check_close();
     fn ply_check_tab_close() -> bool;
+    fn ply_agent_command(id: i32, code: i32);
     fn ply_check_restore() -> bool;
     fn ply_check_hover() -> bool;
     fn ply_check_aux_close() -> bool;
@@ -650,7 +651,10 @@ impl Engine {
             79 => ZoomCommand::RESET,
             _ => return,
         };
-        if let Some(host) = self.page(id).and_then(|page| page.browser.host()) {
+        if self.agents.has(id) {
+            // SAFETY: active pane ID resolved on the AppKit thread.
+            unsafe { ply_agent_command(id as i32, code) }
+        } else if let Some(host) = self.page(id).and_then(|page| page.browser.host()) {
             host.zoom(command);
         } else {
             self.terminal_action(id, code, "");
@@ -665,6 +669,9 @@ impl Engine {
         }
     }
     pub fn job_running(&self, id: usize) -> bool {
+        if self.agent_busy(id) {
+            return true;
+        }
         // SAFETY: the view is registered on the UI thread.
         self.surfaces
             .get(&id)
@@ -701,6 +708,9 @@ impl Engine {
         }
     }
     pub fn needs_quit_confirmation(&self) -> bool {
+        if self.agent_count() > 0 {
+            return true;
+        }
         // SAFETY: all registered views remain attached on the UI thread.
         self.surfaces
             .values()
@@ -727,6 +737,7 @@ impl Engine {
             .or_else(|| Some(page.browser.host()?.window_handle()))
     }
     pub fn close_pane(&mut self, id: usize) {
+        self.agents.close(id);
         if let Some(view) = self.surfaces.remove(&id) {
             // SAFETY: remove the tile once, after invalidating the borrowed handle.
             unsafe { ply_remove(view.as_ptr()) }

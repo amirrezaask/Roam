@@ -1,0 +1,377 @@
+#!/usr/bin/env python3
+"""Offline JSONL Codex app-server fixture. State is confined to PLY_FIXTURE_DIR."""
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import time
+
+if "--version" in sys.argv[1:]:
+    print("codex-cli 0.0.0-fixture")
+    sys.exit(0)
+
+root_value = os.environ.get("PLY_FIXTURE_DIR")
+if not root_value:
+    sys.exit("PLY_FIXTURE_DIR must name an existing temporary directory")
+root = Path(root_value).resolve()
+temporary_roots = [Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve()]
+if not root.is_dir() or not any(root != base and root.is_relative_to(base) for base in temporary_roots):
+    sys.exit("PLY_FIXTURE_DIR must be an existing directory inside a temporary directory")
+
+
+def open_local(name, flags):
+    return os.fdopen(os.open(root / name, flags | getattr(os, "O_NOFOLLOW", 0), 0o600),
+                     "r" if flags == os.O_RDONLY else "w")
+
+
+try:
+    with open_local("state.json", os.O_RDONLY) as source:
+        state = json.load(source)
+except FileNotFoundError:
+    state = {"threads": {}, "threadCounter": 0, "itemCounter": 0, "turnCounter": 0, "requestCounter": 0}
+
+pending = {}
+MODEL = "fixture-model"
+
+
+def save():
+    # The temporary file is also confined to the fixture directory.
+    with open_local("state.json.tmp", os.O_WRONLY | os.O_CREAT | os.O_TRUNC) as output:
+        json.dump(state, output, separators=(",", ":"))
+    os.replace(root / "state.json.tmp", root / "state.json")
+
+
+def send(message):
+    print(json.dumps(message, separators=(",", ":")), flush=True)
+
+
+def notify(method, params):
+    send({"method": method, "params": params})
+
+
+def identifier(kind):
+    key = kind + "Counter"
+    state[key] += 1
+    return f"{kind}-{state[key]}"
+
+
+def timestamp():
+    return int(time.time())
+
+
+def thread_record(thread_id, cwd, parent=None):
+    now = timestamp()
+    return {
+        "id": thread_id, "sessionId": parent or thread_id, "forkedFromId": None,
+        "parentThreadId": parent, "preview": "", "ephemeral": False, "section": None,
+        "sectionEnteredAt": None, "projectId": None, "historyMode": "legacy",
+        "modelProvider": "openai", "model": MODEL, "reasoningEffort": "medium",
+        "createdAt": now, "updatedAt": now, "recencyAt": now, "status": {"type": "idle"},
+        "path": None, "cwd": cwd, "cliVersion": "0.0.0-fixture", "originator": "fixture",
+        "source": "appServer" if not parent else {"subAgent": {"thread_spawn": {
+            "parent_thread_id": parent, "depth": 1, "agent_path": None,
+            "agent_nickname": None, "agent_role": None}}},
+        "threadSource": None, "agentNickname": None, "agentRole": None, "gitInfo": None,
+        "name": None, "turns": [],
+    }
+
+
+def thread_view(thread, include=False):
+    return {**thread, "turns": thread["turns"] if include else []}
+
+
+def turn_context(thread, turn):
+    return {"threadId": thread["id"], "turnId": turn["id"]}
+
+
+def item_event(method, thread, turn, item):
+    field = "startedAtMs" if method == "item/started" else "completedAtMs"
+    notify(method, {**turn_context(thread, turn), "item": item, field: int(time.time() * 1000)})
+
+
+def add_item(thread, turn, item):
+    turn["items"].append(item)
+    item_event("item/started", thread, turn, item)
+    item_event("item/completed", thread, turn, item)
+
+
+def user_item(thread, turn, inputs, client_id=None):
+    add_item(thread, turn, {"type": "userMessage", "id": identifier("item"),
+                            "clientId": client_id, "content": inputs})
+
+
+def agent_start(thread, turn):
+    item = {"type": "agentMessage", "id": identifier("item"), "text": "", "phase": None,
+            "moderation": None, "memoryCitation": None, "delivery": None,
+            "questions": None, "fileEnvironment": None}
+    turn["items"].append(item)
+    item_event("item/started", thread, turn, item)
+    return item
+
+
+def agent_delta(thread, turn, item, value):
+    item["text"] += value
+    notify("item/agentMessage/delta", {**turn_context(thread, turn), "itemId": item["id"], "delta": value})
+
+
+def agent_complete(thread, turn, item):
+    item_event("item/completed", thread, turn, item)
+
+
+def say(thread, turn, value):
+    item = agent_start(thread, turn)
+    agent_delta(thread, turn, item, value)
+    agent_complete(thread, turn, item)
+
+
+def finish(thread, turn, status="completed"):
+    turn.update(status=status, completedAt=timestamp(),
+                durationMs=max(0, (timestamp() - turn["startedAt"]) * 1000))
+    thread["status"] = {"type": "idle"}
+    thread["updatedAt"] = thread["recencyAt"] = timestamp()
+    save()
+    notify("turn/completed", {"threadId": thread["id"], "turn": turn})
+
+
+def server_request(method, params, context):
+    state["requestCounter"] += 1
+    request_id = state["requestCounter"]
+    pending[request_id] = context
+    save()
+    send({"id": request_id, "method": method, "params": params})
+
+
+def text_input(inputs):
+    return "\n".join(part.get("text", "") for part in inputs if part.get("type") == "text")
+
+
+def current(thread):
+    return next((t for t in reversed(thread["turns"]) if t["status"] == "inProgress"), None)
+
+
+def reply(request_id, result):
+    send({"id": request_id, "result": result})
+
+
+def error(request_id, message, code=-32602):
+    send({"id": request_id, "error": {"code": code, "message": message}})
+
+
+def metadata(thread):
+    return {"thread": thread_view(thread, True), "model": thread["model"],
+            "modelProvider": "openai", "serviceTier": None, "disabledPluginIds": [],
+            "cwd": thread["cwd"], "instructionSources": [], "approvalPolicy": "on-request",
+            "approvalsReviewer": "user", "sandbox": {"type": "readOnly", "networkAccess": False},
+            "reasoningEffort": "medium"}
+
+
+def handle_response(message):
+    entry = pending.pop(message.get("id"), None)
+    if entry is None:
+        return
+    thread, turn, item, kind = entry
+    notify("serverRequest/resolved", {"threadId": thread["id"], "requestId": message["id"]})
+    if kind == "approval":
+        decision = message.get("result", {}).get("decision")
+        accepted = decision in ("accept", "acceptForSession") or isinstance(decision, dict)
+        item.update(status="completed" if accepted else "declined",
+                    exitCode=0 if accepted else None,
+                    aggregatedOutput="Fixture command approved" if accepted else None,
+                    durationMs=0)
+        item_event("item/completed", thread, turn, item)
+        say(thread, turn, "Approved" if accepted else "Declined")
+    else:
+        say(thread, turn, "Answered" if "result" in message else "Cancelled")
+    finish(thread, turn)
+
+
+def handle(message):
+    method = message.get("method")
+    if method is None:
+        handle_response(message)
+        return
+    request_id = message.get("id")
+    params = message.get("params") or {}
+    if request_id is None:
+        return
+    if method == "initialize":
+        reply(request_id, {"userAgent": "codex-fixture/0.0.0", "codexHome": str(root),
+                           "platformFamily": "unix", "platformOs": "macos"})
+    elif method == "model/list":
+        model = {"id": MODEL, "model": MODEL, "upgrade": None, "upgradeInfo": None,
+                 "availabilityNux": None, "displayName": "Fixture model",
+                 "description": "Offline fixture model", "modelSpecialty": None, "hidden": False,
+                 "supportedReasoningEfforts": [{"reasoningEffort": "medium", "description": "Medium"}],
+                 "defaultReasoningEffort": "medium", "inputModalities": ["text"],
+                 "supportsPersonality": False, "multiAgentVersion": None, "additionalSpeedTiers": [],
+                 "serviceTiers": [], "defaultServiceTier": None, "availableAccessPrograms": None,
+                 "isDefault": True}
+        reply(request_id, {"data": [model], "nextCursor": None})
+    elif method == "account/read":
+        reply(request_id, {"account": {"type": "chatgpt", "email": "fixture@example.invalid",
+                                      "planType": "plus", "workspaceName": None},
+                           "userId": "fixture-user", "requiresOpenaiAuth": False})
+    elif method == "account/rateLimits/read":
+        limits = {"limitId": "codex", "limitName": None, "normalModelSlug": MODEL,
+                  "primary": {"usedPercent": 0, "windowDurationMins": 300, "resetsAt": None},
+                  "secondary": None, "credits": None, "individualLimit": None,
+                  "spendControlReached": None, "planType": "plus", "rateLimitReachedType": None}
+        reply(request_id, {"ordinaryUsageAllowed": True, "rateLimits": limits,
+                           "rateLimitsByLimitId": {"codex": limits}, "rateLimitResetCredits": None,
+                           "accountId": None, "rateLimitUpsell": None})
+    elif method == "skills/list":
+        cwds = params.get("cwds") or ([params["cwd"]] if params.get("cwd") else [])
+        reply(request_id, {"data": [{"cwd": cwd, "skills": [], "errors": []} for cwd in cwds]})
+    elif method == "thread/list":
+        threads = list(state["threads"].values())
+        if not params.get("sourceKinds"):
+            threads = [t for t in threads if t["id"] != "child-1"]
+        if params.get("cwd"):
+            cwds = params["cwd"] if isinstance(params["cwd"], list) else [params["cwd"]]
+            threads = [t for t in threads if t["cwd"] in cwds]
+        if params.get("includedThreadIds") is not None:
+            threads = [t for t in threads if t["id"] in params["includedThreadIds"]]
+        threads = [t for t in threads if t["id"] not in (params.get("excludedThreadIds") or [])]
+        if params.get("searchTerm"):
+            term = params["searchTerm"].lower()
+            threads = [t for t in threads if term in (t["name"] or t["preview"]).lower()]
+        threads.sort(key=lambda t: (t["updatedAt"], t["id"]), reverse=params.get("sortDirection") != "asc")
+        if params.get("limit"):
+            threads = threads[:params["limit"]]
+        reply(request_id, {"data": [thread_view(t) for t in threads],
+                           "nextCursor": None, "backwardsCursor": None})
+    elif method == "thread/start":
+        thread_id = "test-" + str(state["threadCounter"] + 1)
+        state["threadCounter"] += 1
+        thread = thread_record(thread_id, params.get("cwd") or str(root))
+        thread["model"] = params.get("model") or MODEL
+        thread["ephemeral"] = bool(params.get("ephemeral"))
+        state["threads"][thread_id] = thread
+        save()
+        result = metadata(thread)
+        result["thread"] = thread_view(thread)
+        reply(request_id, result)
+        notify("thread/started", {"thread": thread_view(thread)})
+    elif method in ("thread/resume", "thread/read"):
+        thread = state["threads"].get(params.get("threadId"))
+        if thread is None:
+            error(request_id, "Thread not found")
+        elif method == "thread/read":
+            reply(request_id, {"thread": thread_view(thread, bool(params.get("includeTurns")))})
+        else:
+            result = metadata(thread)
+            result.update(collaborationMode=None, turnsBackwardsCursor=None, itemsBackwardsCursor=None,
+                          itemsRevision=None)
+            if params.get("excludeTurns"):
+                result["thread"] = thread_view(thread)
+            reply(request_id, result)
+    elif method == "turn/start":
+        thread = state["threads"].get(params.get("threadId"))
+        if thread is None:
+            error(request_id, "Thread not found")
+            return
+        if current(thread):
+            error(request_id, "Turn already active")
+            return
+        inputs = params.get("input") or []
+        value = text_input(inputs)
+        turn = {"id": identifier("turn"), "clientTurnId": None, "rootTurnId": None,
+                "items": [], "itemsView": "full", "status": "inProgress", "error": None,
+                "startedAt": timestamp(), "completedAt": None, "durationMs": None}
+        thread["turns"].append(turn)
+        thread["status"] = {"type": "active", "activeFlags": []}
+        if not thread["preview"]:
+            thread["preview"] = value
+        save()
+        reply(request_id, {"turn": turn})
+        notify("turn/started", {"threadId": thread["id"], "turn": turn})
+        user_item(thread, turn, inputs, params.get("clientUserMessageId"))
+        if value == "disconnect":
+            save()
+            sys.exit(0)
+        elif value == "hold":
+            item = agent_start(thread, turn)
+            agent_delta(thread, turn, item, "Streaming fixture")
+            save()
+        elif value == "approve":
+            item = {"type": "commandExecution", "id": identifier("item"), "pluginId": None,
+                    "scriptPath": None, "command": "fixture-command", "cwd": thread["cwd"],
+                    "processId": None, "source": "agent", "status": "inProgress",
+                    "commandActions": [], "aggregatedOutput": None, "exitCode": None, "durationMs": None}
+            turn["items"].append(item)
+            item_event("item/started", thread, turn, item)
+            server_request("item/commandExecution/requestApproval",
+                           {**turn_context(thread, turn), "itemId": item["id"], "kind": "command",
+                            "startedAtMs": int(time.time() * 1000), "approvalId": None,
+                            "environmentId": None, "reason": "Fixture approval",
+                            "command": item["command"], "cwd": thread["cwd"], "commandActions": []},
+                           (thread, turn, item, "approval"))
+        elif value == "question":
+            server_request("item/tool/requestUserInput",
+                           {**turn_context(thread, turn), "itemId": identifier("item"),
+                            "questions": [{"id": "choice", "header": "Fixture question",
+                                           "question": "Which option?", "isOther": True,
+                                           "isSecret": False,
+                                           "options": [{"label": "First", "description": "First option"},
+                                                       {"label": "Second", "description": "Second option"}]}],
+                            "isBlocking": True, "autoResolutionMs": None},
+                           (thread, turn, None, "question"))
+        elif value == "child":
+            child = state["threads"].get("child-1")
+            if child is None or child["parentThreadId"] is None:
+                state["threads"]["child-1"] = thread_record("child-1", thread["cwd"], thread["id"])
+            item = {"type": "collabAgentToolCall", "id": identifier("item"), "tool": "spawnAgent",
+                    "status": "completed", "senderThreadId": thread["id"],
+                    "receiverThreadIds": ["child-1"], "prompt": "Fixture child", "model": MODEL,
+                    "reasoningEffort": "medium",
+                    "agentsStates": {"child-1": {"status": "completed", "message": None}}}
+            add_item(thread, turn, item)
+            say(thread, turn, "Child ready")
+            finish(thread, turn)
+        else:
+            say(thread, turn, "Echo " + value)
+            finish(thread, turn)
+    elif method in ("turn/steer", "turn/interrupt"):
+        thread = state["threads"].get(params.get("threadId"))
+        turn = current(thread) if thread else None
+        expected = params.get("expectedTurnId") if method == "turn/steer" else params.get("turnId")
+        if not turn or expected != turn["id"]:
+            error(request_id, "Active turn not found")
+            return
+        if method == "turn/steer":
+            reply(request_id, {"turnId": turn["id"]})
+            user_item(thread, turn, params.get("input") or [], params.get("clientUserMessageId"))
+            for item in turn["items"]:
+                if item["type"] == "agentMessage":
+                    agent_complete(thread, turn, item)
+            say(thread, turn, "Steered")
+            finish(thread, turn)
+        else:
+            reply(request_id, {})
+            for request, entry in list(pending.items()):
+                if entry[0] is thread and entry[1] is turn:
+                    pending.pop(request)
+                    notify("serverRequest/resolved", {"threadId": thread["id"], "requestId": request})
+            finish(thread, turn, "interrupted")
+    else:
+        error(request_id, "Method not found", -32601)
+
+
+# Keep a resumable child available even before the first spawn event.
+if "child-1" not in state["threads"]:
+    state["threads"]["child-1"] = thread_record("child-1", str(root))
+    save()
+
+for line in sys.stdin:
+    if not line.strip():
+        continue
+    with open_local("requests.jsonl", os.O_WRONLY | os.O_CREAT | os.O_APPEND) as log:
+        log.write(line if line.endswith("\n") else line + "\n")
+    try:
+        message = json.loads(line)
+    except ValueError:
+        send({"id": None, "error": {"code": -32700, "message": "Parse error"}})
+        continue
+    if isinstance(message, dict):
+        handle(message)

@@ -51,7 +51,14 @@ opt-level = 1
 
 # Keep the enlarged macOS binary within compact unwind limits.
 [profile.dev.package.ply]
-opt-level = 1
+opt-level = 2
 
 [profile.dev.package.regex-automata]
+opt-level = 2
+
+# Agent protocol serialization adds enough debug code to exceed compact unwind limits.
+[profile.dev.package.serde_json]
+opt-level = 2
+
+[profile.dev.package.regex-syntax]
 opt-level = 2

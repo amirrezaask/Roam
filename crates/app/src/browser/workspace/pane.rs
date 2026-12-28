@@ -5,6 +5,7 @@ pub(super) enum Pane {
     Browser(Box<Navigation>),
     Inspector { source: Id },
     Terminal(String),
+    Agent { title: String, state: String },
     Metal,
 }
 
@@ -16,6 +17,7 @@ impl Pane {
         match self {
             Self::Browser(_) => PaneKind::Browser,
             Self::Inspector { .. } => PaneKind::Inspector,
+            Self::Agent { .. } => PaneKind::Agent,
             Self::Terminal(_) => PaneKind::Terminal,
             Self::Metal => PaneKind::Metal,
         }
@@ -30,6 +32,7 @@ impl Pane {
         match self {
             Self::Browser(_) => "New pane",
             Self::Inspector { .. } => "Developer Tools",
+            Self::Agent { title, .. } => title,
             Self::Terminal(label) => label,
             Self::Metal => "Metal Test",
         }
@@ -57,6 +60,11 @@ impl Window {
             Pane::Terminal(_) => {
                 if !self.engine.open_terminal(id, self.ws.id()) {
                     eprintln!("Could not create Ghostty surface");
+                    return None;
+                }
+            }
+            Pane::Agent { .. } => {
+                if !self.engine.open_agent(id, self.ws.id(), "") {
                     return None;
                 }
             }
@@ -113,6 +121,10 @@ impl Window {
                     r.y + (r.h / 4.).min(60.),
                 );
             }
+        } else if default == "Agent"
+            || (default == "Same type" && self.focused_kind() == PaneKind::Agent)
+        {
+            self.agent_split(down, "", tx);
         } else if default == "Terminal"
             || (default == "Same type" && self.focused_kind() == PaneKind::Terminal)
         {
@@ -133,8 +145,70 @@ impl Window {
         match code {
             70 => self.split(down, "", tx),
             72 => self.insert_pane(Pane::Terminal("Terminal".into()), down, tx),
+            138 => self.agent_split(down, "", tx),
             71 => self.insert_pane(Pane::Metal, down, tx),
             _ => {}
         }
+    }
+}
+
+impl Window {
+    pub(super) fn agent_split(&mut self, down: bool, thread: &str, tx: &mut Tx) {
+        let pane = Pane::Agent {
+            title: "Agent".into(),
+            state: String::new(),
+        };
+        if thread.is_empty() {
+            self.insert_pane(pane, down, tx);
+            return;
+        }
+        let id = self.ws.next;
+        if !self.engine.open_agent(id, self.ws.id(), thread) {
+            return;
+        }
+        self.ws.next += 1;
+        self.ws.panes.insert(id, pane);
+        self.ws
+            .tab_mut()
+            .insert(id, if down { Down } else { Right });
+        self.select(tx);
+    }
+    pub(in crate::browser) fn update_agents(&mut self, tx: &mut Tx) -> bool {
+        let Some((id, e)) = self.engine.poll_agents() else {
+            return false;
+        };
+        if let Some(Pane::Agent { title, state }) = self.ws.panes.get_mut(&id) {
+            match e["action"].as_str() {
+                Some("status") => {
+                    *title = e["title"].as_str().unwrap_or("Agent").into();
+                    *state = e["state"].as_str().unwrap_or_default().into();
+                    self.engine.label(id, title, &[]);
+                }
+                Some("jump" | "open") => {
+                    if self.ws.floating.contains(&id) {
+                        self.input(
+                            Input {
+                                code: 90,
+                                x: id as f32,
+                                y: 0.,
+                            },
+                            tx,
+                        );
+                    }
+                    if let Some(i) = self.ws.tabs.iter().position(|t| t.ids().any(|v| v == id)) {
+                        self.ws.tabs[i].focus(id);
+                        self.activate(i, tx);
+                        if e["action"] == "open"
+                            && let Some(thread) = e["threadId"].as_str()
+                        {
+                            self.agent_split(false, thread, tx);
+                        }
+                    }
+                }
+                _ => return false,
+            }
+            return true;
+        }
+        false
     }
 }

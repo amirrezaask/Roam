@@ -1,4 +1,7 @@
 //! CEF and Rune share the main thread.
+mod agent;
+mod agent_server;
+mod agent_turns;
 mod permissions;
 mod profile;
 mod protection;
@@ -197,6 +200,7 @@ pub struct Runtime {
     _library: LibraryLoader,
 }
 pub struct Engine {
+    agents: agent::Hub,
     stopped: bool,
     live: bool,
     surfaces: std::collections::BTreeMap<usize, std::ptr::NonNull<std::ffi::c_void>>,
@@ -257,6 +261,7 @@ impl Engine {
             stopped: false,
             live,
             surfaces: Default::default(),
+            agents: Default::default(),
             context: None,
             pages: Vec::new(),
             retiring: Vec::new(),
@@ -457,6 +462,7 @@ impl Engine {
             return;
         }
         self.stopped = true;
+        self.agents.shutdown();
         while let Some(&id) = self.surfaces.keys().next() {
             self.close_pane(id);
         }

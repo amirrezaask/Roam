@@ -315,7 +315,7 @@ impl Window {
                     self.insert_pane(Pane::Inspector { source }, false, tx);
                 }
             }
-            PaneKind::Metal | PaneKind::Terminal => {}
+            PaneKind::Metal | PaneKind::Terminal | PaneKind::Agent => {}
         }
     }
     fn dismiss_tools(&mut self, id: Id) {
@@ -520,6 +520,18 @@ impl Window {
                 self.ws.tab_mut().focus(id);
                 self.select(tx);
             }
+        }
+        if (133..=138).contains(&code) {
+            match code {
+                133 => self.agent_split(false, "", tx),
+                138 => self.finish_split(code, tx),
+                136 => self.engine.agent_command(self.ws.id(), code),
+                _ if self.focused_kind() == PaneKind::Agent => {
+                    self.engine.agent_command(self.ws.id(), code)
+                }
+                _ => {}
+            }
+            return true;
         }
         if (110..=131).contains(&code) {
             self.terminal_event(code, x as Id, tx);
@@ -829,4 +841,5 @@ mod tests {
     }
 }
 mod check;
+mod check_agent;
 pub(super) use check::Check;

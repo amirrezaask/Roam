@@ -249,9 +249,14 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
     }
     CGFloat start = browser && !compact ? 200 : 128;
     BOOL isTerminal=[m[@"terminal"] boolValue];
-    CGFloat contextWidth = isTerminal ? (w>820 ? 268 : 108) : browser ? (compact ? 72 : 144) : 36;
+    BOOL agent=[m[@"agent"] boolValue];
+    CGFloat contextWidth = agent ? 108 : isTerminal ? (w>820 ? 268 : 108) : browser ? (compact ? 72 : 144) : 36;
     NSView *context = capsule(1, start, contextWidth);
-    if (isTerminal) {
+    if (agent) {
+        tool(context,134,@"square.and.pencil",@"New Conversation",2,YES);
+        tool(context,135,@"clock",@"Conversation History",38,YES);
+        tool(context,136,[m[@"working"] intValue] ? @"waveform.circle.fill" : @"waveform.circle",@"Agent Activity",74,YES);
+    } else if (isTerminal) {
         tool(context,111,@"magnifyingglass",@"Find in Terminal",2,YES);
         tool(context,112,@"eraser",@"Clear Terminal",38,YES);
         tool(context,113,@"folder",@"Terminal Directory",74,YES);
@@ -277,7 +282,8 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
     } else {
         tool(context, 5, @"xmark", @"Close Developer Tools", 2, YES);
     }
-    CGFloat rightWidth = (compact ? 72 : 144) + (zoom ? 36 : 0);
+    BOOL activeAgents=!agent && [m[@"working"] intValue]>0;
+    CGFloat rightWidth = (activeAgents?36:0) + (compact ? 72 : 144) + (zoom ? 36 : 0);
     NSView *actions = capsule(2, w - rightWidth - 10, rightWidth);
     tool(actions, 33, @"plus", @"New Tab", rightWidth - 34, YES);
     tool(actions, 13, @"rectangle.split.2x1", @"Split Right", rightWidth - 70, YES);
@@ -285,6 +291,7 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
         tool(actions, 14, @"rectangle.split.1x2", @"Split Down", rightWidth - 106, YES);
         tool(actions, 61, @"arrow.down.circle", @"Downloads", rightWidth - 142, YES);
     }
+    if (activeAgents) tool(actions,136,@"waveform.circle.fill",@"Agent Activity",zoom?38:2,YES);
     if (zoom)
         tool(actions, 16, @"arrow.down.right.and.arrow.up.left", @"Unzoom Pane", 2, YES);
     privateLabel.hidden = ![m[@"private"] boolValue];

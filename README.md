@@ -40,9 +40,11 @@ Use ⌘K → Git Sync to connect a private repository, review local versions and
 
 Use ⌃⌘T to open a [Ghostty terminal](docs/m10.md) alongside the current pane. Configure the shell in Settings → Terminal.
 
+Use ⌃⌘A to open an [Agent pane](docs/m11.md) with the installed Codex app-server. Choose a working folder in the composer or resume a conversation from History.
+
 Split right with ⌘D, stack below with ⇧⌘D or duplicate the current URL with ⌥⌘D. Click a pane or use ⌥⌘ with the arrow keys to focus it. Its tools appear in the toolbar. Drag dividers to change the proportions. Scrolling stays inside each pane. Press Escape to cancel a drag. Use ⌥⌘A to switch between normal, fast and disabled motion. Press ⇧⌘Return to maximize a pane. Use the same shortcut or the floating button at the top right to restore the layout.
 
-In the split chooser, press B for Browser or T for Terminal. Right-click a pane to split, move, zoom or close it. ⌘= and ⌘− adjust page zoom or terminal text size. ⌘0 resets the size.
+In the split chooser, press B for Browser, T for Terminal or A for Agent. Right-click a pane to split, move, zoom or close it. ⌘= and ⌘− adjust page zoom, terminal text size or conversation text size. ⌘0 resets the size.
 
 Press **⌘,** for [Settings and keyboard shortcuts](docs/m4.md). See [M3 sidebar and groups](docs/m3.md), [M2 pane controls and measurements](docs/m2.md) and [M1 navigation](docs/m1.md).
 

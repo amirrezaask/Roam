@@ -4,8 +4,8 @@ use std::time::Instant;
 
 pub(crate) struct Check {
     url: String,
-    step: usize,
-    after: Instant,
+    pub(super) step: usize,
+    pub(super) after: Instant,
     token: String,
     count: u32,
     midflight: bool,
@@ -303,6 +303,9 @@ impl Check {
         }
         if Instant::now() < self.after {
             return false;
+        }
+        if std::env::var_os("PLY_CHECK_M11").is_some() {
+            return self.exercise_agents(s, tx);
         }
         if self.step == 36 && self.mixed > 0 {
             assert_eq!(s.engine.browser_count(), 0);

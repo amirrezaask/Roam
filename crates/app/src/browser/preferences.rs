@@ -68,6 +68,11 @@ fn commands() -> Vec<Command> {
         (
             "Panes",
             &[
+                ("New Agent Pane", 133, "⌃⌘A"),
+                ("New Conversation", 134, ""),
+                ("Conversation History", 135, ""),
+                ("Agent Activity", 136, ""),
+                ("Stop Agent Turn", 137, ""),
                 ("New Terminal Pane", 110, "⌃⌘T"),
                 ("Find in Terminal", 111, ""),
                 ("Clear Terminal", 112, ""),
@@ -171,7 +176,7 @@ impl Appearance {
     fn validate(&self) -> Result<(), String> {
         if !matches!(
             self.split.as_str(),
-            "Ask" | "Browser" | "Terminal" | "Same type"
+            "Ask" | "Browser" | "Terminal" | "Agent" | "Same type"
         ) || !matches!(self.mode.as_str(), "System" | "Light" | "Dark")
             || !matches!(self.tabs.as_str(), "Vertical" | "Horizontal")
             || !matches!(self.motion.as_str(), "Normal" | "Fast" | "Off")

@@ -105,6 +105,10 @@ with HTTPServer(("127.0.0.1", 0), Fixture) as server:
                 raise SystemExit("Suspension check failed")
             if os.environ.get("PLY_CHECK_M3") and "M3 verified" not in output:
                 raise SystemExit("Sidebar check failed")
+            if os.environ.get("PLY_CHECK_M11"):
+                if proc.returncode or "M11 verified" not in output:
+                    raise SystemExit("Agent check failed")
+                raise SystemExit(0)
             if os.environ.get("PLY_CHECK_M10"):
                 if proc.returncode or "M10 verified" not in output:
                     raise SystemExit("Terminal check failed")
