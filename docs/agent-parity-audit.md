@@ -1,0 +1,62 @@
+# Ply Agent panes compared with Codex Desktop
+
+Baseline 65ee140 · macOS · GPT-6 Luna Low (shown as Light) · Read only
+
+Two live turns in an isolated Ply profile, starting in a roughly 454-point split and then zooming. The first ran `printf hello` and generated Rust, bullets, code, a table and a link. The follow-up requested nested lists, tasks, emphasis, a quote and a long URL. References were the supplied Codex recording, composer, question, permission and activity screenshots. No live side-by-side Codex capture. Times below refer to the recording. The dedicated sidebar redesign is separate.
+
+**Live** means observed in the running app. **Source** means implementation evidence. **Review** means a product or verification question. These findings are ordered by user impact within each section.
+
+## 1 · Conversation continuity and input
+
+| ID | Evidence and difference | Acceptance test |
+|---|---|---|
+| 01 | Live. Expand Worked for 14s, then send a new prompt. Jump to latest remained present after completion. The new answer could finish outside the viewport. | Explicit send reveals the new turn. Manual scrolling during streaming still pauses following. |
+| 02 | Live. Immediately after Return, the editor cleared and Thinking appeared alone. The prompt appeared later. | Show one pending bubble immediately. Reconcile server echo without duplication. Preserve text and attachments through failure or retry. |
+| 03 | Live. With Message Codex focused, ⌘A then Delete removed one character. Repeating ⌘A then typing Z appended Z. Automation may affect selection. | Verify with a physical keyboard and app event tests. Select All, Cut, Undo and Redo must target only the editor. |
+| 04 | Live + source. ⇧⌘Return did not zoom or unzoom with the editor focused. The header button worked. macos.m passes Return to the composer even with both modifiers. | Pane shortcut wins. ⇧Return still inserts a newline, ⌘Return still steers. Preserve marked text and draft. |
+| 05 | Live. Accessibility order put Thinking before the prompt and the finished work disclosure after the answer. | Screen-reader traversal follows visual chronology even when streaming views are reused. |
+| 06 | Source. The pencil replaces draft text after confirmation. It does not restore prior attachments or expose an edit boundary. | Distinguish reuse from editing history. Preserve the original and make attachment behavior explicit. |
+| 07 | Source. Non-image input files become path references. A path can outlive the file or be inaccessible to another harness. | Show reference versus embedded content. Report unreadable files before sending. |
+
+## 2 · Work, approvals and state
+
+| ID | Evidence and difference | Acceptance test |
+|---|---|---|
+| 08 | Live. The pane title and tab repeated a clipped prompt. The working indicator was a small dot. Codex shows a concise title and a progress indicator. | Preserve a readable topic and distinct working, queued, blocked and failed states in narrow panes. |
+| 09 | Live + source. Thinking is static and can disappear as soon as another item exists. | Maintain an accessible live status until the turn resolves, including gaps between tools. Respect Reduce Motion. |
+| 10 | Source. Groups without an initial summary fall back to Running commands or Tool activity. At 0:27–0:30 Codex uses named steps and concise counts. | Prefer public task titles, preserve individual actions, group adjacent related calls and avoid duplicate summary rows. |
+| 11 | Source. The first summary line can become a truncated heading with no way to recover the full single-line text. | Long summaries remain readable through disclosure or accessible detail. |
+| 12 | Source. Activity detail uses a common code view even for prose and structured tool payloads. | Separate human summaries from raw output. Preserve full command, status and selectable diagnostics. |
+| 13 | Source. Feedback only marks a transient view. Hook stats are session-local. The menu resembles 0:22 but the available data is limited. | Make scope clear before action. Never imply feedback was transmitted or that missing history means no hooks ran. |
+| 14 | Live + source. Permission menu has five options and a separate inherited policy, versus three in the reference. Default can conceal the actual reviewer. | Show the effective mode and distinguish inherited policy, explicit override and next-turn changes. Keep read-only available. |
+| 15 | Source. Full access uses an orange title with a standard subtitle and leading native check. The reference emphasizes the whole warning and uses a trailing check. | Make unrestricted access unmistakable in both appearances and in compact mode. |
+| 16 | Source. The question and approval UI is separate from the composer. The reference shows inline reply, Skip, Send and dictation together. | Exercise free reply, multiple questions, refusal, skip and keyboard focus with a supported harness before claiming parity. |
+
+## 3 · Composer, layout and presentation
+
+| ID | Evidence and difference | Acceptance test |
+|---|---|---|
+| 17 | Live. The context ring disappeared in the split and returned on zoom. Its help mixed context and rate limits with a bare 168h. | Keep usage reachable at every width. Separate tokens used, quota remaining and reset time. |
+| 18 | Source. Usage opens general options. Codex visually separates usage, model and speed. | Give usage a dedicated readout with units and meaningful unavailable states. |
+| 19 | Source. Native effort popover has a pointer. Model selection opens a second native menu. At 0:14–0:17 Codex replaces the selector with a single aligned list. | Keep a stable anchor, checked model and clear dismissal path without stacking surfaces. |
+| 20 | Source. Fixed slider geometry and tick count depend on model metadata. The recording shows a two-endpoint track for that model. | Test two, five, one and zero supported levels. Never remove valid Luna levels just to match another model. |
+| 21 | Live. Empty and one-line drafts reserve a large two-row editor in a narrow split. The reference also has a compact one-line state. | Define compact triggers by usable space and question state. Preserve access to actions and visible draft lines. |
+| 22 | Live. Transcript ends at a hard horizontal boundary above the editor. At 0:35–0:40 Codex text scrolls behind a floating composer. | Use a soft edge and bottom inset. Keep final actions clickable and selection unobscured. |
+| 23 | Live. The primary blue border surrounds the entire pane while the insertion caret is the main editor focus cue. | Distinguish pane selection, keyboard focus and hover without competing outlines. |
+| 24 | Live. Table column widths were equal despite very different content. “type” broke into “typ” and “e T”. Source uses character wrapping. | Prefer word boundaries and content-driven columns. Fall back to labeled fields before words split. |
+| 25 | Live. Code was substantially smaller than prose, with a small copy icon tight to the right edge. | Match apparent text scale and provide a generous hit target at all zoom levels. |
+| 26 | Live. Inline code uses square background patches with almost no horizontal padding. | Match the rounded, lightly padded inline treatment in the supplied answer screenshot. |
+| 27 | Live. Task items exposed both bullet and checkbox markers. Quotes used a literal vertical line. | One task marker per item. Draw a continuous quote rule and preserve source text on copy. |
+| 28 | Live. An explicit Markdown link was accessible. The bare URL in the second response exposed no link action. | Detect safe bare links outside code, show destination on hover and support keyboard activation. |
+| 29 | Live. Large gap before final response actions. Codex places the controls close to the answer at 0:20. | Align action baseline, timestamp and spacing across text, tables and code endings. |
+| 30 | Source. Message actions switch visibility immediately, and repeated copy clicks can cache the temporary checkmark as the original icon. | Hover across controls without flicker. Repeated copies always settle back to Copy. |
+| 31 | Live. Native accessibility reported three Unzoom targets and a disclosure described as Forward. | Keep the requested floating unzoom affordance. Give distinct locations clear names and label disclosure state semantically. |
+| 32 | Live debug log. Rune reported 120 idle frames in 1.1 seconds and an 18 ms poll. Attribution to the Agent pane is unproven. | Profile release builds against an empty window at rest, while streaming and while resizing. Record idle wakeups and frame times. |
+
+## What worked and what remains unverified
+
+Luna returned both responses. The first command label removed the shell wrapper. The finished work disclosure, syntax colors, explicit link, copy controls, zoom button, read-only menu and Escape focus return were present. Preserve these behaviors.
+
+Before sign-off, replay the same turns in light mode, at larger text sizes and on a physical keyboard. Test actual pointer dragging, IME composition, queue and steer during a long turn, cancellation, offline retry, attachment preview, approval sheets, VoiceOver, transcript search, 100-turn scroll performance and switching harnesses. No inference about untested Codex behavior or production frame rate is intended.
+
+Start with 01–05. Then validate permission state and tool grouping, followed by typography and motion. Reuse Ply pane controls and native menus where they preserve the interaction. Keep browser and terminal layout out of this change.
