@@ -123,8 +123,7 @@ impl Window {
                         t.group = None;
                     }
                     3 => {
-                        self.activate(idx, tx);
-                        self.command(29, tx);
+                        self.close_tab(idx, tx);
                     }
                     4 => self.ws.assign(k, None),
                     5 => {

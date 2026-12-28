@@ -62,10 +62,7 @@ impl Workspace {
                 .frame_motion(ease(d * 0.86))
         };
         for (i, &r) in rows.iter().skip(offset).take(limit).enumerate() {
-            let y = self.area.get().y
-                + 4.
-                + i as f32 * self.prefs.row()
-                + (self.prefs.row() - 34.) * 0.5;
+            let y = self.row_y(i);
             let mut indent = 10.;
             let mut pixels = None;
             let mut active_row = false;
@@ -123,6 +120,7 @@ impl Workspace {
                 }
                 _ => continue,
             };
+            let reserve = if matches!(r, Row::Tab(_)) { 24. } else { 0. };
             let heading = matches!(r, Row::Heading(_));
             let mut item = frame(format!("rail-{r:?}"), y, width - 16., x + 8.)
                 .label(label.clone())
@@ -158,7 +156,7 @@ impl Workspace {
             }
             item = item.child(
                 text(label)
-                    .w(width - indent - if accessory.is_empty() { 28. } else { 54. })
+                    .w(width - indent - reserve - if accessory.is_empty() { 28. } else { 54. })
                     .truncate_fade()
                     .absolute(indent, if heading { 10. } else { 8. })
                     .font({
@@ -184,7 +182,7 @@ impl Workspace {
             if !accessory.is_empty() {
                 item = item.child(
                     text(accessory)
-                        .absolute(width - 42., 8.)
+                        .absolute(width - reserve - 42., 8.)
                         .font(rune::TextStyle::new(if heading { 16. } else { 12. }, 500.))
                         .color(theme.text_secondary),
                 );

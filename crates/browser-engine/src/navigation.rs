@@ -91,6 +91,7 @@ unsafe extern "C" {
     fn ply_monitor();
     fn ply_link_modifier() -> i32;
     fn ply_check_close();
+    fn ply_check_tab_close() -> bool;
     fn ply_check_hover() -> bool;
     fn ply_check_aux_close() -> bool;
     fn ply_dock(handle: *mut c_void, id: i32) -> *mut c_void;
@@ -436,6 +437,10 @@ impl Engine {
         if let Some(i) = self.pages.iter().position(|p| p.id == id) {
             self.click(i, x, y);
         }
+    }
+    pub fn check_tab_close(&self) {
+        // SAFETY: the isolated M3 fixture owns the live AppKit controls on the main thread.
+        assert!(unsafe { ply_check_tab_close() }, "tab close control failed");
     }
     pub fn check_hover(&self) {
         // SAFETY: the isolated M2 probe owns the live AppKit controls on the main thread.

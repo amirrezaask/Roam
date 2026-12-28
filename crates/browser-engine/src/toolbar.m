@@ -5,10 +5,77 @@
 @implementation PlyToolButton
 - (void)drawRect:(NSRect)dirty {
     if (self.enabled && (self.hover.inside || self.highlighted))
-        drawHover(NSMakePoint(NSMidX(self.bounds), NSMidY(self.bounds)), 29, self.highlighted);
+        drawHover(NSMakePoint(NSMidX(self.bounds), NSMidY(self.bounds)), MIN(29, NSWidth(self.bounds)-2), self.highlighted);
     [super drawRect:dirty];
 }
 @end
+
+@interface PlyTabClose : PlyToolButton
+@property NSTrackingArea *row;
+@property BOOL selectedTab;
+@end
+@implementation PlyTabClose
+- (void)closeTab:(id)sender { emit(98, self.tag, 0); }
+- (void)setRowHovered:(BOOL)inside { self.hidden = !self.selectedTab && !inside; }
+- (void)mouseEntered:(NSEvent *)event {
+    if (event.trackingArea == self.row) [self setRowHovered:YES];
+    else [super mouseEntered:event];
+}
+- (void)mouseExited:(NSEvent *)event {
+    if (event.trackingArea == self.row) [self setRowHovered:NO];
+    else [super mouseExited:event];
+}
+@end
+
+static NSMutableDictionary<NSNumber *, PlyTabClose *> *closers;
+static void placeClose(NSView *parent, NSRect row, NSArray *tab) {
+    PlyTabClose *button = closers[tab[0]];
+    if (!button) {
+        button = [[PlyTabClose alloc] initWithFrame:NSMakeRect(0, 0, 22, 22)];
+        button.hover = [[PlyHover alloc] initWithView:button rect:button.bounds];
+        button.bordered = NO;
+        button.title = @"";
+        button.imagePosition = NSImageOnly;
+        button.image = [NSImage imageWithSystemSymbolName:@"xmark" accessibilityDescription:@"Close Tab"];
+        button.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:10 weight:NSFontWeightMedium];
+        button.contentTintColor = NSColor.secondaryLabelColor;
+        button.target = button;
+        button.action = @selector(closeTab:);
+        button.tag = [tab[0] integerValue];
+        button.wantsLayer = YES;
+        button.layer.zPosition = 20;
+        closers[tab[0]] = button;
+    }
+    button.accessibilityLabel = [@"Close " stringByAppendingString:tab[1]];
+    button.selectedTab = [tab[2] boolValue];
+    if (button.superview != parent || !NSEqualRects(button.row.rect, row)) {
+        [button.superview removeTrackingArea:button.row];
+        if (button.superview != parent) [parent addSubview:button];
+        button.row = [[NSTrackingArea alloc] initWithRect:row
+            options:NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow
+            owner:button userInfo:nil];
+        [parent addTrackingArea:button.row];
+        [button setFrameOrigin:NSMakePoint(round(NSMaxX(row))-28, round(NSMidY(row))-11)];
+    }
+    NSPoint mouse = [parent convertPoint:parent.window.mouseLocationOutsideOfEventStream fromView:nil];
+    [button setRowHovered:parent.window.keyWindow && NSPointInRect(mouse, row)];
+}
+
+// Reserve equal margins so showing the close control never shifts the title.
+static NSString *tabTitle(NSString *title, CGFloat available, NSFont *font) {
+    NSDictionary *attrs = @{NSFontAttributeName:font};
+    if ([title sizeWithAttributes:attrs].width <= available) return title;
+    NSMutableString *label = [NSMutableString string];
+    CGFloat limit = available - [@"…" sizeWithAttributes:attrs].width;
+    [title enumerateSubstringsInRange:NSMakeRange(0, title.length)
+        options:NSStringEnumerationByComposedCharacterSequences
+        usingBlock:^(NSString *part, __unused NSRange range, __unused NSRange enclosing, BOOL *stop) {
+            if ([[label stringByAppendingString:part] sizeWithAttributes:attrs].width > limit)
+                *stop = YES;
+            else [label appendString:part];
+        }];
+    return [label stringByAppendingString:@"…"];
+}
 
 // Send stable tab identifiers back to Rust, never transient segment indices.
 @interface PlyTabs : NSSegmentedControl
@@ -111,6 +178,7 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
     lastToolbar = [NSData dataWithBytes:bytes length:n];
     NSDictionary *m = [NSJSONSerialization JSONObjectWithData:lastToolbar options:0 error:nil];
     if (!tools) {
+        closers = [NSMutableDictionary dictionary];
         tools = [NSMutableDictionary dictionary];
         tabStrip = [[PlyTabs alloc] initWithFrame:NSZeroRect];
         tabStrip.target = tabStrip;
@@ -171,19 +239,37 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
     privateLabel.frame = NSMakeRect(start + contextWidth + 8, 17, 62, 18);
     CGFloat left = start + contextWidth + 8 + (privateLabel.hidden ? 0 : 72);
     CGFloat right = w - rightWidth - 18;
-    CGFloat width = MIN(right - left - 36, 212 * tabs.count);
-    CGFloat origin = left + (right - left - width - 36) / 2;
-    NSView *strip = capsule(3, origin, horizontal ? width + 36 : 0);
-    if (!horizontal)
+    CGFloat width = MIN(right - left - 6, 212 * tabs.count);
+    CGFloat origin = left + (right - left - width - 6) / 2;
+    NSView *strip = capsule(3, origin, horizontal ? width + 6 : 0);
+    NSArray *rows = horizontal ? tabs : m[@"rail"];
+    NSMutableSet *unused = [NSMutableSet setWithArray:closers.allKeys];
+    for (NSArray *tab in rows) [unused removeObject:tab[0]];
+    for (NSNumber *key in unused) {
+        PlyTabClose *button = closers[key];
+        [button.superview removeTrackingArea:button.row];
+        [button removeFromSuperview];
+        [closers removeObjectForKey:key];
+    }
+    tabStrip.hidden = !horizontal;
+    if (!horizontal) {
+        for (NSArray *tab in rows) {
+            CGFloat y = [tab[4] doubleValue], h = [tab[6] doubleValue];
+            if (!parent.isFlipped) y = NSHeight(parent.bounds) - y - h;
+            placeClose(parent, NSMakeRect([tab[3] doubleValue], y, [tab[5] doubleValue], h), tab);
+        }
         return;
+    }
     if (tabStrip.superview != strip) [strip addSubview:tabStrip];
     tabStrip.frame = NSMakeRect(3, 2, width, 32);
-    tool(strip, 29, @"xmark", @"Close Tab", width + 2, YES);
+    CGFloat segment = width / tabs.count;
     tabStrip.items = tabs;
     tabStrip.segmentCount = tabs.count;
     for (NSUInteger i = 0; i < tabs.count; i++) {
         NSArray *tab = tabs[i];
-        [tabStrip setLabel:tab[1] forSegment:i];
+        placeClose(strip, NSMakeRect(3 + i * segment, 2, segment, 32), tab);
+        CGFloat available = segment - 60 - ([tab[3] boolValue] ? 22 : 0);
+        [tabStrip setLabel:tabTitle(tab[1], available, tabStrip.font) forSegment:i];
         [tabStrip setToolTip:tab[1] forSegment:i];
         [tabStrip setImage:[tab[3] boolValue] ? [NSImage imageWithSystemSymbolName:@"pin.fill"
                               accessibilityDescription:@"Pinned"] : nil forSegment:i];

@@ -172,7 +172,6 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         && (s.nav.url == HOME || s.nav.url.is_empty())
         && error.is_none();
 
-    s.toolbar(w);
     let mut root = el().w_full().h_full().fill(t.bg);
     if s.nav.loading {
         let progress = f32::from(s.nav.progress) / 100.;
@@ -236,7 +235,9 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 ),
         );
     }
-    s.tiles(root, w, h, top, d)
+    let root = s.tiles(root, w, h, top, d);
+    s.toolbar(w);
+    root
 }
 
 pub fn run() {

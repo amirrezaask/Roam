@@ -342,6 +342,13 @@ impl Window {
         }
     }
     fn close(&mut self, tx: &mut Tx) -> bool {
+        if !self.remove_focused(tx, true) {
+            return false;
+        }
+        self.select(tx);
+        true
+    }
+    fn remove_focused(&mut self, tx: &mut Tx, animate: bool) -> bool {
         let id = self.ws.id();
         if self.focused_kind() == PaneKind::Inspector {
             self.dismiss_tools(id);
@@ -349,7 +356,6 @@ impl Window {
                 tx.quit();
                 return false;
             }
-            self.select(tx);
             return true;
         }
         if let Some((&tools, _)) = self.ws.inspectors.iter().find(|&(_, v)| *v == id) {
@@ -364,7 +370,7 @@ impl Window {
         let url = self.ws.pages.remove(&id).unwrap().url;
         self.ws.closed.push(snapshot.unwrap_or(Closed::Pane(url)));
         let duration = self.duration();
-        if duration > 0. {
+        if animate && duration > 0. {
             self.engine.depart(id);
             self.ws.departing.push((
                 id,
@@ -373,7 +379,6 @@ impl Window {
         } else {
             self.engine.close_page(id);
         }
-        self.select(tx);
         true
     }
     fn detach(&mut self) {
@@ -427,21 +432,7 @@ impl Window {
                 self.ws.side.hide_at = None;
                 return;
             }
-            29 => {
-                let members: Vec<_> = self.ws.tab().ids().collect();
-                let closed = self.ws.closed.len();
-                let snapshot = self.ws.snapshot();
-                while members.contains(&self.ws.id()) {
-                    if !self.close(tx) {
-                        break;
-                    }
-                }
-                if self.ws.closed.len() > closed {
-                    self.ws.closed.truncate(closed);
-                    self.ws.closed.push(snapshot);
-                }
-                return;
-            }
+            29 => return self.close_tab(self.ws.active, tx),
             30 => tx.quit(),
             40..=55 => {
                 let gap = self.ws.gap;

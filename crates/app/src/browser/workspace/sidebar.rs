@@ -307,6 +307,9 @@ impl Workspace {
             .and_then(|(key, _)| self.index(key))
             .map_or(&self.tabs[self.active], |i| &self.tabs[i])
     }
+    fn row_y(&self, i: usize) -> f32 {
+        self.area.get().y + 4. + i as f32 * self.prefs.row() + (self.prefs.row() - 34.) * 0.5
+    }
     fn reveal(&self) {
         let t = self.displayed();
         let rows = self.rows();
@@ -567,6 +570,36 @@ impl Window {
             37 => self.prompt(Editor::New(None), "@"),
             38 => self.prompt(Editor::New(None), "#"),
             _ => self.menu_action(code, tx),
+        }
+    }
+}
+
+impl Window {
+    pub(super) fn close_tab(&mut self, index: usize, tx: &mut Tx) {
+        // Pane removal operates on the active slot. Defer focus changes until
+        // the entire tab is gone so a background close never activates it.
+        let selected = self.ws.tabs[self.ws.active].key;
+        let focus = self.ws.id();
+        let foreground = self.ws.active == index;
+        self.ws.active = index;
+        let members: Vec<_> = self.ws.tab().ids().collect();
+        let closed = self.ws.closed.len();
+        let snapshot = self.ws.snapshot();
+        while members.contains(&self.ws.id()) {
+            if !self.remove_focused(tx, foreground) {
+                return;
+            }
+        }
+        if self.ws.closed.len() > closed {
+            self.ws.closed.truncate(closed);
+            self.ws.closed.push(snapshot);
+        }
+        if let Some(i) = self.ws.index(selected) {
+            self.ws.active = i;
+        }
+        if self.ws.id() != focus {
+            self.ws.reveal();
+            self.select(tx);
         }
     }
 }

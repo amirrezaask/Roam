@@ -83,6 +83,7 @@ impl Window {
     }
     pub(in crate::browser) fn toolbar(&self, w: f32) {
         let ws = &self.ws;
+        let mut rail = Vec::new();
         let mut tabs = Vec::new();
         if ws.horizontal() {
             let members = ws.members();
@@ -106,9 +107,33 @@ impl Window {
                 let t = &ws.tabs[i];
                 tabs.push((t.key, ws.label(t), t.key == active.key, t.pinned));
             }
+        } else if ws.side.visible && !ws.side.busy() {
+            let width = ws.side.width(w);
+            let x = if ws.side.right() { w - width } else { 0. };
+            for (i, &row) in ws
+                .rows()
+                .iter()
+                .skip(ws.side.offset.get())
+                .take(ws.capacity())
+                .enumerate()
+            {
+                if let Row::Tab(key) = row
+                    && let Some(index) = ws.index(key)
+                {
+                    rail.push((
+                        key,
+                        ws.label(&ws.tabs[index]),
+                        index == ws.active,
+                        x + 8.,
+                        ws.row_y(i),
+                        width - 16.,
+                        ws.prefs.row().min(32.),
+                    ));
+                }
+            }
         }
         let model = serde_json::json!({
-            "width":w,"tabs":tabs,"private":browser_engine::private_window(),
+            "width":w,"rail":rail,"tabs":tabs,"private":browser_engine::private_window(),
             "browser":self.focused_kind()==PaneKind::Browser,"zoom":self.zoomed(),
             "back":self.nav.back,"forward":self.nav.forward,"loading":self.nav.loading,
         });
@@ -116,7 +141,9 @@ impl Window {
     }
     pub(super) fn tab_action(&mut self, code: i32, key: Id, tx: &mut Tx) {
         if let Some(i) = self.ws.index(key) {
-            if code == 97 {
+            if code == 98 {
+                self.close_tab(i, tx);
+            } else if code == 97 {
                 self.show_menu(Row::Tab(key));
             } else {
                 self.activate(i, tx);

@@ -41,6 +41,24 @@ impl Window {
         self.command(29, tx);
         self.command(17, tx);
         assert_eq!(self.ws.tabs.len(), 2);
-        self.command(29, tx);
+        // Bring the restored tab into the same strip as the live four-pane tab.
+        self.ws.tabs[self.ws.active].group = None;
+        for layout in ["Horizontal", "Vertical"] {
+            self.ws.prefs.look.tabs = layout.into();
+            self.toolbar(1050.);
+            self.engine.check_tab_close();
+        }
+        let background = self.ws.tabs[self.ws.active].key;
+        self.activate(1 - self.ws.active, tx);
+        let focus = self.ws.id();
+        self.side_input(98, background as f32, 0., tx);
+        assert_eq!(self.ws.id(), focus);
+        assert_eq!(self.ws.tabs.len(), 1);
+        self.side_input(98, background as f32, 0., tx);
+        assert_eq!(self.ws.id(), focus);
+        self.command(17, tx);
+        assert_eq!(self.ws.tabs.len(), 2);
+        self.side_input(98, self.ws.tabs[self.ws.active].key as f32, 0., tx);
+        assert_eq!(self.ws.id(), focus);
     }
 }

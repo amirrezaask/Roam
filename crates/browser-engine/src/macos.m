@@ -987,6 +987,9 @@ void ply_monitor(void) {
               return nil;
           }
           if (event.type == NSEventTypeLeftMouseDown) {
+              if ([[view hitTest:[view.superview convertPoint:event.locationInWindow fromView:nil]]
+                              isKindOfClass:PlyTabClose.class])
+                  return event;
               linkModifier = mods & NSEventModifierFlagOption    ? 2
                              : mods & NSEventModifierFlagCommand ? 1
                                                                  : 0;
@@ -1072,6 +1075,29 @@ static BOOL checkHover(PlyHover *hover) {
     NSInteger x = over.pixelsWide / 2, y = over.pixelsHigh / 6;
     return ![[idle colorAtX:x y:y] isEqual:[over colorAtX:x y:y]] &&
             [[idle colorAtX:1 y:1] isEqual:[over colorAtX:1 y:1]];
+}
+bool ply_check_tab_close(void) {
+    [root() layoutSubtreeIfNeeded];
+    if (closers.count != 2) return false;
+    NSUInteger selected = 0;
+    for (PlyTabClose *button in closers.allValues) {
+        selected += button.selectedTab;
+        [button setRowHovered:NO];
+        if (button.hidden == button.selectedTab) return false;
+        [button setRowHovered:YES];
+        NSView *shell = root();
+        NSPoint p = [button convertPoint:NSMakePoint(11, 11) toView:shell.superview];
+        if (button.hidden || [shell hitTest:p] != button) return false;
+        NSUInteger count = commands.count;
+        [button performClick:nil];
+        if (commands.count != count + 1) return false;
+        PlyEvent event;
+        [commands.lastObject getValue:&event size:sizeof(event)];
+        [commands removeLastObject];
+        if (event.code != 98 || event.x != button.tag) return false;
+        [button setRowHovered:NO];
+    }
+    return selected == 1;
 }
 bool ply_check_hover(void) {
     PlyToolButton *download = (PlyToolButton *)tools[@61];
