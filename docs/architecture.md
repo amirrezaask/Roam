@@ -21,6 +21,18 @@ See the [M0 rendering decision and evidence](m0.md).
 | privacy | Permission decisions, adblock-rust filtering, site exceptions and list updates |
 | sync | Git repository mapping, change commits, pulls, optional pushes, conflicts and restoration |
 
+## First-party pane boundaries
+
+Ply owns native UI, windows, keyboard routing and multiplexing. Keep one layout tree for all pane types. Moving, zooming or hiding a pane preserves its live engine or harness connection. Each pane contributes its own toolbar actions and input handling.
+
+| Pane | Integration boundary |
+| --- | --- |
+| Browser | The browser-engine crate hosts CEF and owns web navigation and rendering. |
+| Terminal | Embed the Ghostty library for terminal behavior and rendering. Ply supplies the containing view, settings and all splits. Validate the embedding API and shell lifecycle in an isolated probe. |
+| Agent | Ply renders the composer and conversation. An adapter speaks the official harness protocol, starting with Codex app-server. Keep pane IDs distinct from harness thread, turn and request IDs. |
+
+See the [pane interview](pane-interview.md) for product decisions and open questions.
+
 ## State and events
 
 A window contains tabs, optionally organized into groups. A tab owns an ordered list of columns, a focused pane ID, and optional zoom target. Columns own a relative width and a nonempty vertical stack with relative heights. A pane belongs to exactly one tab. A browser pane owns its navigation history. Use stable IDs so moving a pane preserves live content.

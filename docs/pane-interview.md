@@ -6,7 +6,7 @@
 
 - Browser, Terminal and Agent share the same tiling, focus, motion, zoom, detach and contextual toolbar conventions. Keep tabs and flat tab groups. An Agent pane chooses its working directory in its own UI. No project layer.
 - Offer a native type picker on split, dedicated shortcuts and configurable defaults. Command-T still creates an empty browser tab.
-- Switching tabs leaves shells and agent runs alive. Quitting ends terminal processes. Preserve conversation identity and restore layouts. Decide how to handle an in-flight turn at quit separately.
+- Switching tabs leaves shells and agent runs alive. Quitting ends terminal processes. Preserve conversation identity. Exclude Terminal sessions from restoration. Mixed-layout restart behavior remains open. Decide how to handle an in-flight turn at quit separately.
 - Embed Ghostty's engine with Ply-owned UI and configuration. Implement Codex first through its official app-server. Keep the primary interface native with Rust, Rune and AppKit.
 - Eventually support terminal links, explicit pane attachments, page inspection and screenshots, terminal interaction, and permission-controlled pane management. The initial agent has no implicit access to sibling panes.
 - Safari guides browser chrome, Rex guides motion and tiling, T3 Code guides the Agent composer and conversation. The HTML study simulates controls only. It never runs a command or sends a prompt.
@@ -32,6 +32,18 @@ The [official protocol](https://developers.openai.com/codex/app-server/) and gen
 - Test two simultaneous streams, out-of-order approvals, cancellation, session expiry, reconnect during output, stale completion after switching panes and a missing working folder. Never treat a generic permission choice as approval for a different request.
 - Keep pane content opt-in and distinguish untrusted web or terminal content from user instructions. Never route a shell transcript, attachment or chat draft through ordinary browser history or Git settings sync.
 
+## Terminal decisions · round three
+
+- **Appearance.** Use a borderless terminal that blends into Ply. The contextual toolbar offers Find, Clear, a clickable working directory and shell label, plus shared pane controls. Directory actions include Show in Finder, Copy Path and Open Agent Here.
+- **Configuration.** Expose all terminal preferences in native Settings. Include font family, size, weight, ligatures, line height, letter spacing, cursor shape, blinking and animation, colors, transparency, scrollback, shell, startup commands, environment variables, padding, bell, mouse behavior and keyboard shortcuts. Keep sensitive environment values out of Git Sync.
+- **Creation.** Inherit the focused Terminal or Agent pane's local working directory when available. Otherwise start in the user's home directory.
+- **Shell integration.** Track directory, running process and exit status. Support dynamic titles, previous-prompt navigation, selecting command output, copying the last command and desktop notifications for long-running commands. Notifications are the only advanced feature selected in round three.
+- **Input.** Forward keys to the terminal except explicit Ply shortcuts. Offer temporary passthrough for terminal applications with a visible indicator and an accessible way out.
+- **Search.** Place a compact Find field in the upper-right corner of the current pane. Also offer search across live terminal panes in the command palette.
+- **Links.** Make Command-click behavior configurable. Open web links in an adjacent Browser pane, files in the chosen external editor and directories in Finder. Allow for a future native preview or editor.
+- **Lifecycle.** Keep processes running when switching tabs. Confirm close only when a foreground job is running. On quit, end terminal processes. Do not restore terminal sessions, scrollback, commands, working directories or terminal-specific state. Shell-managed history remains the shell's responsibility.
+- **Agent integration, eventually.** Allow explicit selection sharing, last-command and output sharing, opt-in live output, permission-controlled execution in an existing terminal and creation of visible agent terminals. Preserve the source pane identity through every request.
+
 ### Next decisions
 
-Resolve thread selection and restoration, draft semantics, composer controls, activity disclosure, review layout and Codex session ownership. Follow with Terminal, cross-pane permissions and milestone acceptance criteria. The study is a proposal.
+Resolve mixed-layout restart behavior, the passthrough escape shortcut, Agent thread selection, drafts, controls, review layout and Codex session ownership. Follow with cross-pane permissions and milestone acceptance criteria. The Agent study is a proposal.
