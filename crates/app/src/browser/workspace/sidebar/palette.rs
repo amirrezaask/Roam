@@ -165,7 +165,11 @@ impl Window {
                     && url != HOME
                     && let Some((i, pane)) = self.ws.tabs.iter().enumerate().find_map(|(i, t)| {
                         t.ids()
-                            .find(|id| self.ws.pages[id].url == url)
+                            .find(|id| {
+                                self.ws.panes[id]
+                                    .navigation()
+                                    .is_some_and(|nav| nav.url == url)
+                            })
                             .map(|id| (i, id))
                     })
                 {

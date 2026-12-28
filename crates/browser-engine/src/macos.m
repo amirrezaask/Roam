@@ -9,6 +9,13 @@ static void emit(int code, float x, float y);
 
 static BOOL pumping;
 @implementation PlyApplication
+- (void)showPaneMenu:(NSMenu *)menu {
+    if (getenv("PLY_CHECK_M9") && getenv("PLY_CHECK_URL"))
+        [menu performSelector:@selector(cancelTracking) withObject:nil afterDelay:0.06
+                      inModes:@[NSEventTrackingRunLoopMode]];
+    if (![menu popUpMenuPositioningItem:nil atLocation:NSEvent.mouseLocation inView:nil])
+        emit(73, 0, 0);
+}
 - (void)showSidebarMenu:(NSMenu *)menu {
     [menu popUpMenuPositioningItem:nil atLocation:NSEvent.mouseLocation inView:nil];
 }
@@ -462,6 +469,7 @@ void ply_remove(void *handle) {
         [tile removeFromSuperview];
     }
 }
+#include "surfaces.m"
 // Chrome owns its BridgedContentView. Removing it destroys the inspector.
 // Use an attached borderless window clipped to the tile's content rectangle.
 static BOOL editingAddress;
@@ -643,6 +651,8 @@ void ply_layout(void *handle, const float *r, int flags, int radius, int hint) {
         if (child.hidden && !blank && !arriving)
             animate(child.layer, @"opacity", @0, @1, duration * 0.75);
         child.hidden = blank;
+        if (selected && arriving && [child isKindOfClass:PlyMetalTest.class])
+            ply_surface_focus(handle);
         CGFloat inset = header ? 2 : 0;
         NSRect body = NSMakeRect(inset, header ? 31 : 0, MAX(1, w - 2 * inset),
                                  MAX(1, h - (header ? 33 : 0)));
@@ -956,6 +966,7 @@ int ply_link_modifier(void) {
 #include "settings.m"
 #include "toolbar.m"
 void ply_monitor(void) {
+    if (commands) return;
     NSMenu *menu = NSApp.mainMenu.itemArray.firstObject.submenu;
     if (menu) {
         NSMenuItem *item = [menu insertItemWithTitle:@"Settings…"
@@ -1098,6 +1109,10 @@ void ply_monitor(void) {
                        ctrl = NSEventModifierFlagControl;
       NSNumber *code =
           shortcuts[event.window.parentWindow ? @"inspector" : @"browser"][chord(event)];
+      if ([event.window.firstResponder isKindOfClass:NSTextView.class] &&
+          [(NSTextView *)event.window.firstResponder isFieldEditor] && !editingAddress &&
+          (!code || [(NSTextView *)event.window.firstResponder hasMarkedText]))
+          return event;
       if (mods == cmd) {
           if ([key isEqual:@"q"])
               code = @30;

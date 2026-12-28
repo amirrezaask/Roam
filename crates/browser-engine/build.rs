@@ -1,4 +1,7 @@
 fn main() {
+    println!("cargo:rerun-if-changed=src/surfaces.m");
+    println!("cargo:rustc-link-lib=framework=MetalKit");
+    println!("cargo:rustc-link-lib=framework=Metal");
     println!("cargo:rerun-if-changed=src/macos.m");
     println!("cargo:rerun-if-changed=src/settings.m");
     println!("cargo:rerun-if-changed=src/chrome_profiles.m");

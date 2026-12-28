@@ -68,6 +68,8 @@ fn commands() -> Vec<Command> {
         (
             "Panes",
             &[
+                ("New Browser Pane", 68, "⌃⌘B"),
+                ("Choose Pane Type", 69, "⌃⌘P"),
                 ("Split Right", 13, "⌘D"),
                 ("Split Down", 14, "⇧⌘D"),
                 ("Zoom Pane", 16, "⇧⌘Return"),
@@ -115,6 +117,7 @@ fn commands() -> Vec<Command> {
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(default, deny_unknown_fields)]
 pub struct Appearance {
+    pub split: String,
     mode: String,
     pub tabs: String,
     accent: String,
@@ -131,6 +134,7 @@ pub struct Appearance {
 impl Default for Appearance {
     fn default() -> Self {
         Self {
+            split: "Ask".into(),
             mode: "System".into(),
             tabs: "Vertical".into(),
             accent: "#0A84FF".into(),
@@ -153,7 +157,8 @@ fn rgb(s: &str) -> Option<u32> {
 }
 impl Appearance {
     fn validate(&self) -> Result<(), String> {
-        if !matches!(self.mode.as_str(), "System" | "Light" | "Dark")
+        if !matches!(self.split.as_str(), "Ask" | "Browser" | "Same type")
+            || !matches!(self.mode.as_str(), "System" | "Light" | "Dark")
             || !matches!(self.tabs.as_str(), "Vertical" | "Horizontal")
             || !matches!(self.motion.as_str(), "Normal" | "Fast" | "Off")
             || !matches!(self.density.as_str(), "Compact" | "Regular" | "Relaxed")
@@ -200,9 +205,10 @@ impl Keymap {
             // Older keymaps may contain the removed Overview command. Drop only
             // that entry before checking the remaining user bindings.
             map.remove("Overview");
+            let claimed: BTreeSet<_> = map.values().flatten().cloned().collect();
             for c in commands {
                 map.entry(c.name.clone()).or_insert_with(|| {
-                    (!c.default.is_empty())
+                    (!c.default.is_empty() && !claimed.contains(&c.default))
                         .then(|| c.default.clone())
                         .into_iter()
                         .collect()
@@ -526,6 +532,15 @@ impl Preferences {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn existing_shortcuts_take_priority_over_new_pane_defaults() {
+        let mut keys = Keymap::default();
+        keys.browser.insert("New Tab".into(), vec!["⌃⌘B".into()]);
+        keys.complete(&commands()).unwrap();
+        assert!(keys.browser["New Browser Pane"].is_empty());
+        assert_eq!(keys.inspector["New Browser Pane"], ["⌃⌘B"]);
+        assert_eq!(keys.browser["Choose Pane Type"], ["⌃⌘P"]);
+    }
     #[test]
     fn system_is_default_and_removed_overview_bindings_migrate() {
         assert_eq!(Appearance::default().mode, "System");

@@ -386,7 +386,10 @@ mod tests {
                 "https://example.org/?token=sentinel",
             ],
         );
-        ws.pages.get_mut(&0).unwrap().url = "https://example.org/live-sentinel".into();
+        let Pane::Browser(nav) = ws.panes.get_mut(&0).unwrap() else {
+            unreachable!()
+        };
+        nav.url = "https://example.org/live-sentinel".into();
         let bytes = export(&ws).unwrap();
         let json = String::from_utf8(bytes.clone()).unwrap();
         assert!(json.contains("Portable") && json.contains("Public group"));

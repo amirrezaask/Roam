@@ -1,4 +1,6 @@
 mod bookmarks;
+mod pane;
+use pane::Pane;
 mod git;
 mod portable;
 mod sidebar;
@@ -55,9 +57,11 @@ pub(super) struct Workspace {
     active: usize,
     next: Id,
     closed: Vec<Closed>,
-    inspectors: BTreeMap<Id, Id>,
+    pending_split: Option<(Id, bool)>,
+    confirming_quit: bool,
+    test_panes: bool,
     floating: Vec<Id>,
-    pages: BTreeMap<Id, Navigation>,
+    panes: BTreeMap<Id, Pane>,
     gap: f32,
     radius: i32,
     side: Sidebar,
@@ -95,9 +99,11 @@ impl Workspace {
             active: 0,
             next: 1,
             closed: vec![],
-            inspectors: BTreeMap::new(),
+            pending_split: None,
+            confirming_quit: false,
+            test_panes: std::env::var("PLY_TEST_PANES").as_deref() == Ok("1"),
             floating: vec![],
-            pages: BTreeMap::from([(0, Navigation::default())]),
+            panes: BTreeMap::from([(0, Pane::browser(Navigation::default()))]),
             gap: setting("PLY_GAP", 8., 4., 24.),
             radius: setting("PLY_RADIUS", 10., 0., 24.) as i32,
             side: Sidebar::new(),
@@ -179,20 +185,18 @@ impl Window {
             if now < deadline {
                 return true;
             }
-            self.engine.close_page(id);
+            self.engine.close_pane(id);
             false
         });
         let mut dirty = self.ws.badge_until.is_some_and(|end| now >= end);
         if dirty {
             self.ws.badge_until = None;
         }
-        for (&id, old) in &mut self.ws.pages {
-            if self.ws.inspectors.contains_key(&id) {
-                continue;
-            }
+        for (&id, pane) in &mut self.ws.panes {
+            let Pane::Browser(old) = pane else { continue };
             if let Some(nav) = self
                 .engine
-                .navigation(id, self.initial.is_none().then_some(old))
+                .navigation(id, self.initial.is_none().then_some(old.as_ref()))
             {
                 if nav.url != old.url || nav.icon != old.icon || self.initial.is_some() {
                     self.engine.label(id, &domain(&nav), &nav.icon);
@@ -204,13 +208,13 @@ impl Window {
                             .insert(id, rune::Pixels::from_shared(*w, *h, bytes.clone()));
                     }
                 }
-                *old = nav;
+                **old = nav;
                 dirty = true;
             }
         }
         let id = self.ws.id();
         if self.initial.is_some() && self.engine.navigation(id, None).is_some() {
-            self.nav.clone_from(&self.ws.pages[&id]);
+            self.nav = self.ws.panes[&id].navigation().cloned().unwrap_or_default();
             let first = self.initial.take().unwrap();
             self.restore_pins(self.ws.prefs.startup.restore, tx);
             self.incoming(tx);
@@ -225,8 +229,11 @@ impl Window {
                 }
             }
             dirty = true;
-        } else if self.nav != self.ws.pages[&id] {
-            self.nav.clone_from(&self.ws.pages[&id]);
+        } else if self.ws.panes[&id]
+            .navigation()
+            .is_some_and(|nav| nav != &self.nav)
+        {
+            self.nav = self.ws.panes[&id].navigation().cloned().unwrap_or_default();
             dirty = true;
         }
         self.links(tx) || dirty || hide
@@ -239,7 +246,7 @@ impl Window {
             }
             return;
         }
-        ws.frozen.retain(|id| ws.pages.contains_key(id));
+        ws.frozen.retain(|id| ws.panes.contains_key(id));
         for (index, tab) in ws.tabs.iter_mut().enumerate() {
             let pause = if index == ws.active || !ws.prefs.startup.suspend {
                 tab.inactive_since = None;
@@ -249,11 +256,18 @@ impl Window {
                 now.saturating_duration_since(since) >= Duration::from_secs(900)
             };
             for id in tab.ids() {
-                if pause == ws.frozen.contains(&id) || ws.inspectors.contains_key(&id) {
+                let Some(nav) = ws.panes[&id].navigation() else {
+                    continue;
+                };
+                if pause == ws.frozen.contains(&id) {
                     continue;
                 }
                 if pause
-                    && (ws.pages[&id].loading || ws.inspectors.values().any(|target| *target == id))
+                    && (nav.loading
+                        || ws
+                            .panes
+                            .values()
+                            .any(|pane| matches!(pane,Pane::Inspector{source} if *source==id)))
                 {
                     continue;
                 }
@@ -270,7 +284,7 @@ impl Window {
     fn select(&mut self, tx: &mut Tx) {
         self.lifecycle(Instant::now());
         let id = self.ws.id();
-        self.nav.clone_from(&self.ws.pages[&id]);
+        self.nav = self.ws.panes[&id].navigation().cloned().unwrap_or_default();
         self.ws.side.editor = Editor::Address;
         self.engine.hide_address();
         self.editing = false;
@@ -278,50 +292,36 @@ impl Window {
         self.engine.action(id, Action::Page);
     }
     fn split(&mut self, down: bool, url: &str, tx: &mut Tx) {
-        let id = self.ws.next;
-        self.ws.next += 1;
-        self.engine.open_web_page(id);
-        self.ws.pages.insert(id, Navigation::default());
-        self.engine.label(id, "New pane", &[]);
-        self.ws
-            .tab_mut()
-            .insert(id, if down { Down } else { Right });
-        self.select(tx);
+        self.insert_pane(Pane::browser(Navigation::default()), down, tx);
+        let id = self.ws.id();
         if !url.is_empty() && url != HOME {
             self.engine.navigate(id, url);
         }
     }
     pub(super) fn focused_kind(&self) -> PaneKind {
-        if self.ws.inspectors.contains_key(&self.ws.id()) {
-            PaneKind::Inspector
-        } else {
-            PaneKind::Browser
-        }
+        self.ws.panes[&self.ws.id()].kind()
     }
     pub(super) fn inspect(&mut self, tx: &mut Tx) {
         let source = self.ws.id();
-        if self.focused_kind() == PaneKind::Inspector {
-            self.close(tx);
-            return;
+        match self.focused_kind() {
+            PaneKind::Inspector => {
+                self.close(tx);
+            }
+            PaneKind::Browser => {
+                if let Some(id) = self.ws.inspector_for(source) {
+                    self.dismiss_tools(id);
+                    self.select(tx);
+                } else {
+                    self.insert_pane(Pane::Inspector { source }, false, tx);
+                }
+            }
+            PaneKind::Metal => {}
         }
-        if let Some((&id, _)) = self.ws.inspectors.iter().find(|&(_, v)| *v == source) {
-            self.dismiss_tools(id);
-            self.select(tx);
-            return;
-        }
-        let id = self.ws.next;
-        if !self.engine.inspect(source, id) {
-            return;
-        }
-        self.ws.next += 1;
-        self.ws.inspectors.insert(id, source);
-        self.ws.pages.insert(id, Navigation::default());
-        self.engine.label(id, "Developer Tools", &[]);
-        self.ws.tab_mut().insert(id, Right);
-        self.select(tx);
     }
     fn dismiss_tools(&mut self, id: Id) {
-        let source = self.ws.inspectors.remove(&id).unwrap();
+        let Some(Pane::Inspector { source }) = self.ws.panes.remove(&id) else {
+            unreachable!()
+        };
         if let Some(i) = self
             .ws
             .tabs
@@ -335,8 +335,7 @@ impl Window {
             }
         }
         self.ws.floating.retain(|v| *v != id);
-        self.ws.pages.remove(&id);
-        self.engine.close_page(id);
+        self.engine.close_pane(id);
         if !self.ws.tabs.is_empty() && self.ws.tab().ids().any(|v| v == source) {
             self.ws.tab_mut().focus(source);
         }
@@ -358,17 +357,20 @@ impl Window {
             }
             return true;
         }
-        if let Some((&tools, _)) = self.ws.inspectors.iter().find(|&(_, v)| *v == id) {
+        if let Some(tools) = self.ws.inspector_for(id) {
             self.dismiss_tools(tools);
         }
         let snapshot = (self.ws.tab().ids().nth(1).is_none()).then(|| self.ws.snapshot());
         if !self.ws.remove(id) {
-            tx.quit();
+            self.request_quit(tx);
             return false;
         }
         self.ws.side.icons.remove(&id);
-        let url = self.ws.pages.remove(&id).unwrap().url;
-        self.ws.closed.push(snapshot.unwrap_or(Closed::Pane(url)));
+        if let Some(Pane::Browser(nav)) = self.ws.panes.remove(&id) {
+            self.ws
+                .closed
+                .push(snapshot.unwrap_or(Closed::Pane(nav.url)));
+        }
         let duration = self.duration();
         if animate && duration > 0. {
             self.engine.depart(id);
@@ -377,7 +379,7 @@ impl Window {
                 Instant::now() + Duration::from_secs_f32(duration * 0.65),
             ));
         } else {
-            self.engine.close_page(id);
+            self.engine.close_pane(id);
         }
         true
     }
@@ -394,10 +396,21 @@ impl Window {
         let n = self.ws.tabs.len();
         match code {
             66 => return self.ws.git.show(&self.engine),
-            65 => return self.engine.privacy(id),
+            65 if self.focused_kind() == PaneKind::Browser => return self.engine.privacy(id),
+            57 if self.focused_kind() != PaneKind::Browser => return,
             57..=64 => return self.library_command(code, tx),
             33..=38 => return self.sidebar_command(code, tx),
-            13 | 14 => return self.split(code == 14, "", tx),
+            13 | 14 | 69 => return self.request_split(code == 14, code == 69, tx),
+            68 => return self.split(false, "", tx),
+            70 | 71 | 73 => return self.finish_split(code, tx),
+            74 => return self.engine.clear_surface(id),
+            75 | 76 if self.ws.confirming_quit => {
+                self.ws.confirming_quit = false;
+                if code == 75 {
+                    tx.quit();
+                }
+                return;
+            }
             15 => {
                 self.close(tx);
                 return;
@@ -433,7 +446,7 @@ impl Window {
                 return;
             }
             29 => return self.close_tab(self.ws.active, tx),
-            30 => tx.quit(),
+            30 => return self.request_quit(tx),
             40..=55 => {
                 let gap = self.ws.gap;
                 let dir = [Left, Right, Down, Up][code as usize % 4];
@@ -712,7 +725,7 @@ impl Window {
             );
         }
         let header = rects.len() > 1 || (!ws.horizontal() && ws.tabs.len() > 1 && !tab.zoom);
-        for (&id, nav) in &ws.pages {
+        for (&id, pane) in &ws.panes {
             let pos = rects.iter().find(|(i, _)| *i == id);
             let mut r = pos.map(|p| p.1).unwrap_or_default();
             let grip = if id == tab.focused()
@@ -735,7 +748,9 @@ impl Window {
             } else {
                 None
             };
-            let blank = !ws.inspectors.contains_key(&id) && (nav.url.is_empty() || nav.url == HOME);
+            let blank = pane
+                .navigation()
+                .is_some_and(|nav| nav.url.is_empty() || nav.url == HOME);
             self.engine.arrange(
                 id,
                 &Tile {

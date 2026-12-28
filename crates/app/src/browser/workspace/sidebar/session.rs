@@ -147,9 +147,9 @@ impl Window {
         if let Some(history) = &mut self.ws.side.history {
             history
                 .seen
-                .retain(|pane, _| self.ws.pages.contains_key(pane));
-            for (&pane, nav) in &self.ws.pages {
-                if !self.ws.inspectors.contains_key(&pane)
+                .retain(|pane, _| self.ws.panes.contains_key(pane));
+            for (&pane, state) in &self.ws.panes {
+                if let Some(nav) = state.navigation()
                     && let Err(error) = history.observe(pane, nav)
                 {
                     eprintln!("Ply history: {error}");
@@ -158,8 +158,9 @@ impl Window {
         }
         self.ws.side.restoring.retain(|pane| {
             self.ws
-                .pages
+                .panes
                 .get(pane)
+                .and_then(Pane::navigation)
                 .is_some_and(|nav| web_url(&nav.url).is_none())
         });
         if !self.ws.side.restoring.is_empty() {
@@ -333,9 +334,17 @@ mod tests {
     #[test]
     fn snapshot_keeps_active_tab_and_groups_without_splits() {
         let mut ws = Workspace::new();
-        ws.pages.insert(0, page("https://example.org/", "First"));
+        ws.panes
+            .insert(0, Pane::browser(page("https://example.org/", "First")));
         ws.tabs.push(Tab::new(1, 1));
-        ws.pages.insert(1, page("https://example.net/", "Second"));
+        ws.panes
+            .insert(1, Pane::browser(page("https://example.net/", "Second")));
+        ws.panes.insert(2, Pane::Inspector { source: 1 });
+        ws.panes.insert(3, Pane::Metal);
+        ws.tabs[1].insert(2, Right);
+        ws.tabs[1].insert(3, Down);
+        ws.tabs.push(Tab::new(2, 4));
+        ws.panes.insert(4, Pane::Metal);
         ws.tabs[1].group = Some(7);
         ws.side.groups.push(Group {
             id: 7,
@@ -349,6 +358,8 @@ mod tests {
         let bytes = serde_json::to_vec(&snapshot).unwrap();
         let restored: Session = serde_json::from_slice(&bytes).unwrap();
         assert!(restored == snapshot);
+        assert_eq!(restored.tabs.len(), 2);
+        assert_eq!(restored.tabs[1].link.url, "https://example.net/");
         assert_eq!(restored.active, 1);
         assert_eq!(restored.tabs[1].group, Some(7));
         assert!(restored.groups[0].collapsed);

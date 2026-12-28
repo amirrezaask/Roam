@@ -27,6 +27,8 @@ The [pane specification](pane-interview.md) defines the accepted sequence and sc
 
 ### M9 · Pane foundation
 
+[Controls, implementation and live checks](m9.md)
+
 - Mix a test GPU pane with a browser and DevTools. Move, split, resize, zoom, detach and close across windows. Confirm stable identity, live content, correct input ownership and no new page creation for non-web panes.
 - Verify native picker cancellation, direct shortcuts, configurable defaults and contextual toolbar changes. Test Command-T, inactive-tab switching, browser scrolling, IME input and reduced motion. Keep unreleased types out of the picker.
 - Exercise quit cancellation and clean shutdown with test panes. Browser restore must never recreate a split tree.

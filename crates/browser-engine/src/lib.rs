@@ -199,6 +199,8 @@ pub struct Runtime {
 pub struct Engine {
     stopped: bool,
     live: bool,
+    surfaces: std::collections::BTreeMap<usize, std::ptr::NonNull<std::ffi::c_void>>,
+    context: Option<RequestContext>,
     pages: Vec<Page>,
     retiring: Vec<Arc<Shared>>,
     offscreen: bool,
@@ -254,6 +256,8 @@ impl Engine {
         Self {
             stopped: false,
             live,
+            surfaces: Default::default(),
+            context: None,
             pages: Vec::new(),
             retiring: Vec::new(),
             offscreen,
@@ -281,7 +285,8 @@ impl Engine {
             self.privacy_tick();
         }
         self.retiring.retain(|p| !p.closed.load(Ordering::Acquire));
-        if !self.pages.is_empty() {
+        // A live window can have only native panes after the initial browser closes.
+        if self.context.is_some() || !self.pages.is_empty() {
             return;
         }
         // SAFETY: parent is borrowed from the live Rune window on the main thread.
@@ -452,6 +457,9 @@ impl Engine {
             return;
         }
         self.stopped = true;
+        while let Some(&id) = self.surfaces.keys().next() {
+            self.close_pane(id);
+        }
         if self.live {
             permissions::shutdown();
         }
@@ -509,6 +517,7 @@ impl Engine {
             std::thread::sleep(Duration::from_millis(2));
         }
         self.pages.clear();
+        self.context = None;
     }
 }
 impl Drop for Runtime {

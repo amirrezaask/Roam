@@ -89,6 +89,14 @@ unsafe extern "C" {
     fn ply_float(handle: *mut c_void, floating: bool);
     fn ply_remove(handle: *mut c_void);
     fn ply_monitor();
+    fn ply_test_surface(id: i32) -> *mut c_void;
+    fn ply_surface_focus(handle: *mut c_void);
+    fn ply_surface_clear(handle: *mut c_void);
+    fn ply_surface_dirty(handle: *mut c_void) -> bool;
+    fn ply_surface_probe(handle: *mut c_void, compose: bool) -> bool;
+    fn ply_pick_pane(test: bool);
+    fn ply_confirm_quit();
+    fn ply_cancel_test_quit();
     fn ply_link_modifier() -> i32;
     fn ply_check_close();
     fn ply_check_tab_close() -> bool;
@@ -494,25 +502,21 @@ impl Engine {
         let mut client = WebClient::new(shared.clone());
         let info = tile_info(parent);
         // Only normal windows with persistent storage may use the disk-backed global context.
-        let mut context = self
-            .pages
-            .first()
-            .and_then(|p| p.browser.host()?.request_context())
-            .or_else(|| {
-                if self.runtime.profile.temporary() {
-                    request_context_create_context(Some(&RequestContextSettings::default()), None)
-                } else {
-                    request_context_get_global_context()
-                }
-            })
-            .expect("web request context");
+        let context = self.context.get_or_insert_with(|| {
+            if self.runtime.profile.temporary() {
+                request_context_create_context(Some(&RequestContextSettings::default()), None)
+            } else {
+                request_context_get_global_context()
+            }
+            .expect("web request context")
+        });
         let browser = browser_host_create_browser_sync(
             Some(&info),
             Some(&mut client),
             Some(&CefString::from("about:blank")),
             Some(&BrowserSettings::default()),
             None,
-            Some(&mut context),
+            Some(context),
         )
         .expect("create Chromium view");
         self.pages.push(Page {
@@ -531,12 +535,64 @@ impl Engine {
     fn page(&self, id: usize) -> Option<&Page> {
         self.pages.iter().find(|p| p.id == id)
     }
+    pub fn open_test_surface(&mut self, id: usize) -> bool {
+        if self.handle(id).is_some() {
+            return false;
+        }
+        // SAFETY: AppKit retains the view through its tile until close_pane on this thread.
+        let Some(view) = std::ptr::NonNull::new(unsafe { ply_test_surface(id as i32) }) else {
+            return false;
+        };
+        self.surfaces.insert(id, view);
+        true
+    }
+    pub fn browser_count(&self) -> usize {
+        self.pages.len()
+    }
+    pub fn test_surface_probe(&self, id: usize, compose: bool) -> bool {
+        // SAFETY: only attached AppKit views are registered.
+        self.surfaces
+            .get(&id)
+            .is_some_and(|v| unsafe { ply_surface_probe(v.as_ptr(), compose) })
+    }
+    pub fn clear_surface(&self, id: usize) {
+        if let Some(v) = self.surfaces.get(&id) {
+            // SAFETY: the registered view is still attached.
+            unsafe { ply_surface_clear(v.as_ptr()) }
+        }
+    }
+    pub fn needs_quit_confirmation(&self) -> bool {
+        // SAFETY: all registered views remain attached on the UI thread.
+        self.surfaces
+            .values()
+            .any(|v| unsafe { ply_surface_dirty(v.as_ptr()) })
+    }
+    pub fn confirm_quit(&self) {
+        // SAFETY: the main window is live on the UI thread.
+        unsafe { ply_confirm_quit() }
+    }
+    pub fn cancel_test_quit(&self) {
+        // SAFETY: UI thread, nil alert is a no-op.
+        unsafe { ply_cancel_test_quit() }
+    }
+    pub fn pick_pane(&self, test: bool) {
+        // SAFETY: the menu is queued on the AppKit thread.
+        unsafe { ply_pick_pane(test) }
+    }
     fn handle(&self, id: usize) -> Option<*mut c_void> {
+        if let Some(view) = self.surfaces.get(&id) {
+            return Some(view.as_ptr());
+        }
         let page = self.page(id)?;
         page.dock
             .or_else(|| Some(page.browser.host()?.window_handle()))
     }
-    pub fn close_page(&mut self, id: usize) {
+    pub fn close_pane(&mut self, id: usize) {
+        if let Some(view) = self.surfaces.remove(&id) {
+            // SAFETY: remove the tile once, after invalidating the borrowed handle.
+            unsafe { ply_remove(view.as_ptr()) }
+            return;
+        }
         if let Some(i) = self.pages.iter().position(|p| p.id == id) {
             let p = self.pages.swap_remove(i);
             if let Some(dock) = p.dock {
@@ -564,7 +620,7 @@ impl Engine {
     }
     pub fn depart(&self, id: usize) {
         if let Some(h) = self.handle(id) {
-            // SAFETY: this wrapper remains attached until close_page or engine shutdown.
+            // SAFETY: this wrapper remains attached until close_pane or engine shutdown.
             unsafe { ply_depart(h) }
         }
     }
@@ -598,6 +654,9 @@ impl Engine {
         if let Some(h) = self.handle(id) {
             // SAFETY: only the enclosing tile is reparented on the main thread.
             unsafe { ply_float(h, yes) }
+            if yes && self.surfaces.contains_key(&id) {
+                self.action(id, Action::Page);
+            }
         }
     }
     pub fn page_title(&self, id: usize) -> String {
@@ -690,6 +749,13 @@ impl Engine {
     }
 
     pub fn action(&self, id: usize, action: Action) {
+        if let Some(view) = self.surfaces.get(&id) {
+            if matches!(action, Action::Page) {
+                // SAFETY: the registered view is attached on the AppKit thread.
+                unsafe { ply_surface_focus(view.as_ptr()) }
+            }
+            return;
+        }
         let Some(p) = self.page(id) else { return };
         let b = &p.browser;
         let Some(host) = b.host() else { return };

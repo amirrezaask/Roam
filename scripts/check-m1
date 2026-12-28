@@ -97,6 +97,8 @@ with HTTPServer(("127.0.0.1", 0), Fixture) as server:
             output, _ = proc.communicate(timeout=3)
             print(f"Peak process group RSS {peak // 1024} MiB")
             print(output.strip())
+            if os.environ.get("PLY_CHECK_M9") and "M9 verified" not in output:
+                raise SystemExit("Mixed pane check failed")
             if os.environ.get("PLY_CHECK_M8") and "M8 verified" not in output:
                 raise SystemExit("Suspension check failed")
             if os.environ.get("PLY_CHECK_M3") and "M3 verified" not in output:

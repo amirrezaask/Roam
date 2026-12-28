@@ -111,7 +111,7 @@ impl Workspace {
                             &STAR
                         } else if t.pinned {
                             &PIN
-                        } else if self.inspectors.contains_key(&t.focused()) {
+                        } else if self.panes[&t.focused()].kind() == PaneKind::Inspector {
                             &TOOLS
                         } else {
                             &PAGE

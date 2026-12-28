@@ -9,6 +9,10 @@ pub(crate) struct Check {
     token: String,
     count: u32,
     midflight: bool,
+    mixed: usize,
+    metal: Id,
+    inspector: Id,
+    pages: usize,
 }
 impl Check {
     pub(crate) fn new() -> Option<Self> {
@@ -22,7 +26,93 @@ impl Check {
             token: String::new(),
             count: 0,
             midflight: false,
+            mixed: 0,
+            metal: 0,
+            inspector: 0,
+            pages: 0,
         })
+    }
+    fn check_mixed(&mut self, s: &mut Window, tx: &mut Tx) {
+        match self.mixed {
+            0 => {
+                self.inspector = s.ws.id();
+                self.pages = s.engine.browser_count();
+                s.command(69, tx);
+                assert!(s.ws.pending_split.is_some());
+            }
+            1 => {
+                assert!(s.ws.pending_split.is_none());
+                assert_eq!(self.inspector, s.ws.id());
+                s.ws.pending_split = Some((self.inspector, false));
+                s.command(71, tx);
+                assert_eq!(s.focused_kind(), PaneKind::Metal);
+                self.metal = s.ws.id();
+            }
+            2 => {
+                assert!(s.engine.test_surface_probe(self.metal, true));
+                s.perform(Action::Address, tx);
+                assert!(s.engine.address_text().is_none());
+                s.command(52, tx);
+                s.command(44, tx);
+                s.command(16, tx);
+            }
+            3 => {
+                assert_eq!(s.ws.id(), self.metal);
+                assert!(s.engine.test_surface_probe(self.metal, false));
+                s.command(16, tx);
+                s.command(24, tx);
+                assert!(s.ws.floating.contains(&self.metal));
+            }
+            4 => {
+                assert!(s.engine.test_surface_probe(self.metal, false));
+                s.input(
+                    Input {
+                        code: 90,
+                        x: self.metal as f32,
+                        y: 0.,
+                    },
+                    tx,
+                );
+                assert_eq!(s.ws.id(), self.metal);
+                s.command(22, tx);
+            }
+            5 => {
+                assert!(s.engine.test_surface_probe(self.metal, false));
+                s.command(26, tx);
+                assert_ne!(s.ws.id(), self.metal);
+            }
+            6 => {
+                s.command(27, tx);
+                assert_eq!(s.ws.id(), self.metal);
+                s.command(30, tx);
+                assert!(s.ws.confirming_quit);
+            }
+            7 => s.engine.cancel_test_quit(),
+            8 => {
+                assert!(!s.ws.confirming_quit);
+                assert!(s.engine.test_surface_probe(self.metal, false));
+                s.command(74, tx);
+                assert!(!s.engine.needs_quit_confirmation());
+                let old = std::mem::replace(&mut s.ws.prefs.look.split, "Same type".into());
+                s.command(14, tx);
+                s.ws.prefs.look.split = old;
+                assert_eq!(s.focused_kind(), PaneKind::Metal);
+                assert_ne!(s.ws.id(), self.metal);
+                s.command(15, tx);
+                s.command(23, tx);
+            }
+            9 => {
+                assert_eq!(s.ws.id(), self.metal);
+                assert_eq!(s.engine.browser_count(), self.pages);
+                s.command(15, tx);
+                s.ws.tab_mut().focus(self.inspector);
+                s.select(tx);
+                println!(
+                    "M9 verified Metal rendering, IME, split, move, zoom, detach, tabs and quit cancellation"
+                );
+            }
+            _ => unreachable!(),
+        }
     }
     fn exercise_pointer(s: &mut Window, tx: &mut Tx) {
         let area = s.ws.area.get();
@@ -79,6 +169,24 @@ impl Check {
         if Instant::now() < self.after {
             return false;
         }
+        if self.step == 36 && self.mixed > 0 {
+            assert_eq!(s.engine.browser_count(), 0);
+            assert_eq!(s.focused_kind(), PaneKind::Metal);
+            s.input(
+                Input {
+                    code: 68,
+                    ..Default::default()
+                },
+                tx,
+            );
+            assert_eq!(s.focused_kind(), PaneKind::Browser);
+            assert_eq!(s.engine.browser_count(), 1);
+            println!("M9 verified native-only workspace and direct browser shortcut");
+            self.step += 1;
+            self.after = Instant::now() + Duration::from_secs(2);
+            s.engine.check_close_button();
+            return true;
+        }
         let title = s.engine.page_title(0);
         let parts: Vec<_> = title.split_whitespace().collect();
         if parts.len() != 3 || parts[0].len() != 36 {
@@ -86,6 +194,12 @@ impl Check {
         }
         let count = parts[1].parse::<u32>().unwrap();
         let mut delay = 110;
+        if self.step == 26 && std::env::var_os("PLY_CHECK_M9").is_some() && self.mixed < 10 {
+            self.check_mixed(s, tx);
+            self.mixed += 1;
+            self.after = Instant::now() + Duration::from_millis(365);
+            return true;
+        }
         match self.step {
             0 => {
                 self.token = parts[0].into();
@@ -246,7 +360,7 @@ impl Check {
                 s.perform(Action::Address, tx);
                 assert!(s.engine.address_text().is_none());
                 s.command(21, tx);
-                assert_eq!(s.ws.pages.len(), 5);
+                assert_eq!(s.ws.panes.len(), 5);
                 s.command(15, tx);
                 assert_eq!(s.focused_kind(), PaneKind::Browser);
                 delay = 300;
@@ -258,13 +372,13 @@ impl Check {
                 s.command(40, tx);
                 assert_eq!(s.focused_kind(), PaneKind::Browser);
                 s.command(15, tx);
-                assert!(s.ws.inspectors.is_empty());
+                assert!(s.ws.panes.values().all(|p| p.kind() != PaneKind::Inspector));
                 delay = 360;
             }
             28 => {
                 assert_eq!(parts[0], self.token);
                 assert_eq!(parts[2], "360");
-                assert_eq!(s.ws.pages.len(), 4);
+                assert_eq!(s.ws.panes.len(), 4);
                 assert_eq!(s.ws.tabs.len(), 1);
                 assert!(s.ws.floating.is_empty());
                 println!(
@@ -359,8 +473,17 @@ impl Check {
                 assert!(count > self.count, "timer failed to resume");
                 assert_eq!(parts[0], self.token);
                 println!("M8 verified suspension and in-place resume");
-                s.engine.check_close_button();
-                delay = 2000;
+                if self.mixed > 0 {
+                    s.insert_pane(Pane::Metal, false, tx);
+                    s.command(22, tx);
+                    while s.ws.tabs.len() > 1 {
+                        s.close_tab(0, tx);
+                    }
+                    delay = 650;
+                } else {
+                    s.engine.check_close_button();
+                    delay = 2000;
+                }
             }
             _ => panic!("main close button did not exit"),
         }

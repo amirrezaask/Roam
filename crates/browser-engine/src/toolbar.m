@@ -222,6 +222,8 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
                 tool(context, 4, @"arrow.clockwise", @"Reload", 74, YES);
             tool(context, 5, @"chevron.left.forwardslash.chevron.right", @"Developer Tools", 110, YES);
         }
+    } else if ([m[@"metal"] boolValue]) {
+        tool(context, 74, @"eraser", @"Clear Test Text", 2, YES);
     } else {
         tool(context, 5, @"xmark", @"Close Developer Tools", 2, YES);
     }

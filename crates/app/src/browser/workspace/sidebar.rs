@@ -230,8 +230,7 @@ impl Workspace {
         let t = &self.tabs[self.active];
         let urls = t
             .ids()
-            .filter(|id| !self.inspectors.contains_key(id))
-            .map(|id| self.pages[&id].url.clone())
+            .filter_map(|id| self.panes[&id].navigation().map(|n| n.url.clone()))
             .collect();
         Closed::Tab {
             name: t.name.clone(),
@@ -249,10 +248,10 @@ impl Workspace {
         if !t.name.is_empty() {
             return t.name.clone();
         }
-        if self.inspectors.contains_key(&t.focused()) {
-            return "Developer Tools".into();
-        }
-        let n = &self.pages[&t.focused()];
+        let pane = &self.panes[&t.focused()];
+        let Some(n) = pane.navigation() else {
+            return pane.label().into();
+        };
         if !n.title.is_empty() && n.title != HOME && !n.url.is_empty() && n.url != HOME {
             return n.title.clone();
         }
@@ -427,7 +426,7 @@ impl Workspace {
     }
     fn link(&self, t: &Tab) -> Option<Link> {
         let url = std::iter::once(t.focused()).chain(t.ids()).find_map(|id| {
-            let url = &self.pages[&id].url;
+            let url = &self.panes[&id].navigation()?.url;
             (Url::parse(url).is_ok_and(|u| {
                 matches!(u.scheme(), "https" | "http")
                     && u.username().is_empty()
@@ -495,7 +494,7 @@ impl Window {
         use browser_engine::Placement;
         let Some((id, (target, url))) = self
             .ws
-            .pages
+            .panes
             .keys()
             .find_map(|&id| Some((id, self.engine.take_link(id)?)))
         else {
@@ -517,10 +516,9 @@ impl Window {
         true
     }
     pub(super) fn create_tab(&mut self, url: &str, group: Option<Id>, name: String, tx: &mut Tx) {
-        let pane = self.ws.next;
-        self.ws.next += 1;
-        self.engine.open_web_page(pane);
-        self.ws.pages.insert(pane, Navigation::default());
+        let pane = self
+            .create_pane(Pane::browser(Navigation::default()))
+            .expect("browser creation");
         let mut tab = Tab::new(self.ws.side.key(), pane);
         tab.name = name;
         tab.group = group;
@@ -581,6 +579,10 @@ impl Window {
     pub(super) fn close_tab(&mut self, index: usize, tx: &mut Tx) {
         // Pane removal operates on the active slot. Defer focus changes until
         // the entire tab is gone so a background close never activates it.
+        if self.ws.tabs.len() == 1 {
+            self.request_quit(tx);
+            return;
+        }
         let selected = self.ws.tabs[self.ws.active].key;
         let focus = self.ws.id();
         let foreground = self.ws.active == index;
@@ -621,7 +623,7 @@ mod tests {
         ws.side.measured.set(248.);
         for key in 1..4 {
             ws.tabs.push(Tab::new(key, key));
-            ws.pages.insert(key, Navigation::default());
+            ws.panes.insert(key, Pane::browser(Navigation::default()));
         }
         for id in [10, 11] {
             ws.side.groups.push(Group {
@@ -642,7 +644,7 @@ mod tests {
         ws.assign(1, Some(10));
         ws.assign(3, Some(10));
         ws.active = 3;
-        ws.pages.insert(12, Navigation::default());
+        ws.panes.insert(12, Pane::browser(Navigation::default()));
         ws.tab_mut().insert(12, Right);
         assert_eq!(ws.sidebar_width(1180.), 0.);
         assert_eq!(ws.members(), [1, 3]);
@@ -696,14 +698,23 @@ mod tests {
     #[test]
     fn only_explicit_items_survive_serialization() {
         let mut ws = workspace();
-        for (i, p) in &mut ws.pages {
-            p.url = format!("https://example.org/{i}");
+        for (i, p) in &mut ws.panes {
+            let Pane::Browser(nav) = p else {
+                unreachable!()
+            };
+            nav.url = format!("https://example.org/{i}");
         }
         ws.tabs[2].pinned = true;
         ws.tabs[2].favorite = true;
         ws.tabs[2].name = "Research".into();
         ws.tabs[3].pinned = true;
-        ws.pages.get_mut(&3).unwrap().url = "https://user:pass@example.org/".into();
+        ws.panes.insert(
+            3,
+            Pane::browser(Navigation {
+                url: "https://user:pass@example.org/".into(),
+                ..Navigation::default()
+            }),
+        );
         ws.persist();
         let data = serde_json::to_string(&ws.side.library).unwrap();
         let restored: Library = serde_json::from_str(&data).unwrap();
