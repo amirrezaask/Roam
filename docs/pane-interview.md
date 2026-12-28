@@ -6,14 +6,14 @@
 
 - Browser, Terminal and Agent share the same tiling, focus, motion, zoom, detach and contextual toolbar conventions. Keep tabs and flat tab groups. An Agent pane chooses its working directory in its own UI. No project layer.
 - Offer a native type picker on split, dedicated shortcuts and configurable defaults. Command-T still creates an empty browser tab.
-- Switching tabs leaves shells and agent runs alive. Quitting ends terminal processes. Preserve conversation identity. Exclude Terminal sessions from restoration. Mixed-layout restart behavior remains open. Decide how to handle an in-flight turn at quit separately.
+- Switching tabs leaves shells and agent runs alive. Quitting ends terminal processes. Preserve Agent conversations independently. Never recreate pane layouts or terminal sessions at launch. Decide how to handle an in-flight turn at quit separately.
 - Embed Ghostty's engine with Ply-owned UI and configuration. Implement Codex first through its official app-server. Keep the primary interface native with Rust, Rune and AppKit.
 - Eventually support terminal links, explicit pane attachments, page inspection and screenshots, terminal interaction, and permission-controlled pane management. The initial agent has no implicit access to sibling panes.
 - Safari guides browser chrome, Rex guides motion and tiling, T3 Code guides the Agent composer and conversation. The HTML study simulates controls only. It never runs a command or sends a prompt.
 
 ## Evidence and proposed design
 
-The [desktop screenshot](https://t3.codes/_astro/app-desktop.BHuzLVLF_Z6r9qf.webp) separates a narrow conversation column from project and activity rails. The [compact conversation](https://t3.codes/_astro/phone-thread.DHi54SHW_sIVls.webp) and [review](https://t3.codes/_astro/phone-review.DVcH2VSu_Z2tO3lY.webp) are useful references for split widths. Keep the center column. Ply already owns navigation. Use an optional review surface for long diffs.
+The [desktop screenshot](https://t3.codes/_astro/app-desktop.BHuzLVLF_Z6r9qf.webp) separates a narrow conversation column from project and activity rails. The [compact conversation](https://t3.codes/_astro/phone-thread.DHi54SHW_sIVls.webp) and [review](https://t3.codes/_astro/phone-review.DVcH2VSu_Z2tO3lY.webp) are useful references for split widths. Keep the center column. Ply already owns navigation. Defer a dedicated Diff pane. Inline review remains a proposal.
 
 | Inspected source | Implication for Ply |
 | --- | --- |
@@ -44,6 +44,12 @@ The [official protocol](https://developers.openai.com/codex/app-server/) and gen
 - **Lifecycle.** Keep processes running when switching tabs. Confirm close only when a foreground job is running. On quit, end terminal processes. Do not restore terminal sessions, scrollback, commands, working directories or terminal-specific state. Shell-managed history remains the shell's responsibility.
 - **Agent integration, eventually.** Allow explicit selection sharing, last-command and output sharing, opt-in live output, permission-controlled execution in an existing terminal and creation of visible agent terminals. Preserve the source pane identity through every request.
 
+## Agent decisions · questions 13–15
+
+- Each Agent pane displays one active conversation and a built-in subagent activity viewer. Allow opening a subagent in its own pane when the harness exposes an independently accessible thread. Reuse its identity, preserve its link to the parent and avoid starting a second run. Keep activity visible in the parent when promotion is unavailable.
+- Dedicated Diff, Editor and other utility panes are future work. Keep them out of the current milestones.
+- Switching tabs retains live layouts. Restarting Ply never recreates pane layouts, placeholder tiles or shells. Agent conversations remain available to reopen independently. Existing optional browser tab and group restoration does not restore split geometry.
+
 ### Next decisions
 
-Resolve mixed-layout restart behavior, the passthrough escape shortcut, Agent thread selection, drafts, controls, review layout and Codex session ownership. Follow with cross-pane permissions and milestone acceptance criteria. The Agent study is a proposal.
+Agent questions 1–12 are recommendations awaiting confirmation, with dedicated utility panes deferred. Resolve cross-pane permissions, in-flight work at quit, the passthrough escape shortcut and milestone acceptance criteria. The Agent study is a proposal.

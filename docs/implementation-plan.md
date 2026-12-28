@@ -17,7 +17,7 @@ Each milestone ends with a working demonstration and regression checks. The HTML
 | M8 · Release | Verify performance, optional inactive-tab suspension, crash recovery, accessibility and DMG installation on a clean target machine. Check signing, notarization, notices, MIT licensing for original work and manual upgrade instructions. Publish via GitHub Releases when authorized. |
 | M9 · Pane foundation | Exercise shared focus, layout, pane-specific actions, type picker, shortcut overrides and lifecycle with a non-web test pane. Preserve ⌘T. |
 | M10 · Terminal | Embed Ghostty with Ply-owned controls and settings. Verify the [Terminal decisions](pane-interview.md#terminal-decisions--round-three), including passthrough, search, background execution, foreground-job confirmation and clean quit without terminal restoration. |
-| M11 · Agent | Integrate the official Codex app-server. Verify composer drafts, streamed conversation, approvals, interruption and restoration. |
+| M11 · Agent | Integrate the official Codex app-server. Verify composer drafts, streamed conversation, approvals, interruption, independent conversation resumption and subagent activity. Test opening supported subagent threads in separate panes without duplicating runs. |
 | M12 · Cross-pane workflows | Introduce explicit context sharing and permission-controlled actions incrementally. Verify isolation between panes. |
 | M13 · Bitwarden follow-up | Verify install, unlock, origin-aware autofill, save and update with test accounts. |
 
@@ -37,4 +37,4 @@ See the [M0 rendering decision and evidence](m0.md).
 
 Start with regression tests. Cover layout invariants and command routing with deterministic Rust tests. Add integration fixtures for navigation, private storage boundaries and Git. Run targeted checks during development and full workspace checks before delivery, including rustfmt, Clippy with warnings denied, nextest, doctests, cargo-machete and cargo-deny.
 
-Terminal and Agent follow the initial browser release. Third-party Wasm, nested groups, pane locking, reusable layout presets and history sync remain outside these pane milestones.
+Terminal and Agent follow the initial browser release. Third-party Wasm, nested groups, pane locking, dedicated Diff and Editor panes, reusable layout presets and history sync remain outside these pane milestones.

@@ -16,7 +16,7 @@ An open-source, keyboard-first macOS browser inspired by Arc. Launch and browse 
 
 ## Tabs and sessions
 - Use tab groups without Spaces. Offer smart grouping suggestions.
-- Start fresh by default. Session restoration requires explicit configuration. Saving split layouts across launches is out of scope for now.
+- Start fresh by default. Browser tab and group restoration is opt-in. Never restore split layouts or Terminal sessions at launch. Preserve Agent conversations independently of panes.
 - Keep tabs until explicitly closed during a session. No automatic archival.
 - Keep searchable, tag-based bookmarks separate from pinned tabs.
 - Use AppKit controls and shared glass toolbar groups on macOS. Default to system appearance and vertical tabs. In horizontal mode hide the sidebar, integrate the active group’s tabs into the toolbar and offer a native group picker. In vertical mode place the sidebar on either side. Order sections as favorites, pinned tabs, tab groups, ungrouped tabs, then New Tab. Show a custom tab name and pane count for multi-pane tabs.
