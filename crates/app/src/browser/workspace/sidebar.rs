@@ -1,4 +1,5 @@
 mod check;
+mod completion;
 mod input;
 mod menu;
 mod palette;
@@ -120,6 +121,7 @@ pub(super) struct Sidebar {
     revision: Cell<u64>,
     path: Option<PathBuf>,
     history: Option<session::History>,
+    completion: completion::Completion,
     session_synced: Option<Instant>,
     secondary: bool,
     pub(super) restoring: std::collections::BTreeSet<Id>,
@@ -159,6 +161,7 @@ impl Sidebar {
             revision: Cell::new(0),
             path,
             history,
+            completion: completion::Completion::default(),
             session_synced: None,
             secondary: std::env::args().nth(1).as_deref() == Some("--open-group"),
             restoring: std::collections::BTreeSet::new(),

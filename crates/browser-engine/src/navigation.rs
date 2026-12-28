@@ -101,6 +101,7 @@ unsafe extern "C" {
     fn ply_address_error(bytes: *const u8, n: usize);
     fn ply_address_text() -> *const std::ffi::c_char;
     fn ply_canvas(width: f32, right: bool, hover: bool, duration: f32);
+    fn ply_suggestions(bytes: *const u8, n: usize);
     fn ply_results(bytes: *const u8, n: usize);
     fn ply_prompt(bytes: *const u8, n: usize);
     fn ply_toolbar(bytes: *const u8, n: usize);
@@ -645,6 +646,10 @@ impl Engine {
         }
     }
 
+    pub fn suggestions(&self, model: &str) {
+        // SAFETY: AppKit copies the borrowed JSON synchronously on the main thread.
+        unsafe { ply_suggestions(model.as_ptr(), model.len()) }
+    }
     pub fn results(&self, rows: &str) {
         // SAFETY: AppKit copies the borrowed text on the main thread.
         unsafe { ply_results(rows.as_ptr(), rows.len()) }

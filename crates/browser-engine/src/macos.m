@@ -662,6 +662,10 @@ void ply_focus_shell(void) {
 @property(nonatomic, strong) NSTextField *error;
 @property(nonatomic, strong) NSView *results;
 @property NSInteger chosen;
+@property(copy) NSArray<NSString *> *destinations;
+@property(copy) NSString *typed;
+@property BOOL deleting;
+- (void)submit:(NSInteger)index command:(int)code;
 - (void)highlight;
 
 @end
@@ -690,21 +694,56 @@ static __weak PlyAddress *address;
 }
 - (void)controlTextDidChange:(NSNotification *)note {
     self.error.hidden = YES;
-    emit(92, 0, 0);
+    self.destinations = nil;
+    self.results.subviews = @[];
+    self.chosen = 0;
+    self.typed = self.field.stringValue;
+    NSTextView *editor = (NSTextView *)self.field.currentEditor;
+    unsigned short key = NSApp.currentEvent.type == NSEventTypeKeyDown ? NSApp.currentEvent.keyCode : 0;
+    self.deleting = key == 51 || key == 117;
+    if (!editor.hasMarkedText) emit(92, 0, 0);
     self.needsLayout = YES;
+}
+- (void)fill:(NSString *)value selectedFrom:(NSUInteger)start {
+    NSText *editor = self.field.currentEditor;
+    self.field.stringValue = value;
+    editor.selectedRange = NSMakeRange(start, value.length - start);
+}
+- (void)submit:(NSInteger)index command:(int)code {
+    if (self.destinations && index >= 0 && (NSUInteger)index < self.destinations.count) {
+        NSString *value = self.destinations[index];
+        [self fill:value selectedFrom:value.length];
+        index = 0;
+    }
+    emit(code, index, 0);
 }
 - (BOOL)control:(NSControl *)control
                textView:(NSTextView *)editor
     doCommandBySelector:(SEL)selector {
+    if (editor.hasMarkedText) return NO;
+    if (self.destinations.count > 1 && selector == @selector(insertTab:)) {
+        NSString *value = self.destinations[MAX(1, self.chosen)];
+        [self fill:value selectedFrom:value.length];
+        self.destinations = nil;
+        self.results.subviews = @[];
+        self.chosen = 0;
+        self.needsLayout = YES;
+        return YES;
+    }
     if (self.results.subviews.count &&
         (selector == @selector(moveDown:) || selector == @selector(moveUp:))) {
         NSInteger n = self.results.subviews.count;
         self.chosen = (self.chosen + n + (selector == @selector(moveDown:) ? 1 : -1)) % n;
+        if (self.destinations) [self fill:self.typed selectedFrom:self.typed.length];
         [self highlight];
         return YES;
     }
-    if (selector == @selector(insertNewline:) || selector == @selector(cancelOperation:)) {
-        emit(selector == @selector(insertNewline:) ? 32 : 6, self.chosen, 0);
+    if (selector == @selector(insertNewline:)) {
+        [self submit:self.chosen command:32];
+        return YES;
+    }
+    if (selector == @selector(cancelOperation:)) {
+        emit(6, 0, 0);
         return YES;
     }
     return NO;
@@ -716,7 +755,7 @@ static __weak PlyAddress *address;
                                            .CGColor;
 }
 - (void)choose:(NSButton *)sender {
-    emit(32, sender.tag, 0);
+    [self submit:sender.tag command:32];
 }
 - (void)mouseDown:(NSEvent *)event {
     if (!NSPointInRect([self convertPoint:event.locationInWindow fromView:nil], self.panel.frame))
@@ -791,37 +830,82 @@ void ply_address_show(const uint8_t *bytes, size_t n) {
     animate(panel.layer, @"transform.scale", @0.97, @1, duration * 0.68);
     animate(overlay.layer, @"opacity", @0, @1, duration * 0.55);
 }
-void ply_results(const uint8_t *bytes, size_t n) {
+static void showRows(NSArray<NSString *> *labels) {
     PlyAddress *a = address;
     if (!a)
         return;
+    a.destinations = nil;
     a.results.subviews = @[];
     a.chosen = 0;
-    if (n) {
-        NSRange range = a.field.currentEditor.selectedRange;
-        if (range.length == 1 && a.field.stringValue.length == 1)
-            a.field.currentEditor.selectedRange = NSMakeRange(1, 0);
-        NSString *list = [[NSString alloc] initWithBytes:bytes
-                                                  length:n
-                                                encoding:NSUTF8StringEncoding];
-        NSInteger count = 0;
-        for (NSString *title in [list componentsSeparatedByString:@"\n"]) {
-            if (32 * (count + 1) > a.bounds.size.height - 104)
-                break;
-            NSButton *btn = [NSButton buttonWithTitle:[@"   " stringByAppendingString:title]
-                                               target:a
-                                               action:@selector(choose:)];
-            btn.bordered = NO;
-            btn.alignment = NSTextAlignmentLeft;
-            btn.wantsLayer = YES;
-            btn.tag = count++;
-            btn.layer.cornerRadius = 7;
-            btn.lineBreakMode = NSLineBreakByTruncatingTail;
-            [a.results addSubview:btn];
-        }
+    NSInteger count = 0;
+    for (NSString *title in labels) {
+        if (32 * (count + 1) > a.bounds.size.height - 104)
+            break;
+        NSButton *btn = [NSButton buttonWithTitle:[@"   " stringByAppendingString:title]
+                                           target:a
+                                           action:@selector(choose:)];
+        btn.bordered = NO;
+        btn.alignment = NSTextAlignmentLeft;
+        btn.wantsLayer = YES;
+        btn.tag = count++;
+        btn.layer.cornerRadius = 7;
+        btn.lineBreakMode = NSLineBreakByTruncatingTail;
+        [a.results addSubview:btn];
     }
     [a highlight];
     a.needsLayout = YES;
+}
+void ply_results(const uint8_t *bytes, size_t n) {
+    NSString *list = [[NSString alloc] initWithBytes:bytes length:n encoding:NSUTF8StringEncoding];
+    NSText *editor = address.field.currentEditor;
+    if (n && editor.selectedRange.length == 1 && address.field.stringValue.length == 1)
+        editor.selectedRange = NSMakeRange(1, 0);
+    showRows(n ? [list componentsSeparatedByString:@"\n"] : @[]);
+}
+void ply_suggestions(const uint8_t *bytes, size_t n) {
+    PlyAddress *a = address;
+    if (!a || a.destinations || !a.error.hidden) return;
+    NSDictionary *model = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:bytes length:n]
+                                                          options:0 error:nil];
+    NSString *query = model[@"query"];
+    NSArray *rows = model[@"rows"];
+    NSTextView *editor = (NSTextView *)a.field.currentEditor;
+    if (!rows.count || !editor || editor.hasMarkedText || ![query isEqual:a.typed] ||
+        ![query isEqual:a.field.stringValue]) return;
+    NSMutableArray *values = [NSMutableArray arrayWithObject:query];
+    NSMutableArray *labels = [NSMutableArray arrayWithObject:
+        [NSString stringWithFormat:@"↵   %@", [query stringByReplacingOccurrencesOfString:@"\n" withString:@" "]]];
+    for (NSArray *row in rows) {
+        [values addObject:row[1]];
+        [labels addObject:[NSString stringWithFormat:@"%@   ·   %@", row[1], row[0]]];
+    }
+    showRows(labels);
+    a.destinations = values;
+    for (NSButton *button in a.results.subviews) {
+        if (button.tag == 0) continue;
+        NSArray *row = rows[button.tag - 1];
+        NSString *title = row[0];
+        if (title.length > 32)
+            title = [[title substringToIndex:NSMaxRange([title rangeOfComposedCharacterSequenceAtIndex:31])]
+                     stringByAppendingString:@"…"];
+        NSMutableAttributedString *label = [[NSMutableAttributedString alloc]
+            initWithString:[NSString stringWithFormat:@"   %@   ", title]
+                attributes:@{NSFontAttributeName:[NSFont systemFontOfSize:13 weight:NSFontWeightMedium],
+                             NSForegroundColorAttributeName:NSColor.labelColor}];
+        [label appendAttributedString:[[NSAttributedString alloc] initWithString:row[1]
+            attributes:@{NSFontAttributeName:[NSFont systemFontOfSize:12],
+                         NSForegroundColorAttributeName:NSColor.secondaryLabelColor}]];
+        button.attributedTitle = label;
+        button.toolTip = row[1];
+    }
+    NSString *host = model[@"inline"];
+    if ([host isKindOfClass:NSString.class] && !a.deleting && a.results.subviews.count > 1 &&
+        NSEqualRanges(editor.selectedRange, NSMakeRange(query.length, 0))) {
+        NSString *completed = [query stringByAppendingString:[host substringFromIndex:query.length]];
+        [a fill:completed selectedFrom:query.length];
+        a.chosen = 1;
+        [a highlight];
+    }
 }
 void ply_prompt(const uint8_t *bytes, size_t n) {
     address.field.placeholderString = [[NSString alloc] initWithBytes:bytes
@@ -934,7 +1018,7 @@ void ply_monitor(void) {
       if (address) {
           if (event.type == NSEventTypeKeyDown && event.keyCode == 36 &&
               mods == NSEventModifierFlagCommand) {
-              emit(39, 0, 0);
+              [address submit:address.chosen command:39];
               return nil;
           }
           if (event.type == NSEventTypeKeyDown && mods == NSEventModifierFlagCommand) {

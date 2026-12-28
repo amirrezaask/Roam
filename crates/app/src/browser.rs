@@ -78,6 +78,8 @@ impl Window {
             Action::Address | Action::Back | Action::Forward | Action::Reload | Action::Stop
                 if self.focused_kind() != PaneKind::Browser => {}
             Action::Address => {
+                // Warm the read-only history index while the editor opens.
+                self.request_completion("");
                 let value = if self.nav.url == HOME {
                     ""
                 } else {
@@ -146,6 +148,7 @@ fn poll(s: &mut Window, _: f64, tx: &mut Tx) -> bool {
             dirty |= s.input(input, tx);
         }
     }
+    s.poll_completion();
     dirty
 }
 

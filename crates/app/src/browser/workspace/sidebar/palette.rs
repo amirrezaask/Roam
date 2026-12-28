@@ -58,7 +58,30 @@ impl Window {
         }
     }
 
-    pub(in crate::browser::workspace) fn results(&self, value: &str) {
+    pub(in crate::browser) fn request_completion(&mut self, value: &str) {
+        if self.ws.side.editor == Editor::Address
+            && value.len() <= 256
+            && !value.starts_with('!')
+            && self.ws.side.history.is_some()
+            && let Some(dir) = browser_engine::data_dir()
+        {
+            self.ws
+                .side
+                .completion
+                .request(&dir.join("history.sqlite3"), value);
+        }
+    }
+
+    pub(in crate::browser) fn poll_completion(&self) {
+        if let Some(model) = self.ws.side.completion.ready()
+            && self.editing
+            && self.ws.side.editor == Editor::Address
+        {
+            self.engine.suggestions(&model);
+        }
+    }
+
+    pub(in crate::browser::workspace) fn results(&mut self, value: &str) {
         if !matches!(self.ws.side.editor, Editor::Address | Editor::New(_)) {
             return;
         }
@@ -70,6 +93,7 @@ impl Window {
                 .collect::<Vec<_>>()
                 .join("\n")
         } else {
+            self.request_completion(value);
             String::new()
         };
         self.engine.results(&labels);
