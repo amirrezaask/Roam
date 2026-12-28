@@ -342,7 +342,7 @@ static NSString *plyModelName(NSString *value) {
 @property(nonatomic,copy) NSArray<NSString *> *effortLevels;
 @property(nonatomic, strong) PlyComposerButton *sendButton, *stopButton, *voiceButton, *directoryButton, *permissionButton, *usageButton;
 @property(nonatomic, strong) NSPopover *attachmentPopover;
-@property(nonatomic, strong) NSTextField *usageLabel, *editingLabel;
+@property(nonatomic, strong) NSTextField *editingLabel;
 @property(nonatomic, strong) PlyComposerButton *cancelEditButton;
 @property(nonatomic, strong) NSMutableDictionary *state;
 @property(nonatomic, strong) NSMutableArray<NSString *> *attachments;
@@ -590,9 +590,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
         [surface addSubview:view];
 
     _directoryButton = plyComposerButton(@"Directory", nil, @"Choose working directory", self, @selector(directory:));
-    _usageLabel = plyComposerLabel(@"", 11, NSColor.secondaryLabelColor);
     [self addSubview:_directoryButton];
-    [self addSubview:_usageLabel];
 
     _queueScroll = [[NSScrollView alloc] initWithFrame:NSZeroRect];
     _queueScroll.borderType = NSNoBorder;
@@ -648,10 +646,12 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     if ((!request && width >= 540) || width < 300 || self.attachments.count) return NO;
     NSString *draft = self.editor.string ?: @"";
     if ([draft rangeOfCharacterFromSet:NSCharacterSet.newlineCharacterSet].location != NSNotFound) return NO;
-    CGFloat actions = 49 + 32 + 32 + 17 + (width >= 380 ? 28 : 0);
+    // Use the same inset and action widths as arrangeComposer, including
+    // the disabled send control and the second action while queueing.
     BOOL running = [self.state[@"running"] boolValue];
-    if (draft.length || self.editingIndex >= 0) actions += 41;
-    if (running) actions += 41;
+    BOOL queueing = running && (self.editingIndex >= 0 ||
+        [draft stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length);
+    CGFloat actions = 2 + 53 + 12 + 64 + 41 + (queueing ? 41 : 0) + (width >= 342 ? 28 : 0);
     CGFloat textWidth = ceil([draft sizeWithAttributes:@{NSFontAttributeName:self.editor.font ?: [NSFont systemFontOfSize:18]}].width);
     return textWidth + 8 <= MAX(0, width - actions);
 }
@@ -722,10 +722,10 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     self.stopButton.hidden = !running;
     self.sendButton.hidden = running && !hasDraft && !editing;
     self.directoryButton.hidden = YES;
-    self.usageLabel.hidden = YES;
     self.permissionButton.hidden = compact;
     self.modelButton.hidden = compact;
-    self.usageButton.hidden = compact && innerW < 380;
+    self.voiceButton.hidden = NO;
+    self.usageButton.hidden = compact && innerW < 340;
     self.moreButton.hidden = !compact;
     self.chipScroll.hidden = !chip;
     if (compact) {
@@ -758,20 +758,29 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
         if (!self.sendButton.hidden) {
             right -= 38; self.sendButton.frame = NSMakeRect(right, by - 1, 38, 38); right -= 3;
         }
-        right -= 32; self.voiceButton.frame = NSMakeRect(right, by, 32, 36);
+        // Preserve the primary actions first. Dictation remains in the menu.
+        self.voiceButton.hidden = right < 116;
+        if (!self.voiceButton.hidden) {
+            right -= 32; self.voiceButton.frame = NSMakeRect(right, by, 32, 36);
+        }
         CGFloat available = MAX(0, right - (48 + permissionW) - 6);
         CGFloat effortW = ceil([self.modelButton.suffix sizeWithAttributes:@{NSFontAttributeName:self.modelButton.font}].width)+5;
         CGFloat ideal = plyComposerButtonWidth(self.modelButton,245)-6+(self.modelButton.decorSymbol.length?20:0);
-        CGFloat ring = available >= ideal + effortW + 27 ? 27 : 0;
+        CGFloat ring = available >= MIN(92,ideal) + effortW + 27 ? 27 : 0;
         self.usageButton.hidden = !ring;
         CGFloat modelW = MIN(ideal, MAX(0, available - effortW - ring));
         self.modelButton.frame = NSMakeRect(right - effortW - modelW, by + 1, modelW + effortW, 34);
         self.usageButton.frame = NSMakeRect(right - effortW - modelW - 26, by + 2, 26, 32);
-        if (modelW < MIN(92,ideal)) {
+        if (!ring) {
             self.usageButton.hidden = self.modelButton.hidden = YES;
-            self.moreButton.hidden = NO;
+            self.moreButton.hidden = right < 82;
             if (right < 86+permissionW) self.permissionButton.hidden=YES;
-            self.moreButton.frame = NSMakeRect(48 + (self.permissionButton.hidden?0:permissionW), by, 32, 36);
+            self.moreButton.frame = NSMakeRect(right - 32, by, 32, 36);
+            if (right >= 112) {
+                if (right < 114 + permissionW) self.permissionButton.hidden = YES;
+                self.usageButton.hidden = NO;
+                self.usageButton.frame = NSMakeRect(right - 60, by + 2, 26, 32);
+            }
         }
     }
     self.editor.frame = NSMakeRect(0, 0, MAX(0, self.editorScroll.contentSize.width),
@@ -975,14 +984,13 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     }
     self.moreButton.toolTip = unrestricted ? @"Composer options, unrestricted access" : @"Composer options";
     self.moreButton.accessibilityLabel = self.moreButton.toolTip;
-    NSMutableArray *status = [NSMutableArray array];
-    for (NSString *s in @[plyComposerString(model[@"usage"]), plyComposerString(model[@"limits"])])
-        if (s.length) [status addObject:s];
-    NSString *usage=plyComposerString(model[@"usage"]);
-    self.usageButton.fraction=[usage containsString:@"%"]?MIN(1,MAX(0,usage.doubleValue/100)):0;
+    NSDictionary *details = [model[@"usageDetails"] isKindOfClass:NSDictionary.class] ? model[@"usageDetails"] : nil;
+    NSNumber *used = details[@"tokens"], *limit = details[@"contextWindow"];
+    BOOL known = [used isKindOfClass:NSNumber.class] && [limit isKindOfClass:NSNumber.class] && limit.doubleValue > 0;
+    self.usageButton.fraction = known ? MIN(1, MAX(0, used.doubleValue / limit.doubleValue)) : 0;
+    NSString *context = known ? [NSString stringWithFormat:@"%.1f%% context used", self.usageButton.fraction*100] : @"Context usage unavailable";
+    self.usageButton.accessibilityLabel = [@"Usage and limits, " stringByAppendingString:context];
     self.usageButton.needsDisplay=YES;
-    self.usageLabel.stringValue = [status componentsJoinedByString:@" · "];
-    self.usageLabel.toolTip = self.usageLabel.stringValue;
     BOOL running = [model[@"running"] boolValue], disabled = [model[@"disabled"] boolValue];
     self.editor.editable = !disabled;
     for (NSButton *button in @[self.attachButton,self.modelButton,self.moreButton,self.voiceButton,
@@ -994,7 +1002,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     [self.sendButton setNeedsDisplay:YES];
     self.sendButton.enabled = !disabled && ([self.editor.string stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length > 0 || self.attachments.count > 0);
     self.modelButton.selectedTint = self.effortPopover.shown || [model[@"plan"] boolValue];
-    self.usageButton.toolTip = @"Show context usage and quota reset times";
+    self.usageButton.toolTip = [context stringByAppendingString:@" · Show usage and limits"];
     self.permissionButton.toolTip = selected
         ? [NSString stringWithFormat:@"%@ · Changes apply to the next turn", selected[@"detail"] ?: selected[@"title"]]
         : @"Choose permission mode";
@@ -1607,7 +1615,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     NSString *context = @"Token usage unavailable";
     if (tokens) {
         context = [NSString stringWithFormat:@"%@ tokens used", [numbers stringFromNumber:tokens]];
-        if (window.doubleValue > 0) context = [NSString stringWithFormat:@"%@ of %@ tokens used (%.0f%%)",
+        if (window.doubleValue > 0) context = [NSString stringWithFormat:@"%@ of %@ tokens used (%.1f%%)",
             [numbers stringFromNumber:tokens], [numbers stringFromNumber:window], 100 * tokens.doubleValue / window.doubleValue];
     }
     NSMutableArray<NSArray<NSString *> *> *rows = [NSMutableArray arrayWithObject:@[@"Context", context]];
@@ -1879,6 +1887,8 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
 - (void)optionsMenu:(id)sender {
     __weak PlyAgentComposer *weakSelf = self;
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Composer options"];
+    if (self.voiceButton.hidden)
+        [self addMenuItem:menu title:@"Start dictation" checked:NO enabled:self.voiceButton.enabled handler:^{ [weakSelf dictate:nil]; }];
     [self addMenuItem:menu title:@"Model…" checked:NO enabled:YES handler:^{ [weakSelf modelMenu:nil]; }];
     [self addMenuItem:menu title:@"Reasoning effort…" checked:NO enabled:YES handler:^{ [weakSelf effortMenu:nil]; }];
     BOOL unrestricted = NO;

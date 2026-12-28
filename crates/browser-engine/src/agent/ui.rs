@@ -246,7 +246,7 @@ impl Hub {
             "models":self.models,"model":model,"effort":o["effort"].as_str().or_else(||s.base["reasoningEffort"].as_str()).unwrap_or_default(),
             "harnessName":"Codex","permissionMenu":s.permission_menu(),"permission":s.permission_id(),"plan":o["plan"]==true,
             "fast":o["fast"].as_bool().unwrap_or(s.base["serviceTier"]=="fast"),
-            "usage":s.usage,"limits":self.limits,"usageDetails":s.usage_details,
+            "usageDetails":s.usage_details,
             "limitDetails":self.limit_details,"skills":s.skills,
             "submission":s.submission,"preview":s.preview.as_ref().map(|(_,msg)|msg),
             "turns":s.turns.as_slice(),"requests":s.requests,

@@ -79,3 +79,15 @@ The numbered rows above describe the original build. This round covers the follo
 ### Release profiling limits
 
 An optimized build with Rune frame logging recorded no new Rune frames in the first three-second empty-window sample (two package-idle wakeups and 270 interrupt wakeups in the host process). A live Luna Low response rendered 12 items and a copyable code block. The trace contained only seven Rune presentations overall and the automation session reset during repeated zoom checks. This sample cannot establish native AppKit streaming or resize frame times, or attribute wakeups to the Agent pane. A synchronized Instruments capture of AppKit and Rune remains open.
+
+### Second pass
+
+The compact composer now budgets space for both queue and stop during a turn. In constrained layouts, dictation moves into Composer options. The usage ring reads the token count and context window directly. It stays visible at the tested composer widths from 342 points up. The native M11 check covers 11 widths from 180 to 958 points, three draft states and both running and resting turns, with bounds and overlap assertions.
+
+A live read-only Luna Low turn produced code and a table while switching from zoom to split. Escape returned focus from usage details to the editor. The ring reported 6.1% for 15,710 of 258,400 tokens. This exposed inconsistent rounding in the popover and an incorrect button role on the noninteractive Thinking label. Both were corrected after the live check.
+
+Code controls now retain their AppKit identity across streaming updates and table layout changes. The fixture checks that a copy button survives 32 text appends and 32 width changes, then disappears when its block goes away. Timings cover synchronous rich-text updates and layout only. They exclude model latency, full-window composition and display presentation.
+
+One packaged Apple Silicon run measured 0.377 ms median and 0.436 ms p95 per append, and 0.429 ms median and 0.517 ms p95 per resize. These are fixture measurements of a single response with code and a table. Run `scripts/check-m11` to repeat the native checks. Do not extrapolate these figures to a frame rate or long conversations.
+
+The previous DMG and the first build of this pass both failed the terminal floating-unzoom check. In a diagnostic run, Rust had changed zoom state but the native floating button was absent. Zoom now applies the current workspace geometry and toolbar to AppKit during the command. The normal view pass shares the same tile placement function. The browser fixture checks the target ID and zoom state in addition to the original 350 ms presentation and intermediate-frame assertions.

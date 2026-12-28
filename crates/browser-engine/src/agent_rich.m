@@ -660,26 +660,43 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
         [restored addObject:[NSValue valueWithRange:r]];
     }
     if (restored.count) _textView.selectedRanges = restored;
-    for (NSButton *button in _buttons) [button removeFromSuperview];
+    // Keep focus, hover and copy confirmation across deltas and table reflow.
+    NSMutableDictionary<NSNumber *, NSButton *> *previous = [NSMutableDictionary dictionary];
+    for (NSButton *button in _buttons) previous[@(button.tag)] = button;
     [_buttons removeAllObjects];
     for (NSDictionary *block in _blocks) {
-        NSUInteger key = [block[@"key"] unsignedIntegerValue];
-        for (NSNumber *kind in ([block[@"collapse"] boolValue] ? @[@0, @1] : @[@0])) {
-            NSButton *button = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:
-                (kind.integerValue ? ([block[@"expanded"] boolValue] ? @"chevron.up" : @"chevron.down") : @"doc.on.doc")
-                accessibilityDescription:nil] target:self action:@selector(codeAction:)];
-            button.bordered = NO;
-            button.contentTintColor = NSColor.secondaryLabelColor;
-            button.imagePosition = NSImageOnly;
-            button.tag = (NSInteger)(key * 2 + kind.integerValue);
-            button.toolTip = kind.integerValue ? ([block[@"expanded"] boolValue] ? @"Collapse code" : @"Expand code") : @"Copy code";
-            button.accessibilityLabel = button.toolTip;
-            [self addSubview:button];
+        NSInteger base = [block[@"key"] integerValue] * 2;
+        for (NSInteger kind = 0; kind <= [block[@"collapse"] boolValue]; kind++) {
+            NSNumber *tag = @(base + kind);
+            NSButton *button = previous[tag];
+            if (button) {
+                [previous removeObjectForKey:tag];
+            } else {
+                button = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"doc.on.doc"
+                    accessibilityDescription:nil] target:self action:@selector(codeAction:)];
+                button.bordered = NO;
+                button.contentTintColor = NSColor.secondaryLabelColor;
+                button.imagePosition = NSImageOnly;
+                button.tag = tag.integerValue;
+                button.toolTip = button.accessibilityLabel = @"Copy code";
+                [self addSubview:button];
+            }
+            if (kind) {
+                BOOL expanded = [block[@"expanded"] boolValue];
+                button.image = [NSImage imageWithSystemSymbolName:expanded ? @"chevron.up" : @"chevron.down"
+                    accessibilityDescription:nil];
+                button.toolTip = button.accessibilityLabel = expanded ? @"Collapse code" : @"Expand code";
+            }
             [_buttons addObject:button];
         }
     }
+    for (NSButton *button in previous.allValues) [button removeFromSuperview];
     _lastWidth = -1;
     [self setNeedsLayout:YES];
+}
+- (void)resetCopy:(NSButton *)button {
+    button.toolTip = button.accessibilityLabel = @"Copy code";
+    button.image = [NSImage imageWithSystemSymbolName:@"doc.on.doc" accessibilityDescription:nil];
 }
 - (void)codeAction:(NSButton *)sender {
     NSUInteger key = (NSUInteger)sender.tag / 2;
@@ -695,14 +712,10 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
             NSPasteboard *pasteboard = NSPasteboard.generalPasteboard;
             [pasteboard clearContents];
             [pasteboard setString:block[@"code"] forType:NSPasteboardTypeString];
-            sender.toolTip = @"Copied";
+            [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(resetCopy:) object:sender];
+            sender.toolTip = sender.accessibilityLabel = @"Copied";
             sender.image = [NSImage imageWithSystemSymbolName:@"checkmark" accessibilityDescription:nil];
-            __weak NSButton *weak = sender;
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                NSButton *button = weak;
-                button.toolTip = @"Copy code";
-                button.image = [NSImage imageWithSystemSymbolName:@"doc.on.doc" accessibilityDescription:nil];
-            });
+            [self performSelector:@selector(resetCopy:) withObject:sender afterDelay:1.5];
             break;
         }
     }

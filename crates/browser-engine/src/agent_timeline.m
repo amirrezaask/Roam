@@ -71,6 +71,7 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
 }
 - (void)activated:(id)sender { if (self.invoke) self.invoke(); }
 - (NSString *)accessibilityRole {
+    if (!self.action) return NSAccessibilityStaticTextRole;
     return self.disclosure ? NSAccessibilityDisclosureTriangleRole : NSAccessibilityButtonRole;
 }
 - (BOOL)accessibilityExpanded { return self.expanded; }

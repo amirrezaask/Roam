@@ -17,6 +17,7 @@ impl super::check::Check {
                     && probe(b, 28)
                     && probe(b, 29)
                     && probe(b, 30)
+                    && probe(b, 31)
                     && probe(a, 25)
             }
             3 => probe(a, 26) && probe(a, 10),

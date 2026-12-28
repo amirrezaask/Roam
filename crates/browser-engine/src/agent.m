@@ -305,6 +305,72 @@ void ply_agent_command(int pane,int code) {
     }
 }
 
+// Exercise actual AppKit geometry, including the second action during a turn.
+static BOOL plyCheckComposerLayouts(NSDictionary *model) {
+    PlyAgentComposer *view = [PlyAgentComposer new];
+    NSMutableDictionary *sample = [model mutableCopy];
+    sample[@"usageDetails"] = @{@"tokens":@1, @"contextWindow":@8};
+    [view apply:sample];
+    if (fabs(view.usageButton.fraction - .125) > .001) return NO;
+    NSArray *controls = @[view.attachButton, view.moreButton, view.permissionButton,
+        view.modelButton, view.usageButton, view.voiceButton, view.stopButton,
+        view.sendButton, view.editorScroll];
+    CFTimeInterval start = CACurrentMediaTime();
+    NSUInteger count = 0;
+    for (NSNumber *running in @[@NO, @YES]) {
+        view.state[@"running"] = running;
+        for (NSString *draft in @[@"", @"hello", @"first\nsecond"]) {
+            [view replaceEditor:draft attachments:@[]];
+            for (NSNumber *width in @[@180,@238,@300,@341,@342,@380,@415,@539,@540,@600,@958]) {
+                [view setFrameSize:NSMakeSize(width.doubleValue, 240)];
+                [view layoutSubtreeIfNeeded];
+                count++;
+                if (width.intValue >= 342 && view.usageButton.hidden) return NO;
+                for (NSView *control in controls) {
+                    if (control.hidden) continue;
+                    if (!NSContainsRect(view.surface.bounds, control.frame)) return NO;
+                    for (NSView *other in controls)
+                        if (other != control && !other.hidden && NSIntersectsRect(control.frame, other.frame)) return NO;
+                }
+            }
+        }
+    }
+    fprintf(stderr,"M11 checked %lu native composer layouts in %.2f ms\n",
+        (unsigned long)count, (CACurrentMediaTime()-start)*1000);
+    return YES;
+}
+
+// Measure synchronous native work separately from Rune presentation.
+static BOOL plyCheckRichUpdates(void) {
+    PlyRichText *view = [PlyRichText new];
+    NSString *body = @"**Example**\n```rust\nlet value = 42;\n```\n\n| Type | Meaning |\n| --- | --- |\n| i32 | Signed |\n";
+    [view updateText:body scale:1];
+    [view heightForWidth:420];
+    NSButton *copy = nil;
+    for (NSView *child in view.subviews)
+        if ([child isKindOfClass:NSButton.class] && [child.accessibilityLabel isEqual:@"Copy code"])
+            copy = (NSButton *)child;
+    if (!copy) return NO;
+    for (int phase=0; phase<2; phase++) {
+        NSMutableArray<NSNumber *> *times = [NSMutableArray array];
+        for (int i=0; i<32; i++) {
+            CFTimeInterval start = CACurrentMediaTime();
+            if (!phase) {
+                body = [body stringByAppendingString:@"More text. "];
+                [view updateText:body scale:1];
+            }
+            CGFloat height = [view heightForWidth:phase ? 425+i*12 : 420];
+            [times addObject:@((CACurrentMediaTime()-start)*1000)];
+            if (copy.superview != view || copy.hidden || height <= 0) return NO;
+        }
+        [times sortUsingSelector:@selector(compare:)];
+        fprintf(stderr,"M11 native rich text %s median %.3f ms p95 %.3f ms\n",
+            phase ? "resize" : "append",times[16].doubleValue,times[30].doubleValue);
+    }
+    [view updateText:@"Plain text" scale:1];
+    return copy.superview == nil;
+}
+
 // Exercise the native editor and controls only in the isolated loopback fixture.
 bool ply_agent_probe(int pane,int code) {
     if (!getenv("PLY_CHECK_M11") || !getenv("PLY_CHECK_URL") || !getenv("PLY_FIXTURE_DIR"))return false;
@@ -334,6 +400,7 @@ bool ply_agent_probe(int pane,int code) {
     if(code==24){[a route:@{@"action":@"retry"}];return true;}
     if(code==28) { extern bool ply_check_agent_keys(int); return ply_check_agent_keys(pane); }
     if(code==29)return [PlyAgentApproval exerciseQuestionControls];
+    if(code==31)return plyCheckComposerLayouts(a.model) && plyCheckRichUpdates();
     if(code==30) {
         PlyRichText *table=[[PlyRichText alloc] initWithFrame:NSZeroRect];
         [table updateText:@"| **Type | Meaning** |\n| --- | --- |\n| Rust | Slice |" scale:1];

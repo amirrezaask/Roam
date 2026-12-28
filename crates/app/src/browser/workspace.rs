@@ -424,6 +424,19 @@ impl Window {
                 let tab = self.ws.tab_mut();
                 tab.zoom = !tab.zoom;
                 tab.overview = false;
+                // Zoom changes native surfaces even when the Rune background
+                // has no pixels to redraw. Commit both hosts in this event.
+                if area.w > 0. && area.h > 0. {
+                    let rail = self.ws.rail_width();
+                    self.engine.canvas(
+                        rail,
+                        self.ws.side.right(),
+                        self.ws.side.hover() && !self.ws.horizontal(),
+                        self.duration(),
+                    );
+                    self.arrange_native_tiles(&self.ws.tab().layout(area, self.ws.gap));
+                    self.toolbar(area.w + rail);
+                }
             }
             17 => return self.reopen(tx),
 
@@ -769,6 +782,28 @@ impl Window {
                     .transition_motion(ease(d * 0.3), ease(d * 0.75)),
             );
         }
+        if matches!(ws.drag, Some(Drag::Header(..)))
+            && ws.lift.is_some()
+            && let Some((_, r)) = rects.iter().find(|(id, _)| *id == tab.focused())
+        {
+            root = root.child(
+                el().key("drag-origin")
+                    .absolute(r.x, r.y)
+                    .size(r.w, r.h)
+                    .radius(ws.radius as f32)
+                    .fill(theme.control_off)
+                    .border(1., ws.prefs.accent().alpha(0.35))
+                    .transition(rune::Transition::opacity())
+                    .transition_motion(ease(d * 0.4), ease(d * 0.55)),
+            );
+        }
+        self.arrange_native_tiles(&rects);
+        root
+    }
+
+    fn arrange_native_tiles(&self, rects: &[(Id, Rect)]) {
+        let ws = &self.ws;
+        let tab = ws.tab();
         let header = rects.len() > 1 || (!ws.horizontal() && ws.tabs.len() > 1 && !tab.zoom);
         for (&id, pane) in &ws.panes {
             let pos = rects.iter().find(|(i, _)| *i == id);
@@ -776,16 +811,6 @@ impl Window {
             let grip = if id == tab.focused()
                 && let (Some(Drag::Header(px, py)), Some((dx, dy))) = (ws.drag, ws.lift)
             {
-                root = root.child(
-                    el().key("drag-origin")
-                        .absolute(r.x, r.y)
-                        .size(r.w, r.h)
-                        .radius(ws.radius as f32)
-                        .fill(theme.control_off)
-                        .border(1., ws.prefs.accent().alpha(0.35))
-                        .transition(rune::Transition::opacity())
-                        .transition_motion(ease(d * 0.4), ease(d * 0.55)),
-                );
                 let grip = [px - r.x, py - r.y];
                 r.x += dx;
                 r.y += dy;
@@ -812,7 +837,6 @@ impl Window {
                 },
             );
         }
-        root
     }
     pub(super) fn zoomed(&self) -> bool {
         self.ws.tab().zoom

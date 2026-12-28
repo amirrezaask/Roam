@@ -53,7 +53,6 @@ pub(crate) struct Hub {
     history: Vec<Value>,
     cursor: String,
     models: Vec<Value>,
-    limits: String,
     limit_details: Value,
     changes: VecDeque<(usize, Value)>,
     saved_at: Option<Instant>,
@@ -517,17 +516,10 @@ impl Hub {
             }
             "thread/tokenUsage/updated" => {
                 let usage = &p["tokenUsage"];
-                let tokens = usage["last"]["totalTokens"].as_u64().unwrap_or_default();
                 s.usage_details = json!({
                     "tokens": usage["last"]["totalTokens"],
                     "contextWindow": usage["modelContextWindow"]
                 });
-                s.usage = match usage["modelContextWindow"].as_u64() {
-                    Some(max) if max > 0 => {
-                        format!("{}% context", tokens.saturating_mul(100) / max)
-                    }
-                    _ => format!("{tokens} tokens"),
-                };
                 s.dirty = true;
             }
             "error" if p["willRetry"] != true => {
@@ -539,15 +531,6 @@ impl Hub {
     }
     fn rates(&mut self, v: &Value) {
         self.limit_details = json!({ "primary": v["primary"], "secondary": v["secondary"] });
-        self.limits = ["primary", "secondary"]
-            .iter()
-            .filter_map(|&k| {
-                let used = v[k]["usedPercent"].as_i64()?;
-                let minutes = v[k]["windowDurationMins"].as_i64().unwrap_or_default();
-                Some(format!("{}% left · {}h", 100 - used, minutes / 60))
-            })
-            .collect::<Vec<_>>()
-            .join("   ");
         self.all();
     }
     fn response(&mut self, id: usize, method: &str, mut v: Value) {

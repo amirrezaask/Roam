@@ -74,7 +74,6 @@ pub(super) struct Session {
     pub loaded: bool,
     pub skills: Vec<Value>,
     pub requests: Vec<Value>,
-    pub usage: String,
     pub usage_details: Value,
     pub error: String,
     pub dirty: bool,

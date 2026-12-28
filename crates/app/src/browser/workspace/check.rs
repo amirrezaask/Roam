@@ -388,6 +388,8 @@ impl Check {
                 delay = 350;
             }
             8 => {
+                assert!(s.zoomed(), "zoom state changed before presentation");
+                assert_eq!(s.ws.id(), 0, "zoom target changed before presentation");
                 let w = s.engine.presentation_width(0).unwrap();
                 assert!(
                     (w - s.ws.area.get().w).abs() < 1.,
