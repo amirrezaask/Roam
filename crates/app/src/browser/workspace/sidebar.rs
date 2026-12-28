@@ -3,6 +3,7 @@ mod input;
 mod menu;
 mod palette;
 mod session;
+mod strip;
 mod view;
 use super::*;
 use serde::{Deserialize, Serialize};
@@ -100,6 +101,7 @@ enum Row {
     New,
     Add,
     Options,
+    Picker,
 }
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(super) enum Editor {
@@ -373,7 +375,7 @@ impl Workspace {
         order
     }
     pub(in crate::browser) fn home_rect(&self, w: f32) -> (f32, f32) {
-        let rail = self.side.width(w);
+        let rail = self.sidebar_width(w);
         (if self.side.right() { 0. } else { rail }, w - rail)
     }
     fn assign(&mut self, key: Id, group: Option<Id>) {
@@ -558,7 +560,7 @@ impl Window {
     pub(super) fn sidebar_command(&mut self, code: i32, tx: &mut Tx) {
         let t = &self.ws.tabs[self.ws.active];
         match code {
-            33 => self.prompt(Editor::New(t.group), ""),
+            33 => self.create_tab(HOME, t.group, String::new(), tx),
             34 => self.prompt(Editor::Group, ""),
             35 => self.prompt(Editor::Name(t.key), &self.ws.label(t)),
             36 => self.prompt(Editor::New(None), ">"),
@@ -595,6 +597,23 @@ mod tests {
             });
         }
         ws
+    }
+    #[test]
+    fn horizontal_tabs_follow_the_current_group_without_changing_panes() {
+        let mut ws = workspace();
+        assert!(!ws.horizontal());
+        ws.prefs.look.tabs = "Horizontal".into();
+        ws.assign(1, Some(10));
+        ws.assign(3, Some(10));
+        ws.active = 3;
+        ws.pages.insert(12, Navigation::default());
+        ws.tab_mut().insert(12, Right);
+        assert_eq!(ws.sidebar_width(1180.), 0.);
+        assert_eq!(ws.members(), [1, 3]);
+        assert!(ws.picker_items().contains(&"✓  Group 10".into()));
+        ws.prefs.look.tabs = "Vertical".into();
+        assert!(ws.sidebar_width(1180.) > 0.);
+        assert_eq!(ws.tab().ids().collect::<Vec<_>>(), [3, 12]);
     }
     #[test]
     fn collapsed_group_keeps_canvas_and_keyboard_order() {

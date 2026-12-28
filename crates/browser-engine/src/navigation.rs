@@ -91,6 +91,7 @@ unsafe extern "C" {
     fn ply_monitor();
     fn ply_link_modifier() -> i32;
     fn ply_check_close();
+    fn ply_check_aux_close() -> bool;
     fn ply_dock(handle: *mut c_void, id: i32) -> *mut c_void;
     fn ply_undock(handle: *mut c_void);
     fn ply_address_show(bytes: *const u8, n: usize);
@@ -100,6 +101,7 @@ unsafe extern "C" {
     fn ply_canvas(width: f32, right: bool, hover: bool, duration: f32);
     fn ply_results(bytes: *const u8, n: usize);
     fn ply_prompt(bytes: *const u8, n: usize);
+    fn ply_toolbar(bytes: *const u8, n: usize);
     fn ply_menu(bytes: *const u8, n: usize);
     fn ply_presentation_width(handle: *mut c_void) -> f32;
     fn ply_reduce_motion() -> bool;
@@ -434,6 +436,10 @@ impl Engine {
             self.click(i, x, y);
         }
     }
+    pub fn check_aux_close(&self) {
+        // SAFETY: the isolated M2 probe owns all three live AppKit windows.
+        assert!(unsafe { ply_check_aux_close() });
+    }
     pub fn check_close_button(&self) {
         // SAFETY: the M2 probe owns the live main window on the AppKit thread.
         unsafe { ply_check_close() }
@@ -636,6 +642,10 @@ impl Engine {
     pub fn prompt(&self, label: &str) {
         // SAFETY: the main thread copies the string before returning.
         unsafe { ply_prompt(label.as_ptr(), label.len()) }
+    }
+    pub fn toolbar(&self, model: &str) {
+        // SAFETY: the main-thread bridge copies the serialized controls synchronously.
+        unsafe { ply_toolbar(model.as_ptr(), model.len()) }
     }
     pub fn menu(&self, items: &str) {
         // SAFETY: AppKit copies all labels before scheduling presentation.

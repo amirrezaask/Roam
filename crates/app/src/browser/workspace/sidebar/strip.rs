@@ -1,0 +1,126 @@
+use super::*;
+impl Workspace {
+    pub(in crate::browser) fn horizontal(&self) -> bool {
+        self.prefs.look.tabs == "Horizontal"
+    }
+    pub(in crate::browser::workspace) fn sidebar_width(&self, w: f32) -> f32 {
+        if self.horizontal() {
+            0.
+        } else {
+            self.side.width(w)
+        }
+    }
+    pub(super) fn members(&self) -> Vec<usize> {
+        let group = self.displayed().group;
+        self.order()
+            .into_iter()
+            .filter(|&i| self.tabs[i].group == group)
+            .collect()
+    }
+    pub(super) fn picker_items(&self) -> Vec<String> {
+        let active = self.displayed();
+        let mark = |on| if on { "✓  " } else { "" };
+        let mut items = vec![format!("{}Ungrouped", mark(active.group.is_none()))];
+        for g in &self.side.groups {
+            items.push(format!("{}{}", mark(active.group == Some(g.id)), g.name));
+        }
+        items.push("New Group…".into());
+        if active.group.is_some() {
+            items.push("Manage Group…".into());
+        }
+        items.extend(["Tab Actions…", "More…"].map(String::from));
+        for i in self.members() {
+            let t = &self.tabs[i];
+            items.push(format!("{}{}", mark(active.key == t.key), self.label(t)));
+        }
+        items
+    }
+}
+
+impl Window {
+    pub(in crate::browser::workspace) fn group_picker(&mut self) {
+        self.show_menu(Row::Picker);
+    }
+    pub(super) fn pick(&mut self, i: usize, tx: &mut Tx) {
+        let n = self.ws.side.groups.len();
+        if i <= n {
+            let group = i.checked_sub(1).map(|k| self.ws.side.groups[k].id);
+            if self.ws.tabs[self.ws.active].group == group {
+                return;
+            }
+            if let Some(idx) = self
+                .ws
+                .side
+                .recent
+                .iter()
+                .filter_map(|&k| self.ws.index(k))
+                .find(|&j| self.ws.tabs[j].group == group)
+                .or_else(|| self.ws.tabs.iter().position(|t| t.group == group))
+            {
+                self.activate(idx, tx);
+            } else {
+                self.create_tab(HOME, group, String::new(), tx);
+            }
+            return;
+        }
+        let t = &self.ws.tabs[self.ws.active];
+        let action = i - n;
+        match action + usize::from(action > 1 && t.group.is_none()) {
+            1 => self.sidebar_command(34, tx),
+            2 => {
+                if let Some(g) = t.group {
+                    self.show_menu(Row::Group(g))
+                }
+            }
+            3 => self.show_menu(Row::Tab(t.key)),
+            4 => self.show_menu(Row::Options),
+            j => {
+                if let Some(&idx) = self.ws.members().get(j - 5) {
+                    self.activate(idx, tx)
+                }
+            }
+        }
+    }
+    pub(in crate::browser) fn toolbar(&self, w: f32) {
+        let ws = &self.ws;
+        let mut tabs = Vec::new();
+        if ws.horizontal() {
+            let members = ws.members();
+            let active = ws.displayed();
+            let index = members
+                .iter()
+                .position(|&i| ws.tabs[i].key == active.key)
+                .unwrap_or_default();
+            let available = w
+                - if w < 780. { 348. } else { 572. }
+                - if browser_engine::private_window() {
+                    72.
+                } else {
+                    0.
+                };
+            let count = members
+                .len()
+                .min((available / 116.).floor().max(1.) as usize);
+            let start = index.saturating_sub(count / 2).min(members.len() - count);
+            for &i in members.iter().skip(start).take(count) {
+                let t = &ws.tabs[i];
+                tabs.push((t.key, ws.label(t), t.key == active.key, t.pinned));
+            }
+        }
+        let model = serde_json::json!({
+            "width":w,"tabs":tabs,"private":browser_engine::private_window(),
+            "browser":self.focused_kind()==PaneKind::Browser,"zoom":self.zoomed(),
+            "back":self.nav.back,"forward":self.nav.forward,"loading":self.nav.loading,
+        });
+        self.engine.toolbar(&model.to_string());
+    }
+    pub(super) fn tab_action(&mut self, code: i32, key: Id, tx: &mut Tx) {
+        if let Some(i) = self.ws.index(key) {
+            if code == 97 {
+                self.show_menu(Row::Tab(key));
+            } else {
+                self.activate(i, tx);
+            }
+        }
+    }
+}

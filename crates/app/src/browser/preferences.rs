@@ -73,7 +73,6 @@ fn commands() -> Vec<Command> {
                 ("Zoom Pane", 16, "⇧⌘Return"),
                 ("Close Pane", 15, "⌘W"),
                 ("Restore Closed Pane", 17, "⇧⌘T"),
-                ("Overview", 18, "⌥⌘O"),
                 ("Rotate", 19, "⌥⌘R"),
                 ("Equalize Panes", 20, "⌥⌘="),
                 ("Duplicate Pane", 21, "⌥⌘D"),
@@ -117,6 +116,7 @@ fn commands() -> Vec<Command> {
 #[serde(default, deny_unknown_fields)]
 pub struct Appearance {
     mode: String,
+    pub tabs: String,
     accent: String,
     background: String,
     pub mono: bool,
@@ -131,7 +131,8 @@ pub struct Appearance {
 impl Default for Appearance {
     fn default() -> Self {
         Self {
-            mode: "Dark".into(),
+            mode: "System".into(),
+            tabs: "Vertical".into(),
             accent: "#0A84FF".into(),
             background: String::new(),
             mono: false,
@@ -153,6 +154,7 @@ fn rgb(s: &str) -> Option<u32> {
 impl Appearance {
     fn validate(&self) -> Result<(), String> {
         if !matches!(self.mode.as_str(), "System" | "Light" | "Dark")
+            || !matches!(self.tabs.as_str(), "Vertical" | "Horizontal")
             || !matches!(self.motion.as_str(), "Normal" | "Fast" | "Off")
             || !matches!(self.density.as_str(), "Compact" | "Regular" | "Relaxed")
             || rgb(&self.accent).is_none()
@@ -195,6 +197,9 @@ fn valid(key: &str) -> bool {
 impl Keymap {
     fn complete(&mut self, commands: &[Command]) -> Result<(), String> {
         for map in [&mut self.browser, &mut self.inspector] {
+            // Older keymaps may contain the removed Overview command. Drop only
+            // that entry before checking the remaining user bindings.
+            map.remove("Overview");
             for c in commands {
                 map.entry(c.name.clone()).or_insert_with(|| {
                     (!c.default.is_empty())
@@ -489,6 +494,21 @@ impl Preferences {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn system_is_default_and_removed_overview_bindings_migrate() {
+        assert_eq!(Appearance::default().mode, "System");
+        let commands = commands();
+        assert!(!commands.iter().any(|c| c.name == "Overview"));
+        let mut keys = Keymap::default();
+        keys.browser.insert("Overview".into(), vec!["⌘T".into()]);
+        keys.inspector.insert("Overview".into(), vec!["⌘L".into()]);
+        keys.complete(&commands).unwrap();
+        assert!(!keys.browser.contains_key("Overview"));
+        assert!(!keys.inspector.contains_key("Overview"));
+        assert_eq!(keys.browser["New Tab"], ["⌘T"]);
+        keys.browser.insert("Unknown".into(), vec![]);
+        assert!(keys.complete(&commands).is_err());
+    }
     #[test]
     fn shortcuts_are_unique_and_contextual() {
         let mut p = Preferences::new();

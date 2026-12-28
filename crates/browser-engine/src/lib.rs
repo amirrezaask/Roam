@@ -18,6 +18,8 @@ use std::{
 
 unsafe extern "C" {
     fn ply_bootstrap();
+    fn ply_begin_pump() -> bool;
+    fn ply_end_pump();
     fn ply_insert(bytes: *const u8, length: usize);
     fn ply_number() -> i64;
     fn ply_detach(handle: *mut c_void);
@@ -265,10 +267,14 @@ impl Engine {
         self.runtime.clone()
     }
     pub fn pump(&mut self) {
-        if self.stopped {
+        // SAFETY: this poll runs on AppKit’s main thread. A nested CEF pump
+        // would consume mouse-up events owned by AppKit tracking loops.
+        if self.stopped || !unsafe { ply_begin_pump() } {
             return;
         }
         do_message_loop_work();
+        // SAFETY: balances the successful main-thread entry above.
+        unsafe { ply_end_pump() };
         if self.live {
             downloads::pump();
             permissions::pump();

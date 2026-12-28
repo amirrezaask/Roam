@@ -1,6 +1,7 @@
 fn main() {
     println!("cargo:rerun-if-changed=src/macos.m");
     println!("cargo:rerun-if-changed=src/settings.m");
+    println!("cargo:rerun-if-changed=src/toolbar.m");
     println!("cargo:rerun-if-changed=src/downloads.m");
     println!("cargo:rerun-if-changed=src/permissions.m");
     println!("cargo:rerun-if-changed=src/shield.m");

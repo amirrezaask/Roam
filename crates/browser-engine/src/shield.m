@@ -13,9 +13,6 @@ static NSButton *shieldCheck(NSView *view, CGFloat y, NSString *title, BOOL chec
 }
 static void closeShield(void) {
     [shield.sheetParent endSheet:shield];
-    shield = nil;
-    shieldStatus = nil;
-    shieldApply = nil;
 }
 void ply_shield(const unsigned char *bytes, size_t len, NSUInteger pane) {
     NSWindow *parent = root().window;
@@ -131,7 +128,14 @@ void ply_shield(const unsigned char *bytes, size_t len, NSUInteger pane) {
           b.enabled = NO;
         });
     shieldApply.keyEquivalent = @"\r";
-    [parent beginSheet:shield completionHandler:nil];
+    NSWindow *sheet = shield;
+    [parent beginSheet:sheet completionHandler:^(__unused NSModalResponse response) {
+      if (shield == sheet) {
+          shield = nil;
+          shieldStatus = nil;
+          shieldApply = nil;
+      }
+    }];
 }
 const char *ply_shield_edit(NSUInteger *pane) {
     if (!shieldEdit)

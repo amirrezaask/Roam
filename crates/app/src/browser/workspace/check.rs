@@ -123,12 +123,7 @@ impl Check {
                 s.command(41, tx);
                 assert_eq!(s.ws.id(), 0);
             }
-            5 => s.command(18, tx),
-            6 => {
-                s.command(18, tx);
-                // Measure zoom from a settled tiled layout, independently of overview.
-                delay = 360;
-            }
+            5 | 6 => assert!(!s.ws.tab().overview),
             7 => {
                 s.command(16, tx);
                 delay = 350;
@@ -167,14 +162,13 @@ impl Check {
                 s.command(24, tx);
             }
             17 => {
-                s.input(
-                    Input {
-                        code: 90,
-                        x: 0.,
-                        y: 0.,
-                    },
-                    tx,
-                );
+                s.engine.check_aux_close();
+                let event = std::iter::from_fn(|| s.engine.input())
+                    .find(|e| e.code == 90)
+                    .expect("detached close");
+                s.input(event, tx);
+                assert!(s.ws.floating.is_empty());
+                println!("Verified Settings, Downloads and detached pane close buttons");
             }
             18 => s.command(21, tx),
             19 => s.command(15, tx),
@@ -276,14 +270,11 @@ impl Check {
                 );
                 if std::env::var_os("PLY_CHECK_M3").is_some() {
                     s.command(33, tx);
-                    assert_eq!(s.ws.tabs.len(), 1);
-                    s.perform(Action::Page, tx);
-                    assert_eq!(s.ws.tabs.len(), 1);
-                    s.command(33, tx);
+                    assert_eq!(s.ws.active, 1);
+                    assert!(!s.editing);
+                    assert!(s.nav.url.is_empty() || s.nav.url == HOME);
+                    s.perform(Action::Address, tx);
                     s.finish_editor(&self.url, false, 0, tx);
-                    assert_eq!(s.ws.tabs.len(), 1);
-                    s.command(33, tx);
-                    s.finish_editor(&self.url, true, 0, tx);
                     assert_eq!(s.ws.tabs.len(), 2);
                     s.command(34, tx);
                     s.finish_editor("Fieldwork", false, 0, tx);
@@ -299,6 +290,7 @@ impl Check {
                     s.finish_editor("#field", false, 0, tx);
                     assert_eq!(s.ws.active, 1);
                     s.command(33, tx);
+                    s.perform(Action::Address, tx);
                     s.finish_editor(&format!("{}?links", self.url), false, 0, tx);
                     delay = 600;
                 } else {
@@ -336,7 +328,7 @@ impl Check {
                 assert_eq!(s.ws.tab().ids().count(), 4);
                 assert_eq!(parts[0], self.token);
                 println!(
-                    "M3 verified sidebar, tab groups, palette, URL reuse, same-site and external links"
+                    "M3 verified sidebar, tab groups, palette, immediate empty tabs, same-site and external links"
                 );
                 if std::env::var_os("PLY_CHECK_M8").is_some() {
                     s.ws.prefs.startup.suspend = true;

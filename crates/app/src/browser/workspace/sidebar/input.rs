@@ -54,6 +54,10 @@ impl Window {
                 return Some(true);
             }
         }
+        if matches!(code, 96 | 97) {
+            self.tab_action(code, x as Id, tx);
+            return Some(true);
+        }
         if code == 95 {
             return Some(false);
         }

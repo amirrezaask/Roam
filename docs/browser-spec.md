@@ -10,7 +10,7 @@ An open-source, keyboard-first macOS browser inspired by Arc. Launch and browse 
 ## Browser window
 - Default visual direction is borderless, edge-to-edge page content. Avoid a decorative frame.
 - Offer three sidebar behaviors. Keep it visible and collapsible, hide it until hover or shortcut, or reveal it only by shortcut.
-- The focused pane supplies contextual toolbar actions and shortcuts. Keep sidebar, overview, split and unzoom in stable positions. Browser panes offer navigation, search and inspection. DevTools offers a close action. Every future pane type defines its own controls.
+- The focused pane supplies contextual toolbar actions and shortcuts. Keep tab groups, new tab, split and unzoom in stable positions. Browser panes offer navigation, search and inspection. DevTools offers a close action. Every future pane type defines its own controls.
 - Keep the toolbar free of addresses and domain chips. With a browser pane focused, ⌘L or the magnifier opens a floating address editor. Opening a pane leaves the editor hidden. Escape or an outside click cancels.
 - Use conventional, extensively customizable macOS shortcuts. Provide a polished shortcut editor in Settings. Assign alternative bindings for Bookmark and Save Page.
 
@@ -19,7 +19,7 @@ An open-source, keyboard-first macOS browser inspired by Arc. Launch and browse 
 - Start fresh by default. Session restoration requires explicit configuration. Saving split layouts across launches is out of scope for now.
 - Keep tabs until explicitly closed during a session. No automatic archival.
 - Keep searchable, tag-based bookmarks separate from pinned tabs.
-- Place the sidebar on either side. Order sections as favorites, pinned tabs, tab groups, ungrouped tabs, then New Tab. Show a custom tab name and pane count for multi-pane tabs.
+- Use AppKit controls and shared glass toolbar groups on macOS. Default to system appearance and vertical tabs. In horizontal mode hide the sidebar, integrate the active group’s tabs into the toolbar and offer a native group picker. In vertical mode place the sidebar on either side. Order sections as favorites, pinned tabs, tab groups, ungrouped tabs, then New Tab. Show a custom tab name and pane count for multi-pane tabs.
 - Support group names, colors, icons, collapse and expand, drag reordering, closing a whole group, saving for later and opening in another window. Defer nesting.
 - Persist favorites, pinned tabs, bookmarks, saved groups, history and persistent website logins. By default discard regular tabs, unsaved groups and pane layouts on restart. Respect site cookie expiration.
 - No separate user profiles. Offer dedicated private windows only.
@@ -45,13 +45,13 @@ Aim for Rex-style keyboard-driven tiling, including multi-pane layouts, directio
 
 ## Navigation and commands
 - Center one unified palette in the window. Accept URLs and Google searches by default. Allow changing engines and defining search aliases. Support > commands, @ open tabs, # tab groups and ! aliases such as !gh, !yt and !w.
-- ⌘T overlays the current content. Create a tab only after confirmation. Escape cancels. For a URL already open, switch to its tab and focus the matching pane. ⌘Enter forces a new tab.
+- ⌘T immediately selects an empty tab in the current group. ⌘L opens the floating address editor. ⌘Enter forces a new tab.
 - By default, plain clicks navigate in place for same-site links and open an independent new pane for external links. Make this policy configurable. ⌘Click opens a new tab and ⌥Click uses the current pane. No Peek. Make placement configurable. New panes always receive focus and own independent navigation histories. Never automatically reuse a child pane. Defer pane locking.
 - Centralize browser actions in a command registry shared by the palette, shortcuts and menus. Plan for third-party command contributions later.
-- Default bindings are ⌘T new tab palette, ⌘L edit focused URL, ⌘K commands, ⌘⇧T restore closed tab or pane, ⌘D split right, ⌘⇧D split down, ⌘⇧Enter toggle zoom, ⌘W close focused pane, ⌘⇧W close tab and ⌘S toggle sidebar.
+- Default bindings are ⌘T empty tab, ⌘L edit focused URL, ⌘K commands, ⌘⇧T restore closed tab or pane, ⌘D split right, ⌘⇧D split down, ⌘⇧Enter toggle zoom, ⌘W close focused pane, ⌘⇧W close tab and ⌘S toggle sidebar.
 
 ## Canvas and shortcuts
-- Distribute available space proportionally across columns and within each stack. Allow arbitrarily small splits. Preserve manual proportions on window resize. Keep all tiles in view and send scrolling directly to the page. Wrap directional focus at boundaries. Provide a Mission Control-style overview of every pane in the active tab. Keep inactive panes fully active without application-imposed suspension. Measure resource costs and verify CEF behavior. Restore the exact layout and previous focused pane when switching back to a tab.
+- Distribute available space proportionally across columns and within each stack. Allow arbitrarily small splits. Preserve manual proportions on window resize. Keep all tiles in view and send scrolling directly to the page. Wrap directional focus at boundaries. Keep pane overview disabled. Keep inactive panes fully active without application-imposed suspension. Measure resource costs and verify CEF behavior. Restore the exact layout and previous focused pane when switching back to a tab.
 - Shortcut settings support recording by pressing keys, search by command or chord, conflict detection and resolution, multiple bindings per command, resets by command or category and full reset, keymap import and export, and context-specific bindings. Display shortcuts in palette results.
 
 ## Privacy and blocking

@@ -403,11 +403,7 @@ impl Window {
                 tab.overview = false;
             }
             17 => return self.reopen(tx),
-            18 => {
-                let tab = self.ws.tab_mut();
-                tab.overview = !tab.overview;
-                tab.zoom = false;
-            }
+
             19 => self.ws.tab_mut().rotate(),
             20 => self.ws.tab_mut().equalize(),
             21 if self.focused_kind() == PaneKind::Browser => {
@@ -425,6 +421,7 @@ impl Window {
                 self.activate(self.ws.switch(code == 27), tx);
                 return;
             }
+            28 if self.ws.horizontal() => return self.group_picker(),
             28 => {
                 self.ws.side.visible = !self.ws.side.visible;
                 self.ws.side.hide_at = None;
@@ -491,6 +488,10 @@ impl Window {
     }
     pub(super) fn input(&mut self, event: Input, tx: &mut Tx) -> bool {
         let Input { code, x, y } = event;
+        if code == 67 {
+            self.perform(Action::Stop, tx);
+            return true;
+        }
         if code == 56 {
             self.engine.open_settings();
             return true;
@@ -554,7 +555,10 @@ impl Window {
                     self.ws.tab_mut().overview = false;
                     self.select(tx);
                     if !grid
-                        && (rects.len() > 1 || (self.ws.tabs.len() > 1 && !self.ws.tab().zoom))
+                        && (rects.len() > 1
+                            || (!self.ws.horizontal()
+                                && self.ws.tabs.len() > 1
+                                && !self.ws.tab().zoom))
                         && fits_header(r)
                         && y < r.y + 31.
                     {
@@ -655,7 +659,7 @@ impl Window {
         let ws = &self.ws;
         let tab = ws.tab();
         let theme = self.ws.prefs.theme();
-        let width = ws.side.width(w);
+        let width = ws.sidebar_width(w);
         ws.side.measured.set(width);
         let left = if ws.side.right() { 0. } else { width };
         let area = Rect {
@@ -665,8 +669,12 @@ impl Window {
             h: h - top,
         };
         ws.area.set(area);
-        self.engine
-            .canvas(width, ws.side.right(), ws.side.hover(), d);
+        self.engine.canvas(
+            width,
+            ws.side.right(),
+            ws.side.hover() && !ws.horizontal(),
+            d,
+        );
         if ws.badge_until.is_some() && w > 630. {
             let name = if self.engine.reduce_motion() {
                 "Reduce Motion".to_string()
@@ -685,7 +693,9 @@ impl Window {
                     .child(text(name).font(tok::type_::BODY).color(theme.text)),
             );
         }
-        root = ws.sidebar(root, w, h, d);
+        if !ws.horizontal() {
+            root = ws.sidebar(root, w, h, d);
+        }
         let rects = tab.layout(area, ws.gap);
         if let Some(Drag::Divider(to, vertical, _, _)) = ws.drag
             && let Some((_, r)) = rects.iter().find(|(i, _)| *i == to)
@@ -710,7 +720,7 @@ impl Window {
                     .transition_motion(ease(d * 0.3), ease(d * 0.75)),
             );
         }
-        let header = rects.len() > 1 || (ws.tabs.len() > 1 && !tab.zoom);
+        let header = rects.len() > 1 || (!ws.horizontal() && ws.tabs.len() > 1 && !tab.zoom);
         for (&id, nav) in &ws.pages {
             let pos = rects.iter().find(|(i, _)| *i == id);
             let mut r = pos.map(|p| p.1).unwrap_or_default();
@@ -762,7 +772,9 @@ impl Window {
         }
     }
     pub(super) fn single(&self) -> bool {
-        self.ws.tab().zoom || (self.ws.tabs.len() == 1 && self.ws.tab().ids().nth(1).is_none())
+        self.ws.tab().zoom
+            || ((self.ws.horizontal() || self.ws.tabs.len() == 1)
+                && self.ws.tab().ids().nth(1).is_none())
     }
 }
 

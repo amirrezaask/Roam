@@ -87,6 +87,7 @@ static NSTextField *label(NSView *parent, NSRect frame, NSString *title, BOOL mu
 @property(copy) NSString *command, *previous;
 @property(strong) NSMutableDictionary *look;
 - (void)render;
+- (void)showSelection;
 @end
 static PlySettings *prefs;
 @implementation PlySettings
@@ -109,15 +110,19 @@ static PlySettings *prefs;
         [NSSegmentedControl segmentedControlWithLabels:@[ @"Appearance", @"Shortcuts", @"Startup" ]
                                           trackingMode:NSSegmentSwitchTrackingSelectOne
                                                 target:self
-                                                action:@selector(section:)];
+                                                action:@selector(selectSection:)];
     _tabs.frame = NSMakeRect(126, 14, 368, 32);
+    for (NSInteger i = 0; i < _tabs.segmentCount; i++)
+        [_tabs setWidth:122 forSegment:i];
     _tabs.selectedSegment = 0;
     [v addSubview:_tabs];
     _scope = [NSSegmentedControl segmentedControlWithLabels:@[ @"Browser", @"Inspector" ]
                                                trackingMode:NSSegmentSwitchTrackingSelectOne
                                                      target:self
-                                                     action:@selector(section:)];
+                                                     action:@selector(selectScope:)];
     _scope.frame = NSMakeRect(24, 56, 208, 29);
+    for (NSInteger i = 0; i < _scope.segmentCount; i++)
+        [_scope setWidth:104 forSegment:i];
     _scope.selectedSegment = 0;
     [v addSubview:_scope];
     _search = [[NSSearchField alloc] initWithFrame:NSMakeRect(294, 56, 300, 26)];
@@ -182,8 +187,19 @@ static PlySettings *prefs;
                         [prefs send:load ? @"import" : @"export" value:nil path:panel.URL.path];
                   }];
 }
-- (void)section:(id)sender {
+- (void)selectSection:(NSSegmentedControl *)sender {
+    if (sender.selectedSegment < 0 || sender.selectedSegment >= sender.segmentCount)
+        return;
+    [self showSelection];
+}
+- (void)selectScope:(NSSegmentedControl *)sender {
+    if (sender.selectedSegment < 0 || sender.selectedSegment >= sender.segmentCount)
+        return;
+    [self showSelection];
+}
+- (void)showSelection {
     [_list.contentView scrollToPoint:NSZeroPoint];
+    [_list reflectScrolledClipView:_list.contentView];
     [self render];
     if (![snapshot[@"look"][@"motion"] isEqual:@"Off"] &&
         !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
@@ -227,7 +243,9 @@ static PlySettings *prefs;
     _look = [snapshot[@"look"] mutableCopy];
     CGFloat y = 4;
     for (NSArray *row in @[
-             @[ @"Mode", @"mode", @[ @"System", @"Light", @"Dark" ] ], @[ @"Accent", @"accent" ],
+             @[ @"Mode", @"mode", @[ @"System", @"Light", @"Dark" ] ],
+             @[ @"Tab layout", @"tabs", @[ @"Vertical", @"Horizontal" ] ],
+             @[ @"Accent", @"accent" ],
              @[ @"Background", @"background" ],
              @[ @"Interface font", @"mono", @[ @"System", @"Monospaced" ] ],
              @[ @"Text size", @"size", @11, @17 ],

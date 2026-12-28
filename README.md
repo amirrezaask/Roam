@@ -24,7 +24,7 @@ scripts/check-m6              # Filtering, cookies, site exceptions and startup 
 scripts/check-m7              # Git commits, startup pull and data boundaries
 ```
 
-Use ⌘T for a new tab, ⇧⌘G to group the active tab and ⌘S to toggle the sidebar. Drag tabs between groups. Right-click a row to manage it. The bottom menu controls placement, hover reveal, saved groups and Control-Tab previews.
+Use ⌘T for an empty tab, ⌘L to enter an address and ⇧⌘G to group the active tab. In Settings → Appearance choose vertical tabs (default) or horizontal tabs in the toolbar. ⌘S toggles the sidebar or opens the horizontal group picker. Drag tabs between groups. Right-click a row to manage it. The bottom menu controls placement, hover reveal, saved groups and Control-Tab previews.
 
 Press ⌘L or click the magnifier to open a floating field for a web address or Google search. Return opens it and Escape cancels editing. Use ⌘[ and ⌘] for history, ⌘R to reload and ⌥⌘I to toggle Chromium DevTools in an adjacent pane. After building, launch again with `open target/debug/Ply.app`.
 
@@ -36,7 +36,7 @@ Use ⌘K → Git Sync to connect a private repository, review local versions and
 
 **Use test data only.** Normal windows retain history, saved groups, pins, favorites, bookmarks and finished download records. In Settings → Startup, opt into tab restoration or persistent logins independently. Website storage defaults to a disposable profile with mock Keychain. Persistent website storage uses macOS Keychain and may prompt after rebuilds.
 
-Split right with ⌘D, stack below with ⇧⌘D or duplicate the current URL with ⌥⌘D. Click a pane or use ⌥⌘ with the arrow keys to focus it. Its tools appear in the toolbar. Drag dividers to change the proportions. Scrolling stays inside web pages. Press Escape to cancel a drag. Use ⌥⌘A to switch between normal, fast and disabled motion. Toggle zoom with ⇧⌘Return and overview with ⌥⌘O.
+Split right with ⌘D, stack below with ⇧⌘D or duplicate the current URL with ⌥⌘D. Click a pane or use ⌥⌘ with the arrow keys to focus it. Its tools appear in the toolbar. Drag dividers to change the proportions. Scrolling stays inside web pages. Press Escape to cancel a drag. Use ⌥⌘A to switch between normal, fast and disabled motion. Toggle zoom with ⇧⌘Return.
 
 Press **⌘,** for [Settings and keyboard shortcuts](docs/m4.md). See [M3 sidebar and groups](docs/m3.md), [M2 pane controls and measurements](docs/m2.md) and [M1 navigation](docs/m1.md).
 

@@ -1,4 +1,4 @@
-// AppKit ABI glue only. Rune owns the event loop and the toolbar.
+// Rune owns the event loop. AppKit owns native controls and CEF hosts.
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
 
@@ -7,7 +7,11 @@ static void emit(int code, float x, float y);
 @property(nonatomic, getter=isHandlingSendEvent) BOOL handlingSendEvent;
 @end
 
+static BOOL pumping;
 @implementation PlyApplication
+- (void)showSidebarMenu:(NSMenu *)menu {
+    [menu popUpMenuPositioningItem:nil atLocation:NSEvent.mouseLocation inView:nil];
+}
 - (void)sidebarAction:(NSMenuItem *)item {
     emit((int)item.tag, 0, 0);
 }
@@ -26,6 +30,21 @@ static void emit(int code, float x, float y);
 }
 @end
 
+void ply_end_pump(void) { pumping = NO; }
+bool ply_begin_pump(void) {
+    if (pumping || [(PlyApplication *)NSApp isHandlingSendEvent] ||
+        [NSRunLoop.currentRunLoop.currentMode isEqual:NSEventTrackingRunLoopMode])
+        return false;
+    // Let AppKit dispatch pending input outside Rune's mutable poll. CEF's
+    // external pump otherwise takes native clicks before control tracking starts.
+    NSEventMask input = NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp |
+                        NSEventMaskRightMouseDown | NSEventMaskRightMouseUp | NSEventMaskKeyDown;
+    if ([NSApp nextEventMatchingMask:input untilDate:NSDate.distantPast
+                             inMode:NSDefaultRunLoopMode dequeue:NO])
+        return false;
+    pumping = YES;
+    return true;
+}
 void ply_bootstrap(void) { [PlyApplication sharedApplication]; }
 
 static NSView *root(void) {
@@ -99,6 +118,7 @@ int ply_command(PlyEvent *output) {
 @property int hint;
 @property CALayer *target;
 @end
+static void syncInspector(PlyTile *tile);
 static BOOL darkUI = YES, monoUI;
 static NSColor *accent;
 static NSString *addressHint;
@@ -138,6 +158,10 @@ static NSImage *symbol(NSString *name) {
 - (BOOL)windowShouldClose:(NSWindow *)sender {
     emit(90, self.pane, 0);
     return NO;
+}
+- (void)windowDidResize:(NSNotification *)note {
+    if (note.object == self.floating)
+        syncInspector(self);
 }
 - (void)drawRect:(NSRect)dirty {
     CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
@@ -320,7 +344,6 @@ void ply_label(void *handle, const unsigned char *bytes, size_t n, const unsigne
     tile.icon = len ? [[NSImage alloc] initWithData:[NSData dataWithBytes:png length:len]] : nil;
     tile.needsDisplay = YES;
 }
-static void syncInspector(PlyTile *tile);
 void ply_float(void *handle, bool floating) {
     PlyTile *tile = (PlyTile *)((__bridge NSView *)handle).superview;
     if (floating && !tile.floating) {
@@ -745,18 +768,19 @@ void ply_prompt(const uint8_t *bytes, size_t n) {
 void ply_menu(const uint8_t *bytes, size_t n) {
     NSString *list = [[NSString alloc] initWithBytes:bytes length:n encoding:NSUTF8StringEncoding];
     NSMenu *menu = [NSMenu new];
+    menu.autoenablesItems = NO;
     int tag = 1000;
     for (NSString *title in [list componentsSeparatedByString:@"\n"]) {
-        NSMenuItem *item = [menu addItemWithTitle:title
+        BOOL checked = [title hasPrefix:@"✓  "];
+        NSMenuItem *item = [menu addItemWithTitle:checked ? [title substringFromIndex:3] : title
                                            action:@selector(sidebarAction:)
                                     keyEquivalent:@""];
         item.target = NSApp;
+        item.state = checked ? NSControlStateValueOn : NSControlStateValueOff;
         item.tag = tag++;
     }
-    NSPoint location = NSEvent.mouseLocation;
-    dispatch_async(dispatch_get_main_queue(), ^{
-      [menu popUpMenuPositioningItem:nil atLocation:location inView:nil];
-    });
+    // Start tracking outside Rune's poll and the main dispatch queue.
+    [NSApp performSelector:@selector(showSidebarMenu:) withObject:menu afterDelay:0];
 }
 void ply_address_hide(void) {
     if (!address)
@@ -782,6 +806,7 @@ int ply_link_modifier(void) {
     return NSProcessInfo.processInfo.systemUptime - linkTime < 0.6 ? linkModifier : 0;
 }
 #include "settings.m"
+#include "toolbar.m"
 void ply_monitor(void) {
     NSMenu *menu = NSApp.mainMenu.itemArray.firstObject.submenu;
     if (menu) {
@@ -902,6 +927,7 @@ void ply_monitor(void) {
                              : mods & NSEventModifierFlagCommand ? 1
                                                                  : 0;
               linkTime = event.timestamp;
+              if (y < 52 && p.x < 80) return event;
               if (y < 52)
                   ply_focus_shell();
               else
@@ -949,3 +975,30 @@ void ply_check_close(void) {
 #include "permissions.m"
 #include "shield.m"
 #include "git.m"
+
+// Exercise the actual red buttons in the isolated integration fixture.
+static BOOL checkClose(NSWindow *window) {
+    NSButton *button = [window standardWindowButton:NSWindowCloseButton];
+    if (!window.isVisible || !button.enabled)
+        return NO;
+    [button performClick:nil];
+    return !window.isVisible;
+}
+bool ply_check_aux_close(void) {
+    ply_open_settings();
+    if (!checkClose(prefs.window))
+        return false;
+    ply_download_show(true);
+    if (!checkClose(downloadWindow))
+        return false;
+    for (NSWindow *window in NSApp.windows) {
+        if ([window.delegate isKindOfClass:PlyTile.class]) {
+            NSButton *button = [window standardWindowButton:NSWindowCloseButton];
+            if (!button.enabled)
+                return false;
+            [button performClick:nil];
+            return true; // The Rust fixture verifies redocking via the command queue.
+        }
+    }
+    return false;
+}

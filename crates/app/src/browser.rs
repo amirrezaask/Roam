@@ -152,18 +152,6 @@ fn poll(s: &mut Window, _: f64, tx: &mut Tx) -> bool {
 fn ease(seconds: f32) -> rune::Curve {
     rune::Curve::tween(seconds, rune::Easing::EASE_OUT)
 }
-fn interactive(button: El, d: f32) -> El {
-    if d == 0. {
-        return button;
-    }
-    button
-        .press_scale(0.90)
-        .press_motion(ease(d * 0.32), ease(d * 0.7))
-        .hover_motion(ease(d * 0.45), ease(d * 0.65))
-        .transition(rune::Transition::scale(0.9).combined(rune::Transition::opacity()))
-        .transition_motion(ease(d * 0.65), ease(d * 0.45))
-}
-
 macro_rules! glyph {
  ($name:ident,$path:literal) => {
  static $name:rune::Icon = rune::Icon{name:stringify!($name),view:20.,body:concat!(r#"<path d=""#,$path,r#"" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>"#)};
@@ -171,141 +159,8 @@ macro_rules! glyph {
 }
 mod preferences;
 mod workspace;
-glyph!(
-    SIDEBAR,
-    "M4 3h12q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V5q0-2 2-2M8 3v14"
-);
-glyph!(BACK, "M13 4l-6 6 6 6");
 glyph!(FORWARD, "M7 4l6 6-6 6");
-glyph!(RELOAD, "M16 8a6.6 6.6 0 1 0 0 5M16 3v5h-5");
-glyph!(STOP, "M5 5l10 10M5 15 15 5");
-glyph!(SEARCH, "M9 15a6 6 0 1 0 0-12 6 6 0 1 0 0 12m4.5-1.5L18 18");
 glyph!(TOOLS, "M7 5l-5 5 5 5m6-10 5 5-5 5");
-glyph!(
-    OVERVIEW,
-    "M3 3h5v5H3zM12 3h5v5h-5zM3 12h5v5H3zM12 12h5v5h-5z"
-);
-glyph!(
-    RIGHT,
-    "M4 3h12q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V5q0-2 2-2M10 3v14"
-);
-glyph!(
-    DOWN,
-    "M4 3h12q2 0 2 2v10q0 2-2 2H4q-2 0-2-2V5q0-2 2-2M2 10h16"
-);
-fn control(
-    s: &Window,
-    d: f32,
-    label: &'static str,
-    icon: &'static rune::Icon,
-    x: f32,
-    action: Action,
-    enabled: bool,
-) -> El {
-    let t = s.ws.prefs.theme();
-    let button = interactive(
-        el().key(label)
-            .label(label)
-            .role("button")
-            .help(s.ws.prefs.hint(
-                label,
-                match action {
-                    Action::Address => 1,
-                    Action::Back => 2,
-                    Action::Forward => 3,
-                    Action::Reload => 4,
-                    Action::DevTools => 5,
-                    _ => 0,
-                },
-            ))
-            .absolute(x, 10.)
-            .size(32., 32.)
-            .radius(8.)
-            .center()
-            .child(rune::icon(icon, 18.).color(if enabled {
-                t.text.alpha(0.78)
-            } else {
-                t.text.alpha(0.23)
-            })),
-        d,
-    );
-    if enabled {
-        button
-            .hover_fill(t.control_off)
-            .on_press(move |s: &mut Window, tx: &mut Tx| s.perform(action, tx))
-    } else {
-        button
-    }
-}
-
-static UNZOOM: rune::Icon = rune::Icon {
-    name: "unzoom-pane",
-    view: 20.,
-    body: r#"<path d="M3 3l5 5M3 8h5V3m9 14-5-5m5 0h-5v5" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>"#,
-};
-glyph!(
-    DOWNLOAD,
-    "M10 2V13M5 8L10 13L15 8M3 13V16Q3 18 5 18H15Q17 18 17 16V13"
-);
-glyph!(
-    SHIELD,
-    "M10 2 L17 5 V9 Q17 15 10 18 Q3 15 3 9 V5 Z M7 10 L9 12 L13 8"
-);
-const UNZOOM_WIDTH: f32 = 32.;
-// Keep window controls stable. Every new pane kind chooses its own actions here.
-fn pane_toolbar(s: &Window, root: El, w: f32, d: f32) -> El {
-    let t = s.ws.prefs.theme();
-    match s.focused_kind() {
-        PaneKind::Inspector => root.child(control(
-            s,
-            d,
-            "Close Developer Tools",
-            &STOP,
-            w - 152.,
-            Action::DevTools,
-            true,
-        )),
-        PaneKind::Browser => root
-            .child(
-                el().absolute(128., 17.)
-                    .size(1., 18.)
-                    .fill(t.text.alpha(0.13)),
-            )
-            .child(control(s, d, "Back", &BACK, 138., Action::Back, s.nav.back))
-            .child(control(
-                s,
-                d,
-                "Forward",
-                &FORWARD,
-                168.,
-                Action::Forward,
-                s.nav.forward,
-            ))
-            .child(if s.nav.loading {
-                control(s, d, "Stop", &STOP, 200., Action::Stop, true)
-            } else {
-                control(s, d, "Reload", &RELOAD, 200., Action::Reload, true)
-            })
-            .child(control(
-                s,
-                d,
-                "Search or enter an address",
-                &SEARCH,
-                234.,
-                Action::Address,
-                true,
-            ))
-            .child(control(
-                s,
-                d,
-                "Developer tools",
-                &TOOLS,
-                w - 152.,
-                Action::DevTools,
-                true,
-            )),
-    }
-}
 
 fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     let d = s.duration();
@@ -317,40 +172,8 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         && (s.nav.url == HOME || s.nav.url.is_empty())
         && error.is_none();
 
-    let mut root = pane_toolbar(s, el().w_full().h_full().fill(t.bg), w, d);
-    if browser_engine::private_window() {
-        root = root.child(
-            el().absolute(305., 14.)
-                .size(65., 24.)
-                .radius(12.)
-                .fill(rune::Color::srgb(0x714cca))
-                .center()
-                .child(
-                    text("Private")
-                        .font(rune::TextStyle::new(12., 600.))
-                        .color(rune::Color::srgb(0xffffff)),
-                ),
-        );
-    }
-    if s.zoomed() {
-        root = root.child(
-            interactive(
-                el().key("unzoom")
-                    .label("Unzoom pane")
-                    .role("button")
-                    .help(s.ws.prefs.hint("Unzoom pane", 16))
-                    .absolute(w - 228., 10.)
-                    .size(UNZOOM_WIDTH, 32.)
-                    .radius(8.)
-                    .fill(t.control_off)
-                    .hover_fill(t.text.alpha(0.18))
-                    .center()
-                    .child(rune::icon(&UNZOOM, 18.).color(t.text)),
-                d,
-            )
-            .on_press(Window::unzoom),
-        );
-    }
+    s.toolbar(w);
+    let mut root = el().w_full().h_full().fill(t.bg);
     if s.nav.loading {
         let progress = f32::from(s.nav.progress) / 100.;
         root = root.child(
@@ -411,34 +234,6 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                             .color(t.text_secondary),
                         ),
                 ),
-        );
-    }
-    for (label, icon, code, x) in [
-        ("Privacy", &SHIELD, 65, 268.),
-        ("Tabs", &SIDEBAR, 28, 86.),
-        ("Split right", &RIGHT, 13, w - 78.),
-        ("Split down", &DOWN, 14, w - 44.),
-        ("Overview", &OVERVIEW, 18, w - 112.),
-        ("Downloads", &DOWNLOAD, 61, w - 188.),
-    ] {
-        if code == 65 && s.focused_kind() != PaneKind::Browser {
-            continue;
-        }
-        root = root.child(
-            interactive(
-                el().key(label)
-                    .label(label)
-                    .role("button")
-                    .help(s.ws.prefs.hint(label, code))
-                    .absolute(x, 10.)
-                    .size(32., 32.)
-                    .radius(8.)
-                    .center()
-                    .hover_fill(t.control_off),
-                d,
-            )
-            .child(rune::icon(icon, 18.).color(t.text.alpha(0.78)))
-            .on_press(move |s: &mut Window, tx: &mut Tx| s.command(code, tx)),
         );
     }
     s.tiles(root, w, h, top, d)

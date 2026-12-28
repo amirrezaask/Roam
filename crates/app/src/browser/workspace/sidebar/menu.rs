@@ -13,6 +13,7 @@ impl Window {
         self.ws.side.menu = Some(row);
         self.ws.side.hide_at = None;
         let mut items: Vec<String> = match row {
+            Row::Picker => self.ws.picker_items(),
             Row::Group(_) => [
                 "New Tab in Group",
                 "Rename Group",
@@ -98,6 +99,9 @@ impl Window {
             );
             items.extend(LIBRARY_ACTIONS.iter().map(|(name, _)| (*name).to_owned()));
         }
+        for title in &mut items {
+            *title = title.replace(['\n', '\r'], " ");
+        }
         self.engine.menu(&items.join("\n"));
     }
     pub(super) fn menu_action(&mut self, code: i32, tx: &mut Tx) {
@@ -106,6 +110,7 @@ impl Window {
         };
         let i = (code - 1000) as usize;
         match row {
+            Row::Picker => self.pick(i, tx),
             Row::Tab(k) => {
                 let Some(idx) = self.ws.index(k) else { return };
                 let t = &self.ws.tabs[idx];
@@ -140,7 +145,7 @@ impl Window {
                 };
                 let group = &self.ws.side.groups[idx];
                 match i {
-                    0 => self.prompt(Editor::New(Some(k)), ""),
+                    0 => self.create_tab(HOME, Some(k), String::new(), tx),
                     1 => self.prompt(Editor::Rename(k), &group.name.clone()),
                     2 => self.ws.side.groups[idx].color = (group.color + 1) % 6,
                     3 => self.ws.side.groups[idx].icon = (group.icon + 1) % ICONS.len(),

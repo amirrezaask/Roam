@@ -129,9 +129,14 @@ void ply_git_panel(const unsigned char *data, size_t len, bool open) {
                 ((NSControl *)v).enabled = NO;
     button(body, NSMakeRect(360, 306, 106, 32), @"Done", ^(__unused PlyButton *b) {
       [gitSheet.sheetParent endSheet:gitSheet];
-      gitSheet = nil;
-      gitDraft = nil;
     }).keyEquivalent = @"\033";
-    if (fresh)
-        [parent beginSheet:gitSheet completionHandler:nil];
+    if (fresh) {
+        NSWindow *sheet = gitSheet;
+        [parent beginSheet:sheet completionHandler:^(__unused NSModalResponse response) {
+          if (gitSheet == sheet) {
+              gitSheet = nil;
+              gitDraft = nil;
+          }
+        }];
+    }
 }

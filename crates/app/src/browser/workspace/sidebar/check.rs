@@ -8,6 +8,13 @@ impl Window {
             s.menu_action(1000 + index, tx);
         };
         let current = self.ws.active;
+        self.ws.prefs.look.tabs = "Horizontal".into();
+        menu(self, Row::Picker, 0, tx);
+        assert!(self.ws.tabs[self.ws.active].group.is_none());
+        menu(self, Row::Picker, 1, tx);
+        assert_eq!(self.ws.tabs[self.ws.active].group, Some(key));
+        self.ws.prefs.look.tabs = "Vertical".into();
+        self.activate(current, tx);
         for i in [6, 7] {
             menu(self, Row::Options, i, tx);
             self.side_input(93, 0., 0., tx);
