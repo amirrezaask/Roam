@@ -94,7 +94,7 @@ static NSButton *agentButton(NSString *name,NSString *tip,id target, SEL action)
         button.frame=NSMakeRect(endX-28*(i+1),8,28,28);
     }
     NSButton *zoom=_paneButtons[1];
-    zoom.toolTip=zoom.accessibilityLabel=paneZoom?@"Unzoom Pane":@"Zoom Pane";
+    zoom.toolTip=zoom.accessibilityLabel=paneZoom?@"Unzoom Pane (pane header)":@"Zoom Pane";
     zoom.image=[NSImage imageWithSystemSymbolName:paneZoom?@"arrow.down.right.and.arrow.up.left":@"arrow.up.left.and.arrow.down.right" accessibilityDescription:zoom.toolTip];
     CGFloat right=MAX(0,endX-28-(controls?84:0));
     // Keep the shared pane drag handle and its hit regions unobstructed.
@@ -129,7 +129,9 @@ static NSButton *agentButton(NSString *name,NSString *tip,id target, SEL action)
         _recover.frame=NSMakeRect(end-bw,y+4,bw,26);
         _notice.frame=NSMakeRect(margin+14,y+8,MAX(1,end-bw-margin-20),18);
     }
-    _timeline.frame=NSMakeRect(0,top,w,MAX(0,y-top));
+    CGFloat overlap=(banner || approval) ? 0 : MIN(36,MAX(0,composer-20));
+    _timeline.bottomOverlap=overlap;
+    _timeline.frame=NSMakeRect(0,top,w,MAX(0,y-top)+overlap);
 }
 - (void)apply:(NSDictionary *)model {
     _model=model;
@@ -165,23 +167,24 @@ static NSButton *agentButton(NSString *name,NSString *tip,id target, SEL action)
 - (void)route:(NSDictionary *)event {
     NSString *action=event[@"action"];
     if ([action isEqual:@"reuse"]) {
-        [_composer focusEditor];
         NSTextView *editor=_composer.editor;
-        NSString *text=event[@"text"];
         NSString *draft=[editor.string copy];
-        if (!draft.length) {
-            [editor insertText:text replacementRange:NSMakeRange(0,0)];
+        NSArray *attachments=_composer.attachments.copy;
+        if (!draft.length && !attachments.count) {
+            [_composer restoreMessage:event];
             return;
         }
         NSString *key=_model[@"key"];
+        NSInteger editingIndex=_composer.editingIndex;
         NSAlert *alert=[NSAlert new];
         alert.messageText=@"Replace your current draft?";
         alert.informativeText=@"This loads the earlier message for editing. Nothing will be sent.";
         [alert addButtonWithTitle:@"Cancel"];
         [alert addButtonWithTitle:@"Replace Draft"];
         [alert beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse result) {
-            if (result==NSAlertSecondButtonReturn && [key isEqual:self.model[@"key"]] && [draft isEqual:editor.string])
-                [editor insertText:text replacementRange:NSMakeRange(0,draft.length)];
+            if (result==NSAlertSecondButtonReturn && [key isEqual:self.model[@"key"]] && [draft isEqual:editor.string] &&
+                [attachments isEqual:self.composer.attachments] && editingIndex==self.composer.editingIndex)
+                [self.composer restoreMessage:event];
         }];
         return;
     }
@@ -329,6 +332,16 @@ bool ply_agent_probe(int pane,int code) {
     if(code==22){[a route:@{@"action":@"open",@"threadId":@"child-1"}];return true;}
     if(code==23){[a route:@{@"action":@"resume",@"threadId":@"test-1"}];return true;}
     if(code==24){[a route:@{@"action":@"retry"}];return true;}
+    if(code==28) { extern bool ply_check_agent_keys(int); return ply_check_agent_keys(pane); }
+    if(code==29)return [PlyAgentApproval exerciseQuestionControls];
+    if(code==30) {
+        PlyRichText *table=[[PlyRichText alloc] initWithFrame:NSZeroRect];
+        [table updateText:@"| **Type | Meaning** |\n| --- | --- |\n| Rust | Slice |" scale:1];
+        [table heightForWidth:640];
+        NSTextView *text=(NSTextView *)table.subviews.firstObject;
+        return [text isKindOfClass:NSTextView.class] && [text.string containsString:@"Meaning"] &&
+            ![text.string containsString:@"**"] && [PlyAgentTimeline exerciseFollow];
+    }
     if(code==25){[a route:@{@"action":@"cwd",@"path":@"/private/tmp"}];return true;}
     if(code==26)return [a.model[@"cwd"] isEqual:@"/private/tmp"];
     if(code==27) {

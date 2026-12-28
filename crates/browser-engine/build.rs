@@ -11,6 +11,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/terminal.m");
     println!("cargo:rerun-if-changed=src/terminal_settings.m");
     for framework in [
+        "QuartzCore",
         "UniformTypeIdentifiers",
         "UserNotifications",
         "CoreText",

@@ -225,8 +225,8 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
         button.target = NSApp;
         button.action = @selector(sidebarAction:);
         button.tag = 16;
-        button.image = [NSImage imageWithSystemSymbolName:@"arrow.down.right.and.arrow.up.left" accessibilityDescription:@"Unzoom Pane"];
-        button.accessibilityLabel = button.toolTip = @"Unzoom Pane";
+        button.image = [NSImage imageWithSystemSymbolName:@"arrow.down.right.and.arrow.up.left" accessibilityDescription:@"Unzoom Pane (floating control)"];
+        button.accessibilityLabel = button.toolTip = @"Unzoom Pane (floating control)";
         [restoreGlass.contentView addSubview:button];
     }
     if (zoom) {
@@ -293,7 +293,7 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
     }
     if (activeAgents) tool(actions,136,@"waveform.circle.fill",@"Agent Activity",zoom?38:2,YES);
     if (zoom)
-        tool(actions, 16, @"arrow.down.right.and.arrow.up.left", @"Unzoom Pane", 2, YES);
+        tool(actions, 16, @"arrow.down.right.and.arrow.up.left", @"Unzoom Pane (toolbar)", 2, YES);
     privateLabel.hidden = ![m[@"private"] boolValue];
     privateLabel.frame = NSMakeRect(start + contextWidth + 8, 17, 62, 18);
     CGFloat left = start + contextWidth + 8 + (privateLabel.hidden ? 0 : 72);

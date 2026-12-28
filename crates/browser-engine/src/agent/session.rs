@@ -66,6 +66,8 @@ pub(super) struct Session {
     pub turns: Turns,
     pub active: String,
     pub pending: bool,
+    pub submission: u64,
+    pub preview: Option<(usize, Value)>,
     pub resuming: bool,
     pub stopping: bool,
     pub paused: bool,
@@ -73,6 +75,7 @@ pub(super) struct Session {
     pub skills: Vec<Value>,
     pub requests: Vec<Value>,
     pub usage: String,
+    pub usage_details: Value,
     pub error: String,
     pub dirty: bool,
     pub base: Value,
@@ -96,7 +99,30 @@ impl Session {
             "Ready"
         }
     }
+    fn prompt_count(&self) -> usize {
+        self.turns
+            .as_slice()
+            .iter()
+            .flat_map(|t| array(&t["items"]))
+            .filter(|i| i["type"] == "userMessage")
+            .count()
+    }
+    pub fn begin_submission(&mut self, msg: Value) {
+        self.submission += 1;
+        self.preview = Some((self.prompt_count(), msg.clone()));
+        self.draft.uncertain.push(msg);
+        self.pending = true;
+        self.dirty = true;
+    }
+    pub fn reconcile_preview(&mut self) {
+        if let Some((before, _)) = &self.preview
+            && (self.prompt_count() > *before || !self.busy())
+        {
+            self.preview = None;
+        }
+    }
     pub fn recover(&mut self) {
+        self.preview = None;
         // Never put an unacknowledged turn into the dispatch queue.
         self.pending = false;
         self.paused = true;
@@ -108,17 +134,42 @@ impl Session {
     // The native selector consumes presentation data and returns an opaque ID.
     // Only the harness adapter translates IDs into server policy fields.
     pub fn permission_menu(&self) -> Value {
-        let inherited_full = self.base["sandbox"]["type"] == "dangerFullAccess"
-            || self.base["sandboxMode"] == "danger-full-access";
+        let sandbox = self.base["sandbox"]["type"]
+            .as_str()
+            .or_else(|| self.base["sandboxMode"].as_str());
+        let inherited_full = matches!(sandbox, Some("dangerFullAccess" | "danger-full-access"));
+        let sandbox_name = match sandbox {
+            Some("dangerFullAccess" | "danger-full-access") => "Full access",
+            Some("workspaceWrite" | "workspace-write") => "Workspace write",
+            Some("readOnly" | "read-only") => "Read only",
+            _ => "Sandbox unavailable",
+        };
+        let approval = self.base["approvalPolicy"].as_str().unwrap_or(
+            if self.base["approvalPolicy"].is_object() {
+                "granular"
+            } else {
+                "unavailable"
+            },
+        );
+        let reviewer = match self.base["approvalsReviewer"].as_str() {
+            Some("user") => "User",
+            Some("auto_review") => "Codex",
+            Some(other) => other,
+            None => "Unavailable",
+        };
+        let inherited_detail = format!(
+            "Codex settings · {sandbox_name} · Approval policy: {approval} · Reviewer: {reviewer}"
+        );
         json!({
             "title":"How should Codex actions be approved?",
             "help":"https://developers.openai.com/codex/agent-approvals-security/",
+            "footer":"Changes apply to the next turn. Default uses Codex settings.",
             "choices":[
                 {"id":"ask","title":"Ask for approval","detail":"Ask before accessing the network or writing outside the workspace"},
                 {"id":"auto","title":"Approve for me","detail":"Codex reviews approval requests and may deny risky actions"},
-                {"id":"full","title":"Full access","detail":"Unrestricted network and file access without approval","warning":true},
+                {"id":"full","title":"Full access","detail":"Unrestricted network and file access without approval","warning":true,"warningTitle":"Unrestricted access"},
                 {"id":"Read Only","title":"Read only","detail":"No file changes or network access","separate":true},
-                {"id":"Default","title":if inherited_full {"Default · Full access"} else {"Default"},"detail":"Use the original Codex permissions for this conversation","warning":inherited_full}
+                {"id":"Default","title":format!("Default · {sandbox_name}"),"detail":inherited_detail,"warning":inherited_full,"warningTitle":if inherited_full {"Unrestricted access"} else {""}}
             ]
         })
     }
@@ -192,12 +243,15 @@ impl Session {
         let mode = self.permission_id();
         if mode == "Default" {
             if self.policy_overridden {
+                let sandbox = match self.base["sandboxMode"].as_str() {
+                    Some("danger-full-access") => json!({"type":"dangerFullAccess"}),
+                    Some("workspace-write") => {
+                        json!({"type":"workspaceWrite","writableRoots":[self.draft.cwd],"networkAccess":false,"excludeTmpdirEnvVar":true,"excludeSlashTmp":true})
+                    }
+                    _ => json!({"type":"readOnly","networkAccess":false}),
+                };
                 for (field, source, default) in [
-                    (
-                        "sandboxPolicy",
-                        "sandbox",
-                        json!({"type":"readOnly","networkAccess":false}),
-                    ),
+                    ("sandboxPolicy", "sandbox", sandbox),
                     ("approvalPolicy", "approvalPolicy", json!("on-request")),
                     ("approvalsReviewer", "approvalsReviewer", json!("user")),
                 ] {
@@ -229,5 +283,40 @@ impl Session {
             };
         }
         p
+    }
+}
+
+#[cfg(test)]
+mod permission_tests {
+    use super::*;
+
+    #[test]
+    fn inherited_permission_shows_sandbox_and_reviewer() {
+        let session = Session {
+            base: json!({"sandboxMode":"danger-full-access","approvalPolicy":"on-request","approvalsReviewer":"auto_review"}),
+            ..Session::default()
+        };
+        let menu = session.permission_menu();
+        let default = array(&menu["choices"])
+            .iter()
+            .find(|c| c["id"] == "Default")
+            .unwrap();
+        assert_eq!(default["title"], "Default · Full access");
+        assert_eq!(default["warning"], true);
+        assert!(string(default, "detail").contains("Reviewer: Codex"));
+        assert!(string(default, "detail").contains("on-request"));
+    }
+
+    #[test]
+    fn restoring_default_uses_configured_sandbox_mode() {
+        let session = Session {
+            base: json!({"sandboxMode":"danger-full-access","approvalPolicy":"never","approvalsReviewer":"user"}),
+            policy_overridden: true,
+            ..Session::default()
+        };
+        let turn = session.turn(&json!({"text":"hello"}), false);
+        assert_eq!(turn["sandboxPolicy"]["type"], "dangerFullAccess");
+        assert_eq!(turn["approvalPolicy"], "never");
+        assert_eq!(turn["approvalsReviewer"], "user");
     }
 }

@@ -126,8 +126,16 @@ impl Window {
     }
 }
 
+// CEF recommends pumping at least every 33 ms even without a scheduling
+// callback. Keep the shorter interval while interactive work is in flight.
+fn poll_delay(interactive: bool) -> Duration {
+    Duration::from_millis(if interactive { 8 } else { 32 })
+}
+
 fn poll(s: &mut Window, _: f64, tx: &mut Tx) -> bool {
-    tx.wake_after(Duration::from_millis(8));
+    tx.wake_after(poll_delay(
+        s.editing || s.check.is_some() || s.nav.loading || s.engine.agent_count() > 0,
+    ));
     s.engine.pump();
     let mut dirty = s.preferences();
     dirty |= s.update_pages(tx);
@@ -293,6 +301,14 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn polling_keeps_idle_pumps_within_cef_guidance() {
+        assert_eq!(poll_delay(true), Duration::from_millis(8));
+        assert!(poll_delay(false) <= Duration::from_millis(33));
+        assert!(poll_delay(false) > poll_delay(true));
+    }
+
     #[test]
     fn addresses() {
         assert_eq!(

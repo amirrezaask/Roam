@@ -250,8 +250,11 @@ impl Workspace {
         for id in t.ids() {
             if let Some(Pane::Agent { state, .. }) = self.panes.get(&id) {
                 match state.as_str() {
-                    "Needs input" | "Attention" => return "◆ ",
-                    "Working" | "Stopping" | "Opening" => mark = "● ",
+                    "Needs input" => return "Reply · ",
+                    "Attention" => return "Error · ",
+                    "Working" => mark = "◌ ",
+                    "Stopping" => mark = "Stopping · ",
+                    "Opening" => mark = "Opening · ",
                     _ => {}
                 }
             }

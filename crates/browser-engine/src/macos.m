@@ -992,6 +992,96 @@ int ply_link_modifier(void) {
 }
 #include "settings.m"
 #include "toolbar.m"
+
+// Composer shortcuts belong to the focused editor and its containing pane.
+// Leave marked text to the input method before interpreting any shortcut.
+static BOOL agentEditorShortcut(NSEvent *event) {
+    if (event.type != NSEventTypeKeyDown ||
+        ![event.window.firstResponder isKindOfClass:PlyComposerTextView.class]) return NO;
+    PlyComposerTextView *editor = (PlyComposerTextView *)event.window.firstResponder;
+    if (editor.hasMarkedText) return NO;
+    PlyAgent *agent = nil;
+    for (NSView *view = editor.superview; view; view = view.superview)
+        if ([view isKindOfClass:PlyAgent.class]) { agent = (PlyAgent *)view; break; }
+    if (!agent) return NO;
+    NSEventModifierFlags mods = event.modifierFlags & (NSEventModifierFlagCommand |
+        NSEventModifierFlagShift | NSEventModifierFlagControl | NSEventModifierFlagOption);
+    NSString *key = event.charactersIgnoringModifiers.lowercaseString;
+    if (mods == NSEventModifierFlagCommand) {
+        if ([key isEqual:@"a"]) [editor selectAll:nil];
+        else if ([key isEqual:@"c"]) [editor copy:nil];
+        else if ([key isEqual:@"x"]) [editor cut:nil];
+        else if ([key isEqual:@"v"]) [editor paste:nil];
+        else if ([key isEqual:@"z"]) [editor.undoManager undo];
+        else key = nil;
+        if (key) return YES;
+    }
+    if (mods == (NSEventModifierFlagCommand | NSEventModifierFlagShift) && [key isEqual:@"z"]) {
+        [editor.undoManager redo];
+        return YES;
+    }
+    if (event.window == root().window && [shortcuts[@"browser"][chord(event)] intValue] == 16) {
+        emit(132, agent.pane, 16);
+        return YES;
+    }
+    return NO;
+}
+
+// Run only in the isolated Agent integration fixture. Exercise the same routing
+// used by the local event monitor without sending a message to the harness.
+bool ply_check_agent_keys(int pane) {
+    if (!getenv("PLY_CHECK_M11") || !getenv("PLY_CHECK_URL") || !getenv("PLY_FIXTURE_DIR")) return false;
+    PlyAgent *agent = [agentViews objectForKey:@(pane)];
+    if (!agent || agent.window != root().window) return false;
+    PlyAgentComposer *composer = agent.composer;
+    NSTextView *editor = composer.editor;
+    NSResponder *previous = agent.window.firstResponder;
+    NSString *draft = [editor.string copy];
+    NSArray *attachments = composer.attachments.copy;
+    NSRange selection = editor.selectedRange;
+    [composer replaceEditor:@"abc" attachments:@[]];
+    [composer focusEditor];
+    composer.changing = YES;
+    NSEvent *(^key)(unsigned short, NSString *, NSEventModifierFlags) =
+        ^NSEvent *(unsigned short code, NSString *characters, NSEventModifierFlags flags) {
+            return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint
+                modifierFlags:flags timestamp:NSProcessInfo.processInfo.systemUptime
+                windowNumber:agent.window.windowNumber context:nil characters:characters
+                charactersIgnoringModifiers:characters isARepeat:NO keyCode:code];
+        };
+    NSEventModifierFlags cmd = NSEventModifierFlagCommand, shift = NSEventModifierFlagShift;
+    BOOL ok = agent.window.firstResponder == editor &&
+        agentEditorShortcut(key(0, @"a", cmd)) && NSEqualRanges(editor.selectedRange, NSMakeRange(0, 3));
+    if (ok) {
+        [editor insertText:@"Z" replacementRange:editor.selectedRange];
+        [editor breakUndoCoalescing];
+        ok = [editor.string isEqual:@"Z"] && agentEditorShortcut(key(6, @"z", cmd)) &&
+            [editor.string isEqual:@"abc"] && agentEditorShortcut(key(6, @"z", cmd | shift)) &&
+            [editor.string isEqual:@"Z"];
+    }
+    if (ok) {
+        NSUInteger count = commands.count;
+        ok = !agentEditorShortcut(key(36, @"\r", shift)) && !agentEditorShortcut(key(36, @"\r", cmd)) &&
+            agentEditorShortcut(key(36, @"\r", cmd | shift)) && commands.count == count + 1;
+        if (commands.count == count + 1) {
+            PlyEvent event;
+            [commands.lastObject getValue:&event size:sizeof(event)];
+            [commands removeLastObject];
+            ok = ok && event.code == 132 && event.x == pane && event.y == 16;
+        }
+    }
+    if (ok) {
+        [editor setMarkedText:@"に" selectedRange:NSMakeRange(1, 0) replacementRange:NSMakeRange(NSNotFound, 0)];
+        ok = editor.hasMarkedText && !agentEditorShortcut(key(36, @"\r", cmd | shift)) && editor.hasMarkedText;
+        [editor unmarkText];
+    }
+    composer.changing = NO;
+    [composer replaceEditor:draft attachments:attachments];
+    [editor setSelectedRange:selection];
+    [agent.window makeFirstResponder:previous];
+    return ok;
+}
+
 void ply_monitor(void) {
     if (commands) return;
     NSMenu *menu = NSApp.mainMenu.itemArray.firstObject.submenu;
@@ -1165,6 +1255,10 @@ void ply_monitor(void) {
               emit(event.type == NSEventTypeLeftMouseDragged ? 83 : 84, p.x, y);
           return event;
       }
+      // Route pane commands before the composer interprets Return as send/steer.
+      if (agentEditorShortcut(event)) return nil;
+      if ([event.window.firstResponder isKindOfClass:PlyComposerTextView.class] &&
+          [(PlyComposerTextView *)event.window.firstResponder hasMarkedText]) return event;
       if (event.keyCode == 53) {
           emit(31, 0, 0);
           for (PlyTile *tile in canvas.subviews)
@@ -1291,7 +1385,7 @@ bool ply_check_restore(void) {
     if (!button || restoreGlass.hidden || button.tag != 16 || tools[@16].hidden) return false;
     NSPoint center = [button convertPoint:NSMakePoint(NSMidX(button.bounds),NSMidY(button.bounds))
                                   toView:shell.superview];
-    return [shell hitTest:center] == button && [button.accessibilityLabel isEqual:@"Unzoom Pane"];
+    return [shell hitTest:center] == button && [button.accessibilityLabel isEqual:@"Unzoom Pane (floating control)"];
 }
 bool ply_check_hover(void) {
     PlyToolButton *download = (PlyToolButton *)tools[@61];

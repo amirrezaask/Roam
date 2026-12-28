@@ -11,7 +11,14 @@ impl super::check::Check {
                 assert_eq!(s.focused_kind(), PaneKind::Agent);
                 true
             }
-            2 => probe(a, 0) && probe(b, 0) && probe(a, 25),
+            2 => {
+                probe(a, 0)
+                    && probe(b, 0)
+                    && probe(b, 28)
+                    && probe(b, 29)
+                    && probe(b, 30)
+                    && probe(a, 25)
+            }
             3 => probe(a, 26) && probe(a, 10),
             4 => probe(a, 1) && probe(b, 11),
             5 => probe(b, 1) && probe(a, 1) && probe(b, 21),

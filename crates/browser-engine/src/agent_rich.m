@@ -3,6 +3,8 @@
 
 static NSString *const PlyRichCodeAttribute = @"PlyRichCode";
 static NSString *const PlyRichHeaderAttribute = @"PlyRichHeader";
+static NSString *const PlyRichInlineCodeAttribute = @"PlyRichInlineCode";
+static NSString *const PlyRichQuoteAttribute = @"PlyRichQuote";
 static NSString *const PlyRichTextDidChangeHeight = @"PlyRichTextDidChangeHeight";
 
 static NSFont *PlyRichFont(CGFloat size, NSFontWeight weight) {
@@ -61,8 +63,8 @@ static NSAttributedString *PlyRichInline(NSString *s, CGFloat size, NSFont *font
         NSRange range = [run[1] rangeValue];
         NSFont *f = font;
         if (flags & NSInlinePresentationIntentCode) {
-            f = PlyRichMono(size * .87, NSFontWeightRegular);
-            [result addAttribute:NSBackgroundColorAttributeName value:PlyRichSurface() range:range];
+            f = PlyRichMono(size * .94, NSFontWeightRegular);
+            [result addAttribute:PlyRichInlineCodeAttribute value:@YES range:range];
         }
         if (flags & NSInlinePresentationIntentStronglyEmphasized)
             f = [NSFontManager.sharedFontManager convertFont:f toHaveTrait:NSBoldFontMask];
@@ -92,6 +94,52 @@ static NSAttributedString *PlyRichInline(NSString *s, CGFloat size, NSFont *font
         [result addAttribute:NSForegroundColorAttributeName value:NSColor.linkColor range:value.rangeValue];
         [result addAttribute:NSUnderlineStyleAttributeName value:@(NSUnderlineStyleSingle) range:value.rangeValue];
     }
+    // Detect URLs in rendered prose only. Markdown links and inline code retain their own behavior.
+    static NSRegularExpression *bareURLs;
+    static dispatch_once_t urlsOnce;
+    dispatch_once(&urlsOnce, ^{ bareURLs = PlyRichRegex(@"(?i)\\bhttps?://[^\\s<>\\\"`]+"); });
+    [bareURLs enumerateMatchesInString:result.string options:0 range:NSMakeRange(0, result.length)
+        usingBlock:^(NSTextCheckingResult *match, __unused NSMatchingFlags flags, __unused BOOL *stop) {
+        if (!match) return;
+        NSRange range = match.range;
+        while (range.length) {
+            unichar last = [result.string characterAtIndex:NSMaxRange(range) - 1];
+            BOOL trim = [@".,;:!?" rangeOfString:[NSString stringWithFormat:@"%C", last]].location != NSNotFound;
+            if (last == ')' || last == ']') {
+                unichar opening = last == ')' ? '(' : '[';
+                NSUInteger opens = 0, closes = 0;
+                for (NSUInteger i = range.location; i < NSMaxRange(range); i++) {
+                    unichar c = [result.string characterAtIndex:i];
+                    if (c == opening) opens++;
+                    if (c == last) closes++;
+                }
+                trim = closes > opens;
+            }
+            if (!trim) break;
+            range.length--;
+        }
+        if (!range.length) return;
+        __block BOOL occupied = NO;
+        for (NSString *attribute in @[PlyRichInlineCodeAttribute, NSLinkAttributeName]) {
+            [result enumerateAttribute:attribute inRange:range options:0
+                usingBlock:^(id value, __unused NSRange part, BOOL *stop) {
+                if (value) { occupied = YES; *stop = YES; }
+            }];
+            if (occupied) return;
+        }
+        NSURL *url = [NSURL URLWithString:[result.string substringWithRange:range]];
+        if (!url.host.length || ![@[@"http", @"https"] containsObject:url.scheme.lowercaseString ?: @""]) return;
+        [result addAttribute:NSLinkAttributeName value:url range:range];
+        [result addAttribute:NSForegroundColorAttributeName value:NSColor.linkColor range:range];
+        [result addAttribute:NSUnderlineStyleAttributeName value:@(NSUnderlineStyleSingle) range:range];
+    }];
+    [result enumerateAttribute:NSLinkAttributeName inRange:NSMakeRange(0, result.length) options:0
+        usingBlock:^(id link, NSRange range, __unused BOOL *stop) {
+        if (link) {
+            NSString *destination = [link isKindOfClass:NSURL.class] ? [link absoluteString] : [link description];
+            if (destination.length) [result addAttribute:NSToolTipAttributeName value:destination range:range];
+        }
+    }];
     return result;
 }
 static NSString *PlyRichTrim(NSString *s) {
@@ -137,7 +185,7 @@ static BOOL PlyRichFence(NSString *trim, unichar *marker, NSUInteger *count) {
     return YES;
 }
 static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOOL diff) {
-    CGFloat size = 13 * scale;
+    CGFloat size = 16.5 * scale;
     NSMutableAttributedString *out = [[NSMutableAttributedString alloc] initWithString:code attributes:@{
         NSFontAttributeName:PlyRichMono(size, NSFontWeightRegular),
         NSForegroundColorAttributeName:NSColor.labelColor
@@ -185,6 +233,43 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
     NSTextStorage *storage = self.textStorage;
     if (storage.length) {
         NSRange chars = [self characterRangeForGlyphRange:glyphRange actualGlyphRange:NULL];
+        [storage enumerateAttribute:PlyRichInlineCodeAttribute inRange:chars options:0
+                        usingBlock:^(id value, NSRange range, __unused BOOL *stop) {
+            if (!value) return;
+            NSRange glyphs = [self glyphRangeForCharacterRange:range actualCharacterRange:NULL];
+            glyphs = NSIntersectionRange(glyphs, glyphRange);
+            while (glyphs.length) {
+                NSRange fragment;
+                [self lineFragmentRectForGlyphAtIndex:glyphs.location effectiveRange:&fragment];
+                NSRange part = NSIntersectionRange(glyphs, fragment);
+                NSTextContainer *container = [self textContainerForGlyphAtIndex:part.location effectiveRange:NULL];
+                if (!part.length || !container) break;
+                NSRect r = [self boundingRectForGlyphRange:part inTextContainer:container];
+                r = NSOffsetRect(NSInsetRect(r, -3, 1), origin.x, origin.y);
+                [PlyRichSurface() setFill];
+                [[NSBezierPath bezierPathWithRoundedRect:r xRadius:4 yRadius:4] fill];
+                glyphs = NSMakeRange(NSMaxRange(part), NSMaxRange(glyphs) - NSMaxRange(part));
+            }
+        }];
+        [storage enumerateAttribute:PlyRichQuoteAttribute inRange:chars options:0
+                        usingBlock:^(NSArray *quote, NSRange range, __unused BOOL *stop) {
+            if (!quote) return;
+            NSRange full;
+            [storage attribute:PlyRichQuoteAttribute atIndex:range.location longestEffectiveRange:&full
+                       inRange:NSMakeRange(0, storage.length)];
+            NSRange glyphs = [self glyphRangeForCharacterRange:full actualCharacterRange:NULL];
+            if (!glyphs.length) return;
+            NSRect first = [self lineFragmentRectForGlyphAtIndex:glyphs.location effectiveRange:NULL];
+            NSRect last = [self lineFragmentRectForGlyphAtIndex:NSMaxRange(glyphs) - 1 effectiveRange:NULL];
+            CGFloat scale = [quote[1] doubleValue];
+            [NSColor.separatorColor setFill];
+            for (NSUInteger depth = 0; depth < [quote[0] unsignedIntegerValue]; depth++) {
+                NSRect r = NSMakeRect(origin.x + (2 + 14 * depth) * scale,
+                    origin.y + NSMinY(first) + 2 * scale, 2 * scale,
+                    MAX(1, NSMaxY(last) - NSMinY(first) - 4 * scale));
+                [[NSBezierPath bezierPathWithRoundedRect:r xRadius:scale yRadius:scale] fill];
+            }
+        }];
         [storage enumerateAttribute:PlyRichCodeAttribute inRange:chars options:0
                         usingBlock:^(id value, NSRange range, __unused BOOL *stop) {
             if (!value) return;
@@ -210,6 +295,63 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
 }
 @end
 
+// Let keyboard users traverse and activate the same links exposed to accessibility.
+@interface PlyRichTextView : NSTextView
+@end
+@implementation PlyRichTextView
+- (BOOL)selectLinkFrom:(NSUInteger)position backwards:(BOOL)backwards {
+    NSTextStorage *storage = self.textStorage;
+    if (!storage.length) return NO;
+    __block NSRange found = NSMakeRange(NSNotFound, 0);
+    [storage enumerateAttribute:NSLinkAttributeName inRange:NSMakeRange(0, storage.length)
+        options:(backwards ? NSAttributedStringEnumerationReverse : 0)
+        usingBlock:^(id link, NSRange range, BOOL *stop) {
+        if (link && (backwards ? NSMaxRange(range) <= position : range.location >= position)) {
+            found = range;
+            *stop = YES;
+        }
+    }];
+    if (found.location == NSNotFound) return NO;
+    self.selectedRange = found;
+    [self scrollRangeToVisible:found];
+    return YES;
+}
+- (BOOL)becomeFirstResponder {
+    BOOL accepted = [super becomeFirstResponder];
+    NSEvent *event = NSApp.currentEvent;
+    if (accepted && event.type == NSEventTypeKeyDown && event.keyCode == 48) {
+        BOOL backwards = (event.modifierFlags & NSEventModifierFlagShift) != 0;
+        [self selectLinkFrom:backwards ? self.textStorage.length : 0 backwards:backwards];
+    }
+    return accepted;
+}
+- (void)keyDown:(NSEvent *)event {
+    if (event.keyCode == 48) {
+        BOOL backwards = (event.modifierFlags & NSEventModifierFlagShift) != 0;
+        NSRange selected = self.selectedRange;
+        if ([self selectLinkFrom:backwards ? selected.location : NSMaxRange(selected) backwards:backwards]) return;
+        if (backwards) [self.window selectPreviousKeyView:self];
+        else [self.window selectNextKeyView:self];
+        return;
+    }
+    if (event.keyCode == 36 || event.keyCode == 76 || event.keyCode == 49) {
+        NSRange selected = self.selectedRange;
+        if (selected.length && NSMaxRange(selected) <= self.textStorage.length) {
+            NSRange linkRange;
+            id link = [self.textStorage attribute:NSLinkAttributeName atIndex:selected.location
+                            longestEffectiveRange:&linkRange inRange:NSMakeRange(0, self.textStorage.length)];
+            id delegate = self.delegate;
+            if (link && NSEqualRanges(linkRange, selected) &&
+                [delegate respondsToSelector:@selector(textView:clickedOnLink:atIndex:)]) {
+                [delegate textView:self clickedOnLink:link atIndex:selected.location];
+                return;
+            }
+        }
+    }
+    [super keyDown:event];
+}
+@end
+
 @interface PlyRichText : NSView <NSTextViewDelegate>
 @property(copy) void (^openURL)(NSString *);
 - (void)updateText:(NSString *)text scale:(CGFloat)scale;
@@ -222,7 +364,7 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
     NSTextContainer *_container;
     NSString *_source;
     CGFloat _scale, _lastWidth, _height;
-    NSUInteger _tableCapacity;
+    CGFloat _tableWidth;
     BOOL _hasTables;
     NSMutableSet<NSNumber *> *_expanded;
     NSMutableArray<NSDictionary *> *_blocks;
@@ -233,7 +375,6 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
     if (!(self = [super initWithFrame:frame])) return nil;
     _scale = 1;
     _lastWidth = -1;
-    _tableCapacity = 12;
     _expanded = [NSMutableSet new];
     _blocks = [NSMutableArray new];
     _buttons = [NSMutableArray new];
@@ -244,7 +385,7 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
     _container.widthTracksTextView = NO;
     [_storage addLayoutManager:_manager];
     [_manager addTextContainer:_container];
-    _textView = [[NSTextView alloc] initWithFrame:NSZeroRect textContainer:_container];
+    _textView = [[PlyRichTextView alloc] initWithFrame:NSZeroRect textContainer:_container];
     _textView.delegate=self;
     _textView.editable = NO;
     _textView.selectable = YES;
@@ -277,14 +418,18 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
     NSFont *font = PlyRichFont(s, NSFontWeightRegular);
     CGFloat indent = 0, first = 0, tail = 0, spacing = 2 * _scale;
     NSString *prefix = @"";
+    NSUInteger quoteDepth = 0;
     if (heading && heading < trim.length && [trim characterAtIndex:heading] == ' ') {
         trim = PlyRichTrim([trim substringFromIndex:heading + 1]);
         font = PlyRichFont((heading == 1 ? 23 : heading == 2 ? 20 : 17) * _scale, NSFontWeightSemibold);
         spacing = 5 * _scale;
-    } else if ([trim hasPrefix:@"> "]) {
-        trim = PlyRichTrim([trim substringFromIndex:2]);
-        prefix = @"│  ";
-        indent = 22 * _scale; first = 0;
+    } else if ([trim hasPrefix:@">"]) {
+        while ([trim hasPrefix:@">"] && quoteDepth < 6) {
+            quoteDepth++;
+            trim = PlyRichTrim([trim substringFromIndex:1]);
+        }
+        indent = (10 + 14 * quoteDepth) * _scale;
+        first = indent;
     } else {
         static NSRegularExpression *list;
         static dispatch_once_t once;
@@ -297,7 +442,7 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
                 [[trim substringWithRange:[match rangeAtIndex:2]] stringByAppendingString:@"  "] : @"•  ";
             trim = [trim substringFromIndex:NSMaxRange(match.range)];
             if ([trim hasPrefix:@"[ ] "] || [trim hasPrefix:@"[x] "] || [trim hasPrefix:@"[X] "]) {
-                prefix = [prefix stringByAppendingString:[trim hasPrefix:@"[ ]"] ? @"☐  " : @"☑  "];
+                prefix = [trim hasPrefix:@"[ ]"] ? @"☐  " : @"☑  ";
                 trim = [trim substringFromIndex:4];
             }
             first = depth; indent = depth + 20 * _scale;
@@ -311,18 +456,64 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
     }
     NSMutableParagraphStyle *style = [PlyRichParagraph(spacing, 0, indent, first, tail) mutableCopy];
     style.minimumLineHeight = 29 * _scale;
-    if (p.length) [p addAttribute:NSParagraphStyleAttributeName value:style range:NSMakeRange(0, p.length)];
+    NSArray *quote = quoteDepth ? @[@(quoteDepth), @(_scale)] : nil;
+    if (p.length) {
+        [p addAttribute:NSParagraphStyleAttributeName value:style range:NSMakeRange(0, p.length)];
+        if (quote) [p addAttribute:PlyRichQuoteAttribute value:quote range:NSMakeRange(0, p.length)];
+    }
     [out appendAttributedString:p];
-    PlyRichAppend(out, @"\n", @{NSFontAttributeName:font, NSParagraphStyleAttributeName:style});
+    NSMutableDictionary *end = [@{NSFontAttributeName:font, NSParagraphStyleAttributeName:style} mutableCopy];
+    if (quote) end[PlyRichQuoteAttribute] = quote;
+    PlyRichAppend(out, @"\n", end);
 }
 - (void)appendTable:(NSArray<NSString *> *)lines to:(NSMutableAttributedString *)out {
-    NSArray *header = PlyRichCells(lines[0]);
-    NSUInteger columns = MIN(header.count, (NSUInteger)12);
+    NSMutableArray<NSString *> *header = [PlyRichCells(lines[0]) mutableCopy];
+    // A single strong span can cross the column separator. Native table
+    // cells parse independently and the header already uses semibold.
+    if (header.count > 1 && [header.firstObject hasPrefix:@"**"] &&
+        [header.lastObject hasSuffix:@"**"] &&
+        ![[header.firstObject substringFromIndex:2] containsString:@"**"] &&
+        ![[header.lastObject substringToIndex:header.lastObject.length-2] containsString:@"**"]) {
+        header[0] = [header.firstObject substringFromIndex:2];
+        header[header.count-1] = [header.lastObject substringToIndex:header.lastObject.length-2];
+    }
+    NSUInteger columns = header.count;
     if (!columns) return;
-    // Very narrow panes present each row as labeled fields so cells remain readable.
-    if (columns > _tableCapacity) {
+    // Reserve room for complete words, then distribute remaining space by content width.
+    CGFloat size = 16 * _scale, padding = 8 * _scale;
+    NSMutableArray<NSNumber *> *minimum = [NSMutableArray new], *desired = [NSMutableArray new];
+    for (NSUInteger col = 0; col < columns; col++) {
+        [minimum addObject:@(36 * _scale)];
+        [desired addObject:@(36 * _scale)];
+    }
+    for (NSUInteger row = 0; row < lines.count; row++) {
+        if (row == 1) continue;
+        NSArray *cells = row ? PlyRichCells(lines[row]) : header;
+        for (NSUInteger col = 0; col < MIN(columns, cells.count); col++) {
+            NSFont *font = PlyRichFont(size, row ? NSFontWeightRegular : NSFontWeightSemibold);
+            NSAttributedString *cell = PlyRichInline(cells[col], size, font);
+            CGFloat longest = [minimum[col] doubleValue];
+            for (NSString *word in [cell.string componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]) {
+                CGFloat wordWidth = [word sizeWithAttributes:@{NSFontAttributeName:font}].width;
+                longest = MAX(longest, ceil(wordWidth + 2 * _scale));
+            }
+            minimum[col] = @(longest);
+            desired[col] = @(MAX([desired[col] doubleValue], MIN(320 * _scale, [cell size].width)));
+        }
+    }
+    CGFloat required = padding * columns, demand = 0;
+    for (NSUInteger col = 0; col < columns; col++) {
+        CGFloat low = [minimum[col] doubleValue];
+        required += low;
+        demand += MAX(0, [desired[col] doubleValue] - low);
+    }
+    // Very narrow panes present each row as labeled fields before words are split.
+    if (columns > 12 || required + 2 * _scale > _tableWidth) {
+        if (lines.count == 2) {
+            for (NSString *label in header) [self appendProse:label to:out];
+        }
         for (NSUInteger row = 2; row < lines.count; row++) {
-            NSArray *cells = PlyRichCells(lines[row]);
+            NSArray *cells = row ? PlyRichCells(lines[row]) : header;
             for (NSUInteger col = 0; col < columns; col++) {
                 NSString *label = col < header.count ? header[col] : @"";
                 NSString *value = col < cells.count ? cells[col] : @"";
@@ -335,6 +526,15 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
         }
         return;
     }
+    CGFloat extra = MAX(0, _tableWidth - required - 2 * _scale);
+    NSMutableArray<NSNumber *> *widths = [NSMutableArray new];
+    for (NSUInteger col = 0; col < columns; col++) {
+        CGFloat low = [minimum[col] doubleValue];
+        CGFloat need = MAX(0, [desired[col] doubleValue] - low);
+        CGFloat share = demand > 0 ? MIN(extra, demand) * need / demand : 0;
+        CGFloat surplus = MAX(0, extra - demand) / columns;
+        [widths addObject:@(low + share + surplus)];
+    }
     NSTextTable *table = [NSTextTable new];
     table.numberOfColumns = columns;
     table.layoutAlgorithm = NSTextTableLayoutAlgorithmFixed;
@@ -342,19 +542,19 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
     NSUInteger row = 0;
     for (NSUInteger i = 0; i < lines.count; i++) {
         if (i == 1) continue;
-        NSArray *cells = PlyRichCells(lines[i]);
+        NSArray *cells = i ? PlyRichCells(lines[i]) : header;
         for (NSUInteger col = 0; col < columns; col++) {
             NSTextTableBlock *block = [[NSTextTableBlock alloc] initWithTable:table startingRow:row
                 rowSpan:1 startingColumn:col columnSpan:1];
-            [block setWidth:10 * _scale type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockPadding];
+            [block setContentWidth:[widths[col] doubleValue] type:NSTextBlockAbsoluteValueType];
+            [block setWidth:padding type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockPadding];
             [block setWidth:0 type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockPadding edge:NSMinXEdge];
             if (i+1<lines.count)
                 [block setWidth:.5 type:NSTextBlockAbsoluteValueType forLayer:NSTextBlockBorder edge:NSMaxYEdge];
             [block setBorderColor:NSColor.separatorColor];
             NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
             style.textBlocks = @[block];
-            style.lineBreakMode = NSLineBreakByCharWrapping;
-            CGFloat size = 15 * _scale;
+            style.lineBreakMode = NSLineBreakByWordWrapping;
             NSFont *font = PlyRichFont(size, row ? NSFontWeightRegular : NSFontWeightSemibold);
             NSString *cell = col < cells.count ? cells[col] : @"";
             NSMutableAttributedString *p = [PlyRichInline(cell, size, font) mutableCopy];
@@ -394,7 +594,7 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
         [body addAttribute:PlyRichCodeAttribute value:@(key) range:NSMakeRange(0, body.length)];
     }
     [out appendAttributedString:body];
-    PlyRichAppend(out, @"\n", @{NSFontAttributeName:PlyRichMono(13 * _scale, NSFontWeightRegular),
+    PlyRichAppend(out, @"\n", @{NSFontAttributeName:PlyRichMono(16.5 * _scale, NSFontWeightRegular),
         NSParagraphStyleAttributeName:PlyRichParagraph(0, 2 * _scale, 12 * _scale, 12 * _scale, 12 * _scale),
         PlyRichCodeAttribute:@(key)});
     [_blocks addObject:@{@"key":@(key), @"header":[NSValue valueWithRange:NSMakeRange(start, headerEnd - start)],
@@ -518,9 +718,8 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
 - (CGFloat)heightForWidth:(CGFloat)width {
     width = MAX(1, floor(width));
     if (_lastWidth == width) return _height;
-    NSUInteger capacity = MIN((NSUInteger)12, MAX((NSUInteger)1, (NSUInteger)floor(width / (95 * _scale))));
-    if (capacity != _tableCapacity) {
-        _tableCapacity = capacity;
+    if (width != _tableWidth) {
+        _tableWidth = width;
         if (_hasTables) [self render];
     }
     _lastWidth = width;
@@ -540,10 +739,11 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
         NSRange glyphs = [_manager glyphRangeForCharacterRange:NSMakeRange(range.location, 1) actualCharacterRange:NULL];
         if (!glyphs.length) { button.hidden = YES; continue; }
         NSRect rect = [_manager lineFragmentRectForGlyphAtIndex:glyphs.location effectiveRange:NULL];
-        CGFloat size = MIN(24, MAX(16, 20 * _scale));
-        CGFloat offset = button.tag % 2 ? size + 8 : 4;
-        button.hidden = width < (button.tag % 2 ? 120 : 70);
-        button.frame = NSMakeRect(MAX(0, width - size - offset), NSMidY(rect) - size / 2 + 3, size, size);
+        CGFloat hitWidth = MAX(32, 34 * _scale), hitHeight = MAX(28, 30 * _scale);
+        CGFloat offset = button.tag % 2 ? hitWidth + 4 : 2;
+        button.hidden = width < (button.tag % 2 ? 2 * hitWidth + 38 * _scale : hitWidth + 32 * _scale);
+        button.frame = NSMakeRect(MAX(0, width - hitWidth - offset),
+            NSMidY(rect) - hitHeight / 2 + 3 * _scale, hitWidth, hitHeight);
     }
     return _height;
 }

@@ -60,3 +60,22 @@ Luna returned both responses. The first command label removed the shell wrapper.
 Before sign-off, replay the same turns in light mode, at larger text sizes and on a physical keyboard. Test actual pointer dragging, IME composition, queue and steer during a long turn, cancellation, offline retry, attachment preview, approval sheets, VoiceOver, transcript search, 100-turn scroll performance and switching harnesses. No inference about untested Codex behavior or production frame rate is intended.
 
 Start with 01–05. Then validate permission state and tool grouping, followed by typography and motion. Reuse Ply pane controls and native menus where they preserve the interaction. Keep browser and terminal layout out of this change.
+
+## Implementation and verification
+
+The numbered rows above describe the original build. This round covers the following changes.
+
+| Findings | Changes and checks |
+| --- | --- |
+| 01–05 | A local prompt appears before the server echo. Sending resumes following, scrolling away suspends it. Reused native views follow transcript order. Live Luna Low verified prompt order, Select All, pane zoom and sending after expanding work. M11 exercises selection, undo, redo, marked text and scroll anchoring. |
+| 06–07 | Reuse copies prior input into the composer and leaves history intact. Drafts distinguish image content from file references. Dispatch rechecks readability. A local check cannot promise a remote harness can access a path. |
+| 08–13 | Short topics and state indicators, persistent progress, grouped activities, selectable summaries and command details. Feedback and hook history explicitly describe their local scope. |
+| 14–16 | Harness-supplied permission choices retain inherited policy and flag full access. A single free-text question gets an inline editor. Native tests cover free replies, multiple answers, custom choices, decline and skip. |
+| 17–23 | Separate usage and quota details, a shared reasoning and model panel, compact editor, focus treatment and a fading transcript edge. Live testing covered the Light slider, model list and Escape. |
+| 24–28 | Content-sized tables with a narrow layout, more legible code, inline backgrounds, quotes, tasks and URL detection. A live response exposed a strong span across a table header, now handled before per-cell parsing. |
+| 29–31 | Closer actions, hover transitions, repeated copy handling, distinct zoom targets and disclosure roles. Accessibility inspection does not replace a VoiceOver walkthrough. |
+| 32 | The shell requests an 8 ms wake during active work and 32 ms at rest. These intervals are scheduling requests, not measured display rates. |
+
+### Release profiling limits
+
+An optimized build with Rune frame logging recorded no new Rune frames in the first three-second empty-window sample (two package-idle wakeups and 270 interrupt wakeups in the host process). A live Luna Low response rendered 12 items and a copyable code block. The trace contained only seven Rune presentations overall and the automation session reset during repeated zoom checks. This sample cannot establish native AppKit streaming or resize frame times, or attribute wakeups to the Agent pane. A synchronized Instruments capture of AppKit and Rune remains open.

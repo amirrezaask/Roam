@@ -9,6 +9,15 @@ static NSColor *plyComposerColor(CGFloat light, CGFloat dark, CGFloat alpha) {
     }];
 }
 
+static NSColor *plyPermissionWarningColor(void) {
+    return [NSColor colorWithName:nil dynamicProvider:^NSColor *(NSAppearance *appearance) {
+        BOOL dark = [[appearance bestMatchFromAppearancesWithNames:
+            @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua];
+        return dark ? [NSColor colorWithSRGBRed:1 green:.65 blue:.39 alpha:1]
+                    : [NSColor colorWithSRGBRed:.60 green:.22 blue:.04 alpha:1];
+    }];
+}
+
 typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
     PlyComposerButtonIcon,
     PlyComposerButtonMenu,
@@ -248,14 +257,85 @@ static NSString *plyModelName(NSString *value) {
 }
 @end
 
-@interface PlyAgentComposer : NSView <NSPopoverDelegate, NSTextViewDelegate, NSDraggingDestination>
+// A transient, anchored panel lets the model list replace the effort controls
+// in place. It has no native popover arrow and never stacks a menu on a popover.
+@interface PlyComposerPopup : NSPanel
+@property(nonatomic, weak) NSView *anchor;
+@property(nonatomic, strong) id eventMonitor;
+@property(nonatomic, readonly, getter=isShown) BOOL shown;
+- (void)showAt:(NSView *)anchor size:(NSSize)size;
+@end
+@implementation PlyComposerPopup
+- (BOOL)canBecomeKeyWindow { return YES; }
+- (BOOL)isShown { return self.isVisible; }
+- (void)showAt:(NSView *)anchor size:(NSSize)size {
+    self.anchor = anchor;
+    NSWindow *parent = anchor.window;
+    if (!parent) return;
+    NSRect rect = [anchor convertRect:anchor.bounds toView:nil];
+    rect = [parent convertRectToScreen:rect];
+    NSRect visible = (parent.screen ?: NSScreen.mainScreen).visibleFrame;
+    CGFloat x = MIN(NSMaxX(visible)-size.width-6, MAX(NSMinX(visible)+6, NSMinX(rect)));
+    CGFloat y = NSMaxY(rect)+6;
+    if (y+size.height > NSMaxY(visible)-6) y = MAX(NSMinY(visible)+6, NSMinY(rect)-size.height-6);
+    [self setFrame:NSMakeRect(x,y,size.width,size.height) display:YES];
+    if (self.isShown) return;
+    [parent addChildWindow:self ordered:NSWindowAbove];
+    [self makeKeyAndOrderFront:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(applicationResigned:)
+        name:NSApplicationDidResignActiveNotification object:nil];
+    __weak PlyComposerPopup *weakSelf = self;
+    self.eventMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:
+        NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown | NSEventMaskKeyDown
+        handler:^NSEvent *(NSEvent *event) {
+            PlyComposerPopup *panel = weakSelf;
+            if (!panel) return event;
+            if (event.type == NSEventTypeKeyDown && event.keyCode == 53 && event.window == panel) {
+                [panel close];
+                return nil;
+            }
+            if ((event.type == NSEventTypeLeftMouseDown || event.type == NSEventTypeRightMouseDown) && event.window != panel) {
+                NSView *anchor = panel.anchor;
+                NSPoint point = anchor ? [anchor convertPoint:event.locationInWindow fromView:nil] : NSZeroPoint;
+                if (event.window != anchor.window || !NSPointInRect(point, anchor.bounds)) [panel close];
+            }
+            return event;
+        }];
+}
+- (void)applicationResigned:(NSNotification *)note { [self close]; }
+- (void)close {
+    [NSNotificationCenter.defaultCenter removeObserver:self name:NSApplicationDidResignActiveNotification object:nil];
+    if (self.eventMonitor) { [NSEvent removeMonitor:self.eventMonitor]; self.eventMonitor = nil; }
+    [self.parentWindow removeChildWindow:self];
+    [super close];
+}
+@end
+
+@interface PlyComposerPopupBackground : NSView
+@end
+@implementation PlyComposerPopupBackground
+- (void)drawRect:(NSRect)dirty {
+    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds,.5,.5) xRadius:14 yRadius:14];
+    [plyComposerColor(.985,.19,1) setFill];
+    [path fill];
+    [plyComposerColor(.85,.34,1) setStroke];
+    [path stroke];
+}
+@end
+
+@interface PlyAgentComposer : NSView <NSWindowDelegate, NSTextViewDelegate, NSDraggingDestination>
 @property(nonatomic, copy) void (^submit)(NSDictionary *event);
 @property(nonatomic, copy) void (^relayout)(void);
 @property(nonatomic, strong) PlyComposerTextView *editor;
 @property(nonatomic, strong) NSScrollView *editorScroll, *chipScroll, *queueScroll;
 @property(nonatomic, strong) NSView *surface, *suggestView;
 @property(nonatomic, strong) PlyComposerButton *attachButton, *modelButton, *moreButton;
-@property(nonatomic,strong) NSPopover *effortPopover;
+@property(nonatomic,strong) PlyComposerPopup *effortPopover;
+@property(nonatomic,strong) PlyComposerPopup *usagePopover;
+@property(nonatomic,strong) NSView *effortContent, *modelContent;
+@property(nonatomic,strong) NSScrollView *modelListScroll;
+@property(nonatomic,strong) NSView *modelList;
+@property(nonatomic,strong) NSButton *modelBack;
 @property(nonatomic,strong) PlyEffortSlider *effortSlider;
 @property(nonatomic,strong) NSButton *speedToggle, *resetEffort, *persistentButton, *chooseModel;
 @property(nonatomic,strong) NSTextField *effortLabel;
@@ -268,6 +348,7 @@ static NSString *plyModelName(NSString *value) {
 @property(nonatomic, strong) NSMutableArray<NSString *> *attachments;
 @property(nonatomic, strong) NSMutableArray<NSDictionary *> *queue;
 @property(nonatomic, strong) NSArray<NSString *> *history;
+@property(nonatomic, strong) NSUndoManager *editorUndo;
 @property(nonatomic, strong) NSMutableDictionary<NSString *, NSArray<NSString *> *> *historyByKey;
 @property(nonatomic, strong) NSArray<NSDictionary *> *suggestions;
 @property(nonatomic, strong) NSArray<NSDictionary *> *fileCache;
@@ -285,6 +366,8 @@ static NSString *plyModelName(NSString *value) {
 - (void)changed;
 - (BOOL)handleKey:(NSEvent *)event;
 - (BOOL)takePasteboard:(NSPasteboard *)board;
+- (void)restoreMessage:(NSDictionary *)message;
+- (NSURL *)newImageURL;
 @end
 
 static NSString *plyComposerString(id value) {
@@ -357,12 +440,12 @@ static CGFloat plyComposerButtonWidth(NSButton *button, CGFloat maxWidth) {
 }
 - (BOOL)becomeFirstResponder {
     BOOL result = [super becomeFirstResponder];
-    if (result) { self.composer.editorFocused = YES; [self.composer setNeedsDisplay:YES]; }
+    if (result) { self.composer.editorFocused = YES; [self.composer.surface setNeedsDisplay:YES]; }
     return result;
 }
 - (BOOL)resignFirstResponder {
     BOOL result = [super resignFirstResponder];
-    if (result) { self.composer.editorFocused = NO; [self.composer setNeedsDisplay:YES]; }
+    if (result) { self.composer.editorFocused = NO; [self.composer.surface setNeedsDisplay:YES]; }
     return result;
 }
 @end
@@ -377,7 +460,8 @@ static CGFloat plyComposerButtonWidth(NSButton *button, CGFloat maxWidth) {
     NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:29 yRadius:29];
     [plyComposerColor(.995, .16, 1) setFill];
     [path fill];
-    [plyComposerColor(.925, .27, 1) setStroke];
+    NSColor *border = self.composer.editorFocused ? [NSColor.controlAccentColor colorWithAlphaComponent:.40] : plyComposerColor(.925, .27, 1);
+    [border setStroke];
     path.lineWidth = 1;
     [path stroke];
 }
@@ -415,6 +499,13 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
 
 @implementation PlyAgentComposer
 - (BOOL)isFlipped { return YES; }
+- (void)viewWillMoveToWindow:(NSWindow *)window {
+    if (self.window && self.window != window) {
+        [self.effortPopover close];
+        [self.usagePopover close];
+    }
+    [super viewWillMoveToWindow:window];
+}
 - (instancetype)initWithFrame:(NSRect)frame {
     if (!(self = [super initWithFrame:frame])) return nil;
     _state = [NSMutableDictionary dictionary];
@@ -449,6 +540,8 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     _editor.composer = self;
     _editor.delegate = self;
     _editor.richText = NO;
+    _editor.allowsUndo = YES;
+    _editorUndo = [NSUndoManager new];
     _editor.importsGraphics = NO;
     _editor.drawsBackground = NO;
     _editor.font = [NSFont systemFontOfSize:18];
@@ -490,7 +583,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     _sendButton.composerStyle = _stopButton.composerStyle = PlyComposerButtonPrimary;
     _sendButton.decorSymbol = @"arrow.up";
     _stopButton.decorSymbol = @"stop.fill";
-    _usageButton = plyComposerButton(@"", nil, @"Usage and limits", self, @selector(optionsMenu:));
+    _usageButton = plyComposerButton(@"", nil, @"Usage and limits", self, @selector(usageMenu:));
     _usageButton.composerStyle = PlyComposerButtonUsage;
     _stopButton.contentTintColor = NSColor.secondaryLabelColor;
     for (NSView *view in @[_attachButton,_modelButton,_moreButton,_voiceButton,_sendButton,_stopButton,_permissionButton,_usageButton])
@@ -547,10 +640,20 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     [self setNeedsDisplay:YES];
     return [self takePasteboard:sender.draggingPasteboard];
 }
-// A pending approval leaves a compact, single-line reply composer beneath the request.
+// Compact only when the draft fits the space left by the actions. A pending
+// request also uses this layout so the request remains visible above the reply.
 - (BOOL)compactComposer {
-    return [plyComposerArray(self.state[@"requests"]) count] > 0 &&
-        !self.attachments.count && self.editorHeight <= 42 && self.bounds.size.width >= 300;
+    CGFloat width = self.bounds.size.width;
+    BOOL request = [plyComposerArray(self.state[@"requests"]) count] > 0;
+    if ((!request && width >= 540) || width < 300 || self.attachments.count) return NO;
+    NSString *draft = self.editor.string ?: @"";
+    if ([draft rangeOfCharacterFromSet:NSCharacterSet.newlineCharacterSet].location != NSNotFound) return NO;
+    CGFloat actions = 49 + 32 + 32 + 17 + (width >= 380 ? 28 : 0);
+    BOOL running = [self.state[@"running"] boolValue];
+    if (draft.length || self.editingIndex >= 0) actions += 41;
+    if (running) actions += 41;
+    CGFloat textWidth = ceil([draft sizeWithAttributes:@{NSFontAttributeName:self.editor.font ?: [NSFont systemFontOfSize:18]}].width);
+    return textWidth + 8 <= MAX(0, width - actions);
 }
 - (CGFloat)queueHeight {
     return self.queue.count ? MIN(self.queue.count, 3) * 36 + 6 : 0;
@@ -622,7 +725,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     self.usageLabel.hidden = YES;
     self.permissionButton.hidden = compact;
     self.modelButton.hidden = compact;
-    self.usageButton.hidden = compact;
+    self.usageButton.hidden = compact && innerW < 380;
     self.moreButton.hidden = !compact;
     self.chipScroll.hidden = !chip;
     if (compact) {
@@ -636,6 +739,9 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
         }
         right -= 32; self.voiceButton.frame = NSMakeRect(right, 12, 32, 34);
         right -= 32; self.moreButton.frame = NSMakeRect(right, 12, 32, 34);
+        if (!self.usageButton.hidden) {
+            right -= 28; self.usageButton.frame = NSMakeRect(right, 12, 28, 34);
+        }
         self.editorScroll.frame = NSMakeRect(49, 12, MAX(0, right - 53), 34);
     } else {
         self.chipScroll.frame = NSMakeRect(16, 13, MAX(0, innerW - 32), chip);
@@ -803,6 +909,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     self.state = [model mutableCopy];
     self.editor.accessibilityLabel=[@"Message " stringByAppendingString:model[@"harnessName"] ?: @"agent"];
     if (newKey || revisionChanged) {
+        [self.editorUndo removeAllActions];
         self.conversationKey = key;
         self.history = self.historyByKey[key] ?: @[];
         self.historyIndex = -1;
@@ -837,12 +944,13 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     self.modelButton.decorSymbol = [model[@"fast"] boolValue] ? @"bolt.fill" : nil;
     self.modelButton.decorColor = NSColor.systemBlueColor;
     NSString *effort = plyComposerString(model[@"effort"]);
-    if (newKey) [self.effortPopover close];
+    if (newKey) { [self.effortPopover close]; [self.usagePopover close]; }
     if (!effort.length) effort=plyComposerString([self selectedModel][@"defaultReasoningEffort"]);
     self.modelButton.suffix = plyEffortName(effort);
     self.modelButton.accessibilityLabel = [NSString stringWithFormat:@"%@ %@, model and reasoning effort", self.modelButton.title,self.modelButton.suffix];
     [self.modelButton setNeedsDisplay:YES];
     if (self.effortPopover.shown) [self refreshEffort];
+    if (self.usagePopover.shown) [self refreshUsage];
     NSString *cwd = plyComposerString(model[@"cwd"]);
     self.directoryButton.title = cwd.length ? (cwd.lastPathComponent.length ? cwd.lastPathComponent : cwd) : @"Directory";
     self.directoryButton.toolTip = cwd.length ? cwd : @"Choose working directory";
@@ -853,13 +961,20 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     self.permissionButton.title = selected[@"title"] ?: @"Permissions";
     self.permissionButton.accessibilityLabel=self.permissionButton.title;
     self.permissionButton.suffix=@"";
-    self.permissionButton.titleColor = [selected[@"warning"] boolValue]
-        ? [NSColor colorWithName:nil dynamicProvider:^NSColor *(NSAppearance *appearance) {
-            BOOL dark = [[appearance bestMatchFromAppearancesWithNames:
-                @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua];
-            return dark ? [NSColor colorWithSRGBRed:1 green:.60 blue:.35 alpha:1]
-                        : [NSColor colorWithSRGBRed:.60 green:.22 blue:.04 alpha:1];
-        }] : NSColor.labelColor;
+    BOOL unrestricted = [selected[@"warning"] boolValue];
+    self.permissionButton.titleColor = unrestricted ? plyPermissionWarningColor() : NSColor.labelColor;
+    self.permissionButton.accessibilityLabel = [NSString stringWithFormat:@"%@, %@",
+        self.permissionButton.title, selected[@"detail"] ?: @"Choose permission mode"];
+    self.moreButton.contentTintColor = unrestricted ? plyPermissionWarningColor() : NSColor.labelColor;
+    if (self.moreButton.tag != unrestricted) {
+        self.moreButton.tag = unrestricted;
+        NSImage *symbol = [NSImage imageWithSystemSymbolName:unrestricted ? @"exclamationmark.shield" : @"slider.horizontal.3"
+                                   accessibilityDescription:nil];
+        self.moreButton.image = [symbol imageWithSymbolConfiguration:
+            [NSImageSymbolConfiguration configurationWithPointSize:16 weight:NSFontWeightRegular]];
+    }
+    self.moreButton.toolTip = unrestricted ? @"Composer options, unrestricted access" : @"Composer options";
+    self.moreButton.accessibilityLabel = self.moreButton.toolTip;
     NSMutableArray *status = [NSMutableArray array];
     for (NSString *s in @[plyComposerString(model[@"usage"]), plyComposerString(model[@"limits"])])
         if (s.length) [status addObject:s];
@@ -879,8 +994,10 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     [self.sendButton setNeedsDisplay:YES];
     self.sendButton.enabled = !disabled && ([self.editor.string stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length > 0 || self.attachments.count > 0);
     self.modelButton.selectedTint = self.effortPopover.shown || [model[@"plan"] boolValue];
-    self.usageButton.toolTip = self.usageLabel.stringValue.length ? self.usageLabel.stringValue : @"Usage and limits";
-    self.permissionButton.toolTip = selected[@"detail"] ?: @"Choose permission mode";
+    self.usageButton.toolTip = @"Show context usage and quota reset times";
+    self.permissionButton.toolTip = selected
+        ? [NSString stringWithFormat:@"%@ · Changes apply to the next turn", selected[@"detail"] ?: selected[@"title"]]
+        : @"Choose permission mode";
     self.permissionButton.enabled = !disabled && selected!=nil;
     [self.permissionButton setNeedsDisplay:YES];
     self.modelButton.toolTip = @"Model and reasoning effort";
@@ -901,15 +1018,20 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     [self measureEditor];
     [self updateSuggestions];
     [self updateSend];
+    [self notifyLayout];
     if (self.editingIndex < 0) [self emitDraft];
 }
 - (void)textDidChange:(NSNotification *)notification {
     [self changed];
 }
+- (NSUndoManager *)undoManagerForTextView:(NSTextView *)view {
+    return self.editorUndo;
+}
 - (void)textViewDidChangeSelection:(NSNotification *)notification {
     if (!self.changing) [self updateSuggestions];
 }
 - (void)replaceEditor:(NSString *)text attachments:(NSArray *)paths {
+    [self.editorUndo removeAllActions];
     self.changing = YES;
     self.editor.string = text ?: @"";
     [self.editor setSelectedRange:NSMakeRange(self.editor.string.length, 0)];
@@ -1109,6 +1231,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
         if (next >= (NSInteger)self.history.count) return YES;
         self.historyIndex = MAX(-1, next);
         NSString *value = self.historyIndex < 0 ? (self.historyDraft ?: @"") : self.history[self.historyIndex];
+        [self.editorUndo removeAllActions];
         self.changing = YES;
         self.editor.string = value;
         [self.editor setSelectedRange:NSMakeRange(value.length, 0)];
@@ -1121,10 +1244,81 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     }
     return NO;
 }
+- (void)showAttachmentError:(NSString *)message {
+    NSAlert *alert=[NSAlert new];
+    alert.alertStyle=NSAlertStyleWarning;
+    alert.messageText=@"Attachment unavailable";
+    alert.informativeText=message;
+    [alert addButtonWithTitle:@"OK"];
+    if (self.window) [alert beginSheetModalForWindow:self.window completionHandler:nil];
+    else [alert runModal];
+}
+// Inline images from history have no local path. Save supported data images to
+// the same durable attachment directory used for pasted images. Never fetch URLs.
+- (void)restoreMessage:(NSDictionary *)message {
+    NSMutableArray<NSString *> *paths=[NSMutableArray new];
+    NSMutableArray<NSURL *> *created=[NSMutableArray new];
+    for (id value in plyComposerArray(message[@"attachments"])) {
+        if (![value isKindOfClass:NSDictionary.class]) continue;
+        NSDictionary *entry=value;
+        NSString *type=plyComposerString(entry[@"type"]);
+        if ([type isEqual:@"file"] || [type isEqual:@"localImage"]) {
+            NSString *path=plyComposerString(entry[@"path"]);
+            if ([path hasPrefix:@"~/"]) path=path.stringByExpandingTildeInPath;
+            if (path.isAbsolutePath) { if (![paths containsObject:path]) [paths addObject:path]; continue; }
+        }
+        if ([type isEqual:@"image"]) {
+            NSDictionary *nested=[entry[@"image"] isKindOfClass:NSDictionary.class] ? entry[@"image"] : @{};
+            NSString *uri=plyComposerString(entry[@"url"]);
+            if (!uri.length) uri=plyComposerString(nested[@"url"]);
+            if (!uri.length) uri=plyComposerString(entry[@"data"]);
+            if (!uri.length) uri=plyComposerString(nested[@"data"]);
+            if (!uri.length) uri=plyComposerString(entry[@"image"]);
+            NSRange comma=[uri rangeOfString:@","];
+            if (uri.length <= 16*1024*1024 && comma.location != NSNotFound && comma.location < 64) {
+                NSString *header=[[uri substringToIndex:comma.location] lowercaseString];
+                NSDictionary *formats=@{@"data:image/png;base64":@[@"png",@"public.png"],
+                    @"data:image/jpeg;base64":@[@"jpg",@"public.jpeg"],
+                    @"data:image/gif;base64":@[@"gif",@"com.compuserve.gif"],
+                    @"data:image/webp;base64":@[@"webp",@"org.webmproject.webp"]};
+                NSArray *format=formats[header];
+                NSData *data=format ? [[NSData alloc] initWithBase64EncodedString:[uri substringFromIndex:comma.location+1] options:0] : nil;
+                CGImageSourceRef source=data ? CGImageSourceCreateWithData((__bridge CFDataRef)data,NULL) : NULL;
+                if (source) {
+                    NSString *actual=(__bridge NSString *)CGImageSourceGetType(source);
+                    NSDictionary *props=CFBridgingRelease(CGImageSourceCopyPropertiesAtIndex(source,0,NULL));
+                    unsigned long long width=[props[(__bridge NSString *)kCGImagePropertyPixelWidth] unsignedLongLongValue];
+                    unsigned long long height=[props[(__bridge NSString *)kCGImagePropertyPixelHeight] unsignedLongLongValue];
+                    BOOL valid=[actual isEqual:format[1]] && width && height && width <= 32768 && height <= 32768 && width*height <= 32000000;
+                    CFRelease(source);
+                    NSURL *url=valid ? [[[[self newImageURL] URLByDeletingPathExtension] URLByAppendingPathExtension:format[0]] copy] : nil;
+                    if (url && [data writeToURL:url options:NSDataWritingAtomic error:nil]) {
+                        [created addObject:url]; [paths addObject:url.path]; continue;
+                    }
+                }
+            }
+        }
+        for (NSURL *url in created) [NSFileManager.defaultManager removeItemAtURL:url error:nil];
+        [self showAttachmentError:@"This message contains an attachment that cannot be restored as a local file. Your draft was left unchanged."];
+        return;
+    }
+    [self replaceEditor:plyComposerString(message[@"text"]) attachments:paths];
+    [self changed];
+    [self focusEditor];
+}
 - (void)send:(id)sender {
     if ([self.state[@"disabled"] boolValue] || !self.sendButton.enabled) return;
     NSString *text = [self.editor.string copy] ?: @"";
     NSArray *paths = self.attachments.copy;
+    NSMutableArray *unreadable=[NSMutableArray new];
+    for (NSString *path in paths) {
+        if (![path isKindOfClass:NSString.class] || !path.isAbsolutePath || ![NSFileManager.defaultManager isReadableFileAtPath:path])
+            [unreadable addObject:[path isKindOfClass:NSString.class] ? path : @"Invalid path"];
+    }
+    if (unreadable.count) {
+        [self showAttachmentError:[NSString stringWithFormat:@"These attachments cannot be read. Remove or replace them before sending.\n\n%@", [unreadable componentsJoinedByString:@"\n"]]];
+        return;
+    }
     if (self.editingIndex >= 0) {
         if ((NSUInteger)self.editingIndex < self.queue.count) {
             self.queue[self.editingIndex] = @{@"text":text, @"attachments":paths};
@@ -1326,44 +1520,148 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     return NO;
 }
 - (void)modelMenu:(id)sender {
-    __weak PlyAgentComposer *weakSelf = self;
-    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Model"];
+    if (!self.effortPopover.shown) [self effortMenu:nil];
+    if (!self.effortPopover.shown) return;
+    self.effortContent.hidden = YES;
+    self.modelContent.hidden = NO;
+    for (NSView *view in self.modelList.subviews.copy) [view removeFromSuperview];
     NSString *current = plyComposerString(self.state[@"model"]);
-    [menu addItem:[NSMenuItem sectionHeaderWithTitle:@"Select model"]];
-    for (NSDictionary *entry in plyComposerArray(self.state[@"models"])) {
-        if (![entry[@"isDefault"] boolValue] || [entry[@"hidden"] boolValue]) continue;
-        NSString *identifier=plyComposerString(entry[@"model"]);
-        if (!identifier.length) identifier=plyComposerString(entry[@"id"]);
-        if (!identifier.length) continue;
-        [self addMenuItem:menu title:@"Default" checked:!current.length enabled:YES handler:^{
-            [weakSelf changeOptions:@{@"model":identifier, @"effort":plyComposerString(entry[@"defaultReasoningEffort"]), @"fast":@NO}];
-        }];
-        break;
-    }
-    [menu addItem:[NSMenuItem sectionHeaderWithTitle:@"Recommended set of models"]];
+    CGFloat y = 0;
     for (NSDictionary *entry in plyComposerArray(self.state[@"models"])) {
         if ([entry[@"hidden"] boolValue]) continue;
-        NSString *model = plyComposerString(entry[@"model"]);
-        if (!model.length) model = plyComposerString(entry[@"id"]);
-        if (!model.length) continue;
+        NSString *identifier = plyComposerString(entry[@"model"]);
+        if (!identifier.length) identifier = plyComposerString(entry[@"id"]);
+        if (!identifier.length) continue;
         NSString *name = plyComposerString(entry[@"displayName"]);
-        BOOL selected = [current isEqual:model] || [current isEqual:entry[@"id"]];
-        [self addMenuItem:menu title:plyModelName(name.length ? name : model) checked:selected enabled:YES handler:^{
-            NSString *effort = plyComposerString(weakSelf.state[@"effort"]);
-            BOOL supported = NO;
-            for (NSDictionary *option in plyComposerArray(entry[@"supportedReasoningEfforts"]))
-                if ([option[@"reasoningEffort"] isEqual:effort]) supported = YES;
-            if (!supported) effort = plyComposerString(entry[@"defaultReasoningEffort"]);
-            NSMutableDictionary *updates = [@{@"model":model, @"effort":effort} mutableCopy];
-            BOOL fast = [plyComposerArray(entry[@"additionalSpeedTiers"]) containsObject:@"fast"];
-            for (NSDictionary *tier in plyComposerArray(entry[@"serviceTiers"])) if ([tier[@"id"] isEqual:@"fast"]) fast = YES;
-            if (!fast) updates[@"fast"] = @NO;
-            [weakSelf changeOptions:updates];
-        }];
+        BOOL selected = [current isEqual:identifier] || [current isEqual:entry[@"id"]];
+        NSButton *row = [NSButton buttonWithTitle:plyModelName(name.length ? name : identifier)
+                                          target:self action:@selector(selectModel:)];
+        row.bordered = NO;
+        row.alignment = NSTextAlignmentLeft;
+        row.font = [NSFont systemFontOfSize:15];
+        row.title = [NSString stringWithFormat:@"%@   %@", selected ? @"✓" : @"   ", row.title];
+        row.toolTip = plyComposerString(entry[@"description"]);
+        row.accessibilityLabel = [NSString stringWithFormat:@"%@%@", plyModelName(name.length ? name : identifier), selected ? @", selected" : @""];
+        row.tag = (NSInteger)[plyComposerArray(self.state[@"models"]) indexOfObjectIdenticalTo:entry];
+        row.frame = NSMakeRect(4, y, 294, 34);
+        [self.modelList addSubview:row];
+        y += 34;
     }
-    if (!plyComposerArray(self.state[@"models"]).count)
-        [self addMenuItem:menu title:@"No models available" checked:NO enabled:NO handler:nil];
-    [self showComposerMenu:menu at:sender ?: self.modelButton];
+    if (!y) {
+        NSTextField *empty = plyComposerLabel(@"No models available", 14, NSColor.secondaryLabelColor);
+        empty.frame = NSMakeRect(10, 8, 280, 20);
+        [self.modelList addSubview:empty];
+        y = 34;
+    }
+    self.modelList.frame = NSMakeRect(0, 0, 304, y);
+    [self.modelListScroll.contentView scrollToPoint:NSZeroPoint];
+    [self.modelListScroll reflectScrolledClipView:self.modelListScroll.contentView];
+    CGFloat listHeight = MIN(238, MAX(34,y));
+    self.modelListScroll.frame = NSMakeRect(10, 8, 304, listHeight);
+    self.modelBack.frame = NSMakeRect(12, listHeight+10, 300, 32);
+    NSView *anchor = self.modelButton.hidden ? (self.moreButton.hidden ? self.attachButton : self.moreButton) : self.modelButton;
+    [self.effortPopover showAt:anchor size:NSMakeSize(324, listHeight+50)];
+    [self.effortPopover makeFirstResponder:self.modelBack];
+}
+- (void)selectModel:(NSButton *)sender {
+    NSArray *models = plyComposerArray(self.state[@"models"]);
+    if (sender.tag < 0 || (NSUInteger)sender.tag >= models.count) return;
+    NSDictionary *entry = models[(NSUInteger)sender.tag];
+    NSString *model = plyComposerString(entry[@"model"]);
+    if (!model.length) model = plyComposerString(entry[@"id"]);
+    if (!model.length) return;
+    NSString *effort = plyComposerString(self.state[@"effort"]);
+    BOOL supported = NO, fast = [plyComposerArray(entry[@"additionalSpeedTiers"]) containsObject:@"fast"];
+    for (NSDictionary *option in plyComposerArray(entry[@"supportedReasoningEfforts"]))
+        if ([option[@"reasoningEffort"] isEqual:effort]) supported = YES;
+    for (NSDictionary *tier in plyComposerArray(entry[@"serviceTiers"])) if ([tier[@"id"] isEqual:@"fast"]) fast = YES;
+    if (!supported) effort = plyComposerString(entry[@"defaultReasoningEffort"]);
+    NSMutableDictionary *updates = [@{@"model":model, @"effort":effort} mutableCopy];
+    if (!fast) updates[@"fast"] = @NO;
+    [self changeOptions:updates];
+    [self showEffortContent];
+}
+- (void)showEffortContent {
+    self.modelContent.hidden = YES;
+    self.effortContent.hidden = NO;
+    [self refreshEffort];
+    NSView *anchor = self.modelButton.hidden ? (self.moreButton.hidden ? self.attachButton : self.moreButton) : self.modelButton;
+    [self.effortPopover showAt:anchor size:NSMakeSize(332,126)];
+    [self.effortPopover makeFirstResponder:self.effortSlider.enabled ? self.effortSlider : self.chooseModel];
+}
+- (void)usageMenu:(id)sender {
+    if (self.usagePopover.shown) { [self.usagePopover close]; return; }
+    [self.effortPopover close];
+    if (!self.usagePopover) self.usagePopover = [self composerPopupWithSize:NSMakeSize(324,220)];
+    [self refreshUsage];
+}
+- (void)refreshUsage {
+    NSView *root = self.usagePopover.contentView;
+    for (NSView *view in root.subviews.copy) [view removeFromSuperview];
+    NSDictionary *details = [self.state[@"usageDetails"] isKindOfClass:NSDictionary.class] ? self.state[@"usageDetails"] : @{};
+    NSDictionary *limits = [self.state[@"limitDetails"] isKindOfClass:NSDictionary.class] ? self.state[@"limitDetails"] : @{};
+    NSNumber *tokens = [details[@"tokens"] isKindOfClass:NSNumber.class] ? details[@"tokens"] : nil;
+    NSNumber *window = [details[@"contextWindow"] isKindOfClass:NSNumber.class] ? details[@"contextWindow"] : nil;
+    NSNumberFormatter *numbers = [NSNumberFormatter new];
+    numbers.numberStyle = NSNumberFormatterDecimalStyle;
+    NSString *context = @"Token usage unavailable";
+    if (tokens) {
+        context = [NSString stringWithFormat:@"%@ tokens used", [numbers stringFromNumber:tokens]];
+        if (window.doubleValue > 0) context = [NSString stringWithFormat:@"%@ of %@ tokens used (%.0f%%)",
+            [numbers stringFromNumber:tokens], [numbers stringFromNumber:window], 100 * tokens.doubleValue / window.doubleValue];
+    }
+    NSMutableArray<NSArray<NSString *> *> *rows = [NSMutableArray arrayWithObject:@[@"Context", context]];
+    for (NSString *key in @[@"primary", @"secondary"]) {
+        NSDictionary *limit = [limits[key] isKindOfClass:NSDictionary.class] ? limits[key] : nil;
+        NSNumber *used = [limit[@"usedPercent"] isKindOfClass:NSNumber.class] ? limit[@"usedPercent"] : nil;
+        if (!used) continue;
+        NSNumber *minutes = [limit[@"windowDurationMins"] isKindOfClass:NSNumber.class] ? limit[@"windowDurationMins"] : nil;
+        NSString *title = @"Quota";
+        if (minutes.integerValue > 0) {
+            NSInteger m = minutes.integerValue;
+            title = m % 1440 == 0 ? [NSString stringWithFormat:@"Quota · %ld days", (long)(m/1440)] :
+                m % 60 == 0 ? [NSString stringWithFormat:@"Quota · %ld hours", (long)(m/60)] :
+                [NSString stringWithFormat:@"Quota · %ld minutes", (long)m];
+        }
+        NSString *value = [NSString stringWithFormat:@"%.0f%% remaining", MIN(100, MAX(0, 100-used.doubleValue))];
+        NSNumber *reset = [limit[@"resetsAt"] isKindOfClass:NSNumber.class] ? limit[@"resetsAt"] : nil;
+        NSString *resetText;
+        if (reset.doubleValue > 0) {
+            NSDateFormatter *date = [NSDateFormatter new];
+            date.dateStyle = NSDateFormatterMediumStyle;
+            date.timeStyle = NSDateFormatterShortStyle;
+            resetText = [NSString stringWithFormat:@"Resets %@", [date stringFromDate:[NSDate dateWithTimeIntervalSince1970:reset.doubleValue]]];
+        } else resetText = @"Reset time unavailable";
+        [rows addObject:@[title, value, resetText]];
+    }
+    if (rows.count == 1) [rows addObject:@[@"Quota", @"Rate limits unavailable"]];
+    CGFloat height = 48;
+    for (NSArray *row in rows) height += row.count > 2 ? 66 : 46;
+    NSTextField *heading = plyComposerLabel(@"Usage and limits", 16, NSColor.labelColor);
+    heading.font = [NSFont systemFontOfSize:16 weight:NSFontWeightSemibold];
+    heading.frame = NSMakeRect(16,height-35,292,22);
+    [root addSubview:heading];
+    CGFloat y = height-63;
+    for (NSArray<NSString *> *row in rows) {
+        NSTextField *label = plyComposerLabel(row[0], 13, NSColor.labelColor);
+        label.font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
+        label.frame = NSMakeRect(16,y,292,18);
+        [root addSubview:label];
+        NSTextField *value = plyComposerLabel(row[1], 12, NSColor.secondaryLabelColor);
+        value.frame = NSMakeRect(16,y-20,292,18);
+        value.selectable = YES;
+        value.toolTip = row[1];
+        [root addSubview:value];
+        if (row.count > 2) {
+            NSTextField *reset = plyComposerLabel(row[2], 12, NSColor.secondaryLabelColor);
+            reset.frame = NSMakeRect(16,y-38,292,18);
+            reset.selectable = YES;
+            [root addSubview:reset];
+        }
+        y -= row.count > 2 ? 66 : 46;
+    }
+    NSView *anchor = self.usageButton.hidden ? (self.moreButton.hidden ? self.attachButton : self.moreButton) : self.usageButton;
+    [self.usagePopover showAt:anchor size:NSMakeSize(324,height)];
 }
 - (void)refreshEffort {
     NSDictionary *model = [self selectedModel];
@@ -1380,9 +1678,11 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     if (!current.length) current = base;
     NSUInteger index = [levels indexOfObject:current];
     if (!self.effortSlider.pointerTracking)
-        self.effortLabel.stringValue = current.length ? plyEffortName(current) : @"Default";
+        self.effortLabel.stringValue = !levels.count && !persistent ? @"Reasoning unavailable" :
+            current.length ? plyEffortName(current) : @"Default";
     self.chooseModel.title = [self.modelButton.title stringByAppendingString:@" ›"];
     self.effortSlider.enabled = levels.count > 1;
+    self.effortSlider.hidden = !levels.count;
     self.effortSlider.maxValue = MAX(1,(NSInteger)levels.count-1);
     self.effortSlider.numberOfTickMarks = levels.count;
     if (index == NSNotFound) index = [levels indexOfObject:base];
@@ -1417,39 +1717,71 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     if (index >= 0 && index < (NSInteger)self.effortLevels.count && ![self.effortLevels[index] isEqual:self.state[@"effort"]])
         [self changeOptions:@{@"effort":self.effortLevels[index]}];
 }
-- (void)popoverDidClose:(NSNotification *)note {
-    self.effortSlider.pointerTracking = NO;
-    self.modelButton.selectedTint = [self.state[@"plan"] boolValue];
-    [self.modelButton setNeedsDisplay:YES];
+- (PlyComposerPopup *)composerPopupWithSize:(NSSize)size {
+    PlyComposerPopup *panel = [[PlyComposerPopup alloc] initWithContentRect:NSMakeRect(0,0,size.width,size.height)
+        styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
+        backing:NSBackingStoreBuffered defer:NO];
+    panel.opaque = NO;
+    panel.backgroundColor = NSColor.clearColor;
+    panel.hasShadow = YES;
+    panel.releasedWhenClosed = NO;
+    panel.delegate = self;
+    NSViewController *vc = [NSViewController new];
+    vc.view = [[PlyComposerPopupBackground alloc] initWithFrame:NSMakeRect(0,0,size.width,size.height)];
+    panel.contentViewController = vc;
+    return panel;
+}
+- (void)windowWillClose:(NSNotification *)note {
+    if (note.object == self.effortPopover) {
+        self.effortSlider.pointerTracking = NO;
+        self.modelButton.selectedTint = [self.state[@"plan"] boolValue];
+        [self.modelButton setNeedsDisplay:YES];
+    }
 }
 - (void)effortMenu:(id)sender {
     if (self.effortPopover.shown) { [self.effortPopover close]; return; }
     if (!self.effortPopover) {
-        NSViewController *vc = [NSViewController new];
-        vc.view = [[NSView alloc] initWithFrame:NSMakeRect(0,0,332,126)];
-        self.effortPopover = [NSPopover new];
-        self.effortPopover.contentViewController = vc;
-        self.effortPopover.behavior = NSPopoverBehaviorTransient;
-        self.effortPopover.delegate = self;
+        self.effortPopover = [self composerPopupWithSize:NSMakeSize(332,126)];
+        NSView *root = self.effortPopover.contentView;
+        self.effortContent = [[NSView alloc] initWithFrame:NSMakeRect(0,0,332,126)];
+        self.effortContent.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        [root addSubview:self.effortContent];
+        self.modelContent = [[NSView alloc] initWithFrame:NSMakeRect(0,0,332,126)];
+        self.modelContent.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        self.modelContent.hidden = YES;
+        [root addSubview:self.modelContent];
+        self.modelListScroll = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+        self.modelListScroll.borderType = NSNoBorder;
+        self.modelListScroll.drawsBackground = NO;
+        self.modelListScroll.hasVerticalScroller = YES;
+        self.modelListScroll.autohidesScrollers = YES;
+        self.modelList = [[PlyComposerFlippedView alloc] initWithFrame:NSZeroRect];
+        self.modelListScroll.documentView = self.modelList;
+        [self.modelContent addSubview:self.modelListScroll];
+        self.modelBack = [NSButton buttonWithTitle:@"‹  Reasoning effort" target:self action:@selector(showEffortContent)];
+        self.modelBack.bordered = NO;
+        self.modelBack.alignment = NSTextAlignmentLeft;
+        self.modelBack.font = [NSFont systemFontOfSize:15 weight:NSFontWeightMedium];
+        [self.modelContent addSubview:self.modelBack];
         self.effortLabel = [NSTextField labelWithString:@""];
         self.effortLabel.frame = NSMakeRect(48,87,236,25);
         self.effortLabel.alignment = NSTextAlignmentCenter;
         self.effortLabel.font = [NSFont systemFontOfSize:19 weight:NSFontWeightMedium];
         self.effortLabel.textColor = NSColor.systemBlueColor;
-        [vc.view addSubview:self.effortLabel];
+        [self.effortContent addSubview:self.effortLabel];
         self.chooseModel = [NSButton buttonWithTitle:@"" target:self action:@selector(modelMenu:)];
         self.chooseModel.frame = NSMakeRect(45,64,242,25);
         self.chooseModel.font = [NSFont systemFontOfSize:15];
         self.chooseModel.cell.lineBreakMode = NSLineBreakByTruncatingTail;
         self.chooseModel.bordered = NO;
         self.chooseModel.contentTintColor = NSColor.secondaryLabelColor;
-        [vc.view addSubview:self.chooseModel];
+        [self.effortContent addSubview:self.chooseModel];
         NSButton *(^control)(NSString *,NSString *,CGFloat,CGFloat) = ^NSButton *(NSString *icon,NSString *name,CGFloat x,CGFloat y) {
             NSButton *button = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:icon accessibilityDescription:name] target:self action:@selector(adjustEffort:)];
             button.frame = NSMakeRect(x,y,36,36);
             button.bordered = NO;
             button.toolTip = name;
-            [vc.view addSubview:button];
+            [self.effortContent addSubview:button];
             return button;
         };
         self.speedToggle = control(@"bolt",@"Fast mode",5,81);
@@ -1474,12 +1806,10 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
                 [composer.effortLabel displayIfNeeded];
             }
         };
-        [vc.view addSubview:self.effortSlider];
+        [self.effortContent addSubview:self.effortSlider];
     }
-    [self refreshEffort];
-    NSView *anchor = self.modelButton.hidden ? (self.moreButton.hidden ? self.attachButton : self.moreButton) : self.modelButton;
-    [self.effortPopover showRelativeToRect:anchor.bounds ofView:anchor preferredEdge:NSRectEdgeMaxY];
-    [self.effortPopover.contentViewController.view.window makeFirstResponder:self.effortSlider];
+    [self.usagePopover close];
+    [self showEffortContent];
     self.modelButton.selectedTint = YES;
     [self.modelButton setNeedsDisplay:YES];
 }
@@ -1516,9 +1846,22 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
             }];
         NSMenuItem *item=menu.itemArray.lastObject;
         item.subtitle=choice[@"detail"];
-        if ([choice[@"warning"] boolValue])
-            item.attributedTitle=[[NSAttributedString alloc] initWithString:item.title
-                attributes:@{NSForegroundColorAttributeName:NSColor.systemOrangeColor}];
+        if ([choice[@"warning"] boolValue]) {
+            BOOL checked = [identifier isEqual:self.state[@"permission"]];
+            NSString *warning = plyComposerString(choice[@"warningTitle"]);
+            NSString *title = [NSString stringWithFormat:@"⚠ %@%@%@%@", item.title,
+                warning.length ? @" · " : @"", warning, checked ? @"  ✓" : @""];
+            item.attributedTitle = [[NSAttributedString alloc] initWithString:title attributes:@{
+                NSFontAttributeName:menu.font, NSForegroundColorAttributeName:plyPermissionWarningColor()}];
+            // Keep the native checked state for accessibility and draw its mark at the end.
+            item.onStateImage = [NSImage imageWithSize:NSMakeSize(14, 14) flipped:NO
+                drawingHandler:^BOOL(__unused NSRect rect) { return YES; }];
+        }
+    }
+    NSString *footer = plyComposerString(spec[@"footer"]);
+    if (footer.length) {
+        [menu addItem:NSMenuItem.separatorItem];
+        [self addMenuItem:menu title:footer checked:NO enabled:NO handler:nil];
     }
     return menu;
 }
@@ -1538,7 +1881,13 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Composer options"];
     [self addMenuItem:menu title:@"Model…" checked:NO enabled:YES handler:^{ [weakSelf modelMenu:nil]; }];
     [self addMenuItem:menu title:@"Reasoning effort…" checked:NO enabled:YES handler:^{ [weakSelf effortMenu:nil]; }];
-    [self addMenuItem:menu title:@"Permission mode…" checked:NO enabled:self.permissionButton.enabled handler:^{ [weakSelf permissionMenu:nil]; }];
+    BOOL unrestricted = NO;
+    for (NSDictionary *choice in plyComposerArray(self.state[@"permissionMenu"][@"choices"]))
+        if ([choice[@"id"] isEqual:self.state[@"permission"]]) unrestricted = [choice[@"warning"] boolValue];
+    NSString *permissionTitle = unrestricted ? @"Permission mode… · ⚠ Unrestricted access" : @"Permission mode…";
+    [self addMenuItem:menu title:permissionTitle checked:NO enabled:self.permissionButton.enabled handler:^{ [weakSelf permissionMenu:nil]; }];
+    if (unrestricted) menu.itemArray.lastObject.attributedTitle = [[NSAttributedString alloc]
+        initWithString:permissionTitle attributes:@{NSForegroundColorAttributeName:plyPermissionWarningColor()}];
     [menu addItem:NSMenuItem.separatorItem];
     [self addMenuItem:menu title:@"Plan mode" checked:[self.state[@"plan"] boolValue] enabled:YES handler:^{
         [weakSelf changeOptions:@{@"plan":@(![weakSelf.state[@"plan"] boolValue])}];
@@ -1550,10 +1899,8 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     [self addMenuItem:menu title:@"Return steers during a turn" checked:swap enabled:YES handler:^{
         [NSUserDefaults.standardUserDefaults setBool:!swap forKey:@"PlySteerOnReturn"];
     }];
-    if (self.usageLabel.stringValue.length) {
-        [menu addItem:NSMenuItem.separatorItem];
-        [self addMenuItem:menu title:self.usageLabel.stringValue checked:NO enabled:NO handler:nil];
-    }
+    [menu addItem:NSMenuItem.separatorItem];
+    [self addMenuItem:menu title:@"Usage and limits…" checked:NO enabled:YES handler:^{ [weakSelf usageMenu:nil]; }];
     [self showComposerMenu:menu at:[sender isKindOfClass:NSView.class] ? sender : self.moreButton];
 }
 - (void)attach:(id)sender {

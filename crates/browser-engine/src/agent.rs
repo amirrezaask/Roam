@@ -16,6 +16,18 @@ fn array(v: &Value) -> &[Value] {
 fn string<'a>(v: &'a Value, k: &str) -> &'a str {
     v[k].as_str().unwrap_or_default()
 }
+fn topic(text: &str) -> String {
+    let first = text
+        .split(['\n', '.', '?', '!'])
+        .find(|s| !s.trim().is_empty())
+        .unwrap_or(text);
+    let mut words = first.split_whitespace();
+    let mut title = words.by_ref().take(7).collect::<Vec<_>>().join(" ");
+    if words.next().is_some() {
+        title.push('…');
+    }
+    summary(&title)
+}
 fn summary(text: &str) -> String {
     text.split_whitespace()
         .take(40)
@@ -42,6 +54,7 @@ pub(crate) struct Hub {
     cursor: String,
     models: Vec<Value>,
     limits: String,
+    limit_details: Value,
     changes: VecDeque<(usize, Value)>,
     saved_at: Option<Instant>,
     rendered: Option<Instant>,
@@ -237,10 +250,9 @@ impl Hub {
         if queued {
             s.draft.queue.push(msg);
         } else {
-            s.pending = true;
             s.error.clear();
             s.paused = false;
-            s.draft.uncertain.push(msg);
+            s.begin_submission(msg);
         }
         s.draft.text.clear();
         s.draft.attachments.clear();
@@ -266,6 +278,19 @@ impl Hub {
     fn dispatch(&mut self, id: usize, steer: bool) {
         let s = &self.sessions[&id];
         if let Some(msg) = s.draft.uncertain.last() {
+            // The queue or thread startup can outlive a file selected in the editor.
+            if let Some(path) = paths(msg).iter().find(|p| {
+                let path = std::path::Path::new(p);
+                if path.is_dir() {
+                    path.read_dir().is_err()
+                } else {
+                    !path.is_file() || std::fs::File::open(path).is_err()
+                }
+            }) {
+                self.response(id, if steer {"turn/steer"} else {"turn/start"},
+                    json!({"error":{"message":format!("Attachment unavailable: {path}. Reattach or remove it before sending.")}}));
+                return;
+            }
             let params = s.turn(msg, steer);
             // Codex carries overrides into subsequent turns. Keep restoring the
             // original policy even if a previous restore request failed.
@@ -281,9 +306,7 @@ impl Hub {
             return;
         }
         let msg = s.draft.queue.remove(0);
-        s.draft.uncertain.push(msg);
-        s.pending = true;
-        s.dirty = true;
+        s.begin_submission(msg);
         self.save(id);
         self.flush();
         self.dispatch(id, false);
@@ -495,6 +518,10 @@ impl Hub {
             "thread/tokenUsage/updated" => {
                 let usage = &p["tokenUsage"];
                 let tokens = usage["last"]["totalTokens"].as_u64().unwrap_or_default();
+                s.usage_details = json!({
+                    "tokens": usage["last"]["totalTokens"],
+                    "contextWindow": usage["modelContextWindow"]
+                });
                 s.usage = match usage["modelContextWindow"].as_u64() {
                     Some(max) if max > 0 => {
                         format!("{}% context", tokens.saturating_mul(100) / max)
@@ -511,6 +538,7 @@ impl Hub {
         }
     }
     fn rates(&mut self, v: &Value) {
+        self.limit_details = json!({ "primary": v["primary"], "secondary": v["secondary"] });
         self.limits = ["primary", "secondary"]
             .iter()
             .filter_map(|&k| {
@@ -589,7 +617,7 @@ impl Hub {
                 let s = self.sessions.get_mut(&id).unwrap();
                 // Keep only the display defaults needed before thread/start.
                 if s.thread.is_empty() {
-                    s.base = json!({"model":r["config"]["model"],"reasoningEffort":r["config"]["model_reasoning_effort"],"sandboxMode":r["config"]["sandbox_mode"]});
+                    s.base = json!({"model":r["config"]["model"],"reasoningEffort":r["config"]["model_reasoning_effort"],"sandboxMode":r["config"]["sandbox_mode"],"approvalPolicy":r["config"]["approval_policy"],"approvalsReviewer":r["config"]["approvals_reviewer"]});
                 }
             }
             "skills/list" => {
@@ -612,11 +640,14 @@ impl Hub {
                 s.thread = tid.into();
                 s.key = tid.into();
                 s.loaded = true;
-                s.title = summary(t["name"].as_str().unwrap_or(string(&t, "preview")));
+                s.title = t["name"]
+                    .as_str()
+                    .map(summary)
+                    .unwrap_or_else(|| topic(string(&t, "preview")));
                 if s.title.is_empty()
                     && let Some(m) = s.draft.uncertain.last()
                 {
-                    s.title = summary(string(m, "text"));
+                    s.title = topic(string(m, "text"));
                 }
                 if s.draft.cwd.is_empty()
                     && let Some(cwd) = t["cwd"].as_str().or_else(|| r["cwd"].as_str())
@@ -781,6 +812,25 @@ mod tests {
         assert!(!s.busy() && s.paused);
         assert_eq!(s.draft.queue, [json!({"text":"later"})]);
         assert_eq!(s.draft.uncertain, [json!({"text":"first"})]);
+    }
+
+    #[test]
+    fn pending_prompt_survives_ack_until_echo_and_clears_on_recovery() {
+        let mut s = Session::default();
+        s.begin_submission(json!({"text":"first"}));
+        s.pending = false;
+        s.active = "turn".into();
+        s.reconcile_preview();
+        assert!(s.preview.is_some());
+        s.turns.load(vec![
+            json!({"id":"turn","items":[{"type":"userMessage","id":"p"}]}),
+        ]);
+        s.reconcile_preview();
+        assert!(s.preview.is_none());
+        s.begin_submission(json!({"text":"second"}));
+        s.recover();
+        assert!(s.preview.is_none());
+        assert_eq!(s.submission, 2);
     }
 
     #[test]

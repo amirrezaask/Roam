@@ -86,6 +86,7 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
 @interface PlyAgentApproval : NSView <NSTextFieldDelegate>
 @property(copy) void (^submit)(NSDictionary *event);
 @property(copy) void (^relayout)(void);
++ (BOOL)exerciseQuestionControls;
 - (void)apply:(NSDictionary *)model;
 - (CGFloat)preferredHeight;
 @end
@@ -105,11 +106,78 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
     NSImageView *_pencil;
     NSButton *_close, *_dictate;
     PlyApprovalReplySurface *_replySurface;
-    NSTextField *_replyField;
+    NSTextField *_replyField, *_dictationField;
+    NSView *_initialQuestionFocus;
     NSSegmentedControl *_pages;
     NSButton *_deny, *_allow, *_secondary;
     CGFloat _bodyHeight, _width;
     BOOL _rebuilding, _inlineReply;
+}
+
+// Used by the isolated native fixture. The window stays off screen and submissions
+// are captured locally, so the probe never answers a real agent request.
++ (BOOL)exerciseQuestionControls {
+    NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 640, 480)
+        styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+    window.releasedWhenClosed = NO;
+    PlyAgentApproval *view = [[self alloc] initWithFrame:NSMakeRect(0, 0, 640, 400)];
+    window.contentView = view;
+    NSMutableArray *events = [NSMutableArray array];
+    view.submit = ^(NSDictionary *event) { [events addObject:event]; };
+    NSDictionary *free = @{@"id":@"free", @"method":@"item/tool/requestUserInput",
+        @"params":@{@"questions":@[@{@"id":@"text", @"question":@"What should change?"}]}};
+    NSDictionary *multiple = @{@"id":@"multiple", @"method":@"item/tool/requestUserInput",
+        @"params":@{@"questions":@[
+            @{@"id":@"choice", @"question":@"Choose", @"isOther":@YES,
+              @"options":@[@{@"label":@"First"}, @{@"label":@"Second"}]},
+            @{@"id":@"detail", @"question":@"Explain"}]}};
+    NSDictionary *approval = @{@"id":@"approval", @"method":@"item/commandExecution/requestApproval",
+        @"params":@{@"command":@"echo test"}};
+    NSDictionary *skip = @{@"id":@"skip", @"method":@"item/tool/requestUserInput",
+        @"params":@{@"questions":@[@{@"id":@"skip", @"question":@"Skip this?"}]}};
+    [view apply:@{@"key":@"fixture", @"requests":@[free, multiple, approval, skip]}];
+    // Momentary controls expose selection only during a physical click.
+    view->_pages.trackingMode = NSSegmentSwitchTrackingSelectOne;
+    BOOL ok = view->_inlineReply && !view->_dictate.hidden && !view->_deny.hidden &&
+        !view->_allow.enabled && [window makeFirstResponder:view->_replyField] &&
+        [view->_replyField currentEditor] != nil;
+    NSTextField *field = view->_replyField;
+    field.stringValue = @"A free reply";
+    [view controlTextDidChange:[NSNotification notificationWithName:NSControlTextDidChangeNotification object:field]];
+    ok = ok && view->_allow.enabled;
+    [view control:field textView:(NSTextView *)field.currentEditor doCommandBySelector:@selector(insertNewline:)];
+    ok = ok && events.count == 1 && [events[0][@"result"][@"answers"][@"text"][@"answers"] isEqual:@[@"A free reply"]];
+    [view->_pages setSelectedSegment:1];
+    [view page:view->_pages];
+    ok = ok && !view->_inlineReply && !view->_allow.enabled && !view->_dictate.hidden;
+    NSPopUpButton *choice = view->_fields[@"question: choice"][@"view"];
+    [choice selectItemAtIndex:3];
+    [view choice:choice];
+    NSTextField *other = view->_fields[@"other: choice"][@"view"];
+    ok = ok && [other isKindOfClass:NSTextField.class] && !view->_allow.enabled;
+    other.stringValue = @"Custom";
+    [view controlTextDidChange:[NSNotification notificationWithName:NSControlTextDidChangeNotification object:other]];
+    choice = view->_fields[@"question: choice"][@"view"];
+    [choice selectItemAtIndex:1];
+    [view choice:choice];
+    NSTextField *detail = view->_fields[@"question: detail"][@"view"];
+    detail.stringValue = @"More detail";
+    [view controlTextDidChange:[NSNotification notificationWithName:NSControlTextDidChangeNotification object:detail]];
+    ok = ok && view->_allow.enabled;
+    [view allow:view->_allow];
+    ok = ok && events.count == 2 && [events[1][@"result"][@"answers"][@"choice"][@"answers"] isEqual:@[@"First"]];
+    [view->_pages setSelectedSegment:1];
+    [view page:view->_pages];
+    [view deny:view->_deny];
+    ok = ok && events.count == 3 && [events[2][@"result"][@"decision"] isEqual:@"decline"];
+    // A skipped question returns an empty answer map and never submits a draft.
+    [view->_pages setSelectedSegment:1];
+    [view page:view->_pages];
+    [view control:view->_replyField textView:(NSTextView *)view->_replyField.currentEditor
+        doCommandBySelector:@selector(cancelOperation:)];
+    ok = ok && events.count == 4 && [events[3][@"result"][@"answers"] isEqual:@{}];
+    [window close];
+    return ok;
 }
 
 - (BOOL)isFlipped { return YES; }
@@ -209,6 +277,10 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
     if (same) {
         for (NSString *name in _fields) {
             id field = _fields[name][@"view"];
+            if ([field isKindOfClass:NSPopUpButton.class] && self.window.firstResponder == field) {
+                focusedField = name;
+                break;
+            }
             if ([field isKindOfClass:NSTextField.class]) {
                 NSText *editor = [field currentEditor];
                 if (editor && self.window.firstResponder == editor) {
@@ -244,6 +316,7 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
         [_scroll.contentView scrollToPoint:NSMakePoint(0, MIN(oldY, MAX(0, _document.bounds.size.height - _bodyHeight)))];
         [_scroll reflectScrolledClipView:_scroll.contentView];
         id field = focusedField ? _fields[focusedField][@"view"] : nil;
+        if ([field isKindOfClass:NSPopUpButton.class]) [self.window makeFirstResponder:field];
         if ([field isKindOfClass:NSTextField.class] && [self.window makeFirstResponder:field] && selection.location != NSNotFound) {
             NSText *editor = [field currentEditor];
             if ([editor isKindOfClass:NSTextView.class]) {
@@ -252,8 +325,8 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
                 [(NSTextView *)editor setSelectedRange:NSMakeRange(start, MIN(selection.length, length - start))];
             }
         }
-    } else if (_replyField && self.window) {
-        [self.window makeFirstResponder:_replyField];
+    } else if (_initialQuestionFocus && [_request[@"method"] isEqual:@"item/tool/requestUserInput"] && self.window) {
+        [self.window makeFirstResponder:_initialQuestionFocus];
     }
     if (self.relayout) self.relayout();
 }
@@ -263,6 +336,8 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
     else return;
     _request = plyApprovalDict(_requests[_index]);
     [self rebuild];
+    if (_initialQuestionFocus && [_request[@"method"] isEqual:@"item/tool/requestUserInput"] && self.window)
+        [self.window makeFirstResponder:_initialQuestionFocus];
     if (self.relayout) self.relayout();
 }
 - (void)addText:(NSString *)text code:(BOOL)code muted:(BOOL)muted {
@@ -288,6 +363,8 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
     field.stringValue = plyApprovalString([self draft][name]) ?: @"";
     field.delegate = self;
     [field setAccessibilityLabel:placeholder ?: @"Answer"];
+    if (!_initialQuestionFocus) _initialQuestionFocus = field;
+    if (!secret && !_dictationField) _dictationField = field;
     if (_inlineReply) {
         field.bordered = NO;
         field.drawsBackground = NO;
@@ -307,6 +384,7 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
     [popup selectItemAtIndex:index == NSNotFound ? 0 : index];
     popup.target = self;
     popup.action = @selector(choice:);
+    if (!_initialQuestionFocus) _initialQuestionFocus = popup;
     [self addControl:popup name:name type:@"choice"];
     _fields[name] = @{ @"view":popup, @"type":@"choice", @"values":stored };
 }
@@ -355,15 +433,19 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
 }
 - (void)controlTextDidBeginEditing:(NSNotification *)notification {
     if (notification.object == _replyField) _replySurface.editing = YES;
+    if ([notification.object isKindOfClass:NSTextField.class]) {
+        _dictationField = [notification.object isKindOfClass:NSSecureTextField.class] ? nil : notification.object;
+        _dictate.enabled = _dictationField != nil;
+    }
 }
 - (void)controlTextDidEndEditing:(NSNotification *)notification {
     if (notification.object == _replyField) _replySurface.editing = NO;
 }
 - (void)dictate:(id)sender {
-    if (!_replyField || !self.window) return;
-    [self.window makeFirstResponder:_replyField];
+    if (!_dictationField || !self.window) return;
+    [self.window makeFirstResponder:_dictationField];
     SEL action = NSSelectorFromString(@"startDictation:");
-    if (![NSApp sendAction:action to:nil from:_replyField]) {
+    if (![NSApp sendAction:action to:nil from:_dictationField]) {
         NSAlert *alert = [NSAlert new];
         alert.messageText = @"Start dictation";
         alert.informativeText = @"Enable Dictation in System Settings → Keyboard, then use your configured Dictation shortcut.";
@@ -371,10 +453,26 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
         [alert beginSheetModalForWindow:self.window completionHandler:nil];
     }
 }
+- (BOOL)control:(NSControl *)control textView:(NSTextView *)textView doCommandBySelector:(SEL)command {
+    if (![_request[@"method"] isEqual:@"item/tool/requestUserInput"]) return NO;
+    if (command == @selector(insertNewline:)) {
+        if (_allow.enabled) [self allow:_allow];
+        return YES;
+    }
+    if (command == @selector(cancelOperation:)) {
+        if (_deny.enabled) [self deny:_deny];
+        return YES;
+    }
+    return NO;
+}
 - (void)rebuild {
     _rebuilding = YES;
     [_replyField removeFromSuperview];
     _replyField = nil;
+    _dictationField = nil;
+    _initialQuestionFocus = nil;
+    _dictate.hidden = YES;
+    _dictate.enabled = YES;
     _replySurface.editing = NO;
     _replySurface.hidden = YES;
     _close.hidden = YES;
@@ -414,7 +512,8 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
     [_title setAccessibilityLabel:title];
     _deny.title = question ? @"Skip" : @"Decline";
     _allow.title = question ? @"Send" : mcp ? @"Submit" : @"Allow once";
-    _close.hidden = !question;
+    // Skip is available with the other actions, including in the inline reply surface.
+    _close.hidden = YES;
     _allow.hidden = NO;
     _secondary.hidden = !(command || file || permission);
     _secondary.title = permission ? @"Allow for turn" : @"Allow for session";
@@ -490,6 +589,12 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
                 if ([self draft][field] == NSNull.null)
                     [self addEntry:plyApprovalField(@"other", name) secret:[q[@"isSecret"] boolValue] placeholder:@"Other answer"];
             } else [self addEntry:field secret:[q[@"isSecret"] boolValue] placeholder:_inlineReply ? @"Reply…" : @"Answer"];
+        }
+        _dictate.hidden = _dictationField == nil;
+        NSView *dictateParent = _inlineReply ? _replySurface : self;
+        if (_dictate.superview != dictateParent) {
+            [_dictate removeFromSuperview];
+            [dictateParent addSubview:_dictate];
         }
     } else if (mcp) {
         [self addText:[NSString stringWithFormat:@"Server: %@", plyApprovalString(params[@"serverName"]) ?: @"Unknown"] code:NO muted:YES];
@@ -688,6 +793,8 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
         [self sendResult:@{ @"permissions":@{}, @"scope":@"turn" } reject:NO];
     else if ([method isEqual:@"mcpServer/elicitation/request"])
         [self sendResult:@{ @"action":@"decline", @"content":NSNull.null, @"_meta":NSNull.null } reject:NO];
+    else if ([method isEqual:@"item/tool/requestUserInput"])
+        [self sendResult:@{ @"answers":@{} } reject:NO];
     else [self sendResult:nil reject:YES];
 }
 - (void)allow:(id)sender {
@@ -743,9 +850,10 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
 - (CGFloat)placeButtonsAt:(CGFloat)top width:(CGFloat)width place:(BOOL)place {
     CGFloat x = width, y = top;
     BOOL rowHasButton = NO;
-    for (NSButton *button in @[_allow, _secondary, _deny]) {
+    for (NSButton *button in @[_allow, _secondary, _deny, _dictate]) {
         if (button.hidden) continue;
-        CGFloat w = MIN(width, MAX(60, ceil(button.fittingSize.width) + 8));
+        if (button == _dictate && button.superview != self) continue;
+        CGFloat w = MIN(width, button == _dictate ? 34 : MAX(60, ceil(button.fittingSize.width) + 8));
         if (rowHasButton && x - w < 0) { x = width; y += 33; rowHasButton = NO; }
         if (place) button.frame = NSMakeRect(x - w, y, w, 28);
         x -= w + 6;
@@ -785,7 +893,8 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
         _allow.frame = NSMakeRect(MAX(0, replyWidth - 74), stacked ? 46 : 8, 64, 38);
         _deny.frame = NSMakeRect(MAX(0, replyWidth - 136), stacked ? 46 : 8, 56, 38);
         _dictate.frame = NSMakeRect(stacked ? 10 : MAX(0, replyWidth - 182), stacked ? 48 : 10, 32, 34);
-        _replyField.frame = NSMakeRect(46, stacked ? 4 : 10, MAX(1, replyWidth - (stacked ? 58 : 240)), 34);
+        CGFloat replyInset = stacked ? 58 : (_dictate.hidden ? 205 : 240);
+        _replyField.frame = NSMakeRect(46, stacked ? 4 : 10, MAX(1, replyWidth - replyInset), 34);
     } else {
         [self placeButtonsAt:70 + _bodyHeight + 10 width:contentWidth place:YES];
         for (NSButton *button in @[_allow, _secondary, _deny]) {
