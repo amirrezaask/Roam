@@ -28,9 +28,9 @@ An open-source, keyboard-first macOS browser inspired by Arc. Launch and browse 
 ## Multiplexing and pane types
 Aim for Rex-style keyboard-driven tiling, including multi-pane layouts, directional focus, moving, swapping, resizing and temporarily zooming a pane. Use Rex as the reference for layout, transitions, responsiveness, pane management, native appearance and pane title bars. Verify title bar details against Rex.
 - Web is the default pane type and uses Chromium via CEF in the browser-engine crate.
-- Support additional pane types implemented in the application source. A pane must be able to render directly with the GPU without depending on a DOM or JavaScript. A terminal emulator is the motivating example. Ship only the browser pane initially. Future terminal links open in an adjacent browser pane.
+- Support additional pane types implemented in the application source. A pane must be able to render directly with the GPU without depending on a DOM or JavaScript. Browser, Terminal and Agent are first-class peers. Terminal links open in an adjacent browser pane. See the [pane interview](pane-interview.md).
 - Keep third-party pane registration out of initial releases. The Wasm extension API is separate.
-- Each tab owns one layout. Each pane holds one item. With only Web available, splitting opens a new browser pane with the command palette focused. Introduce the type picker when multiple types ship. Use direct customizable shortcuts.
+- Each tab owns one layout. Each pane holds one item. With multiple pane types, offer a native split picker, configurable defaults and direct customizable shortcuts. ⌘T still creates an empty browser tab.
 - Click a pane or use a focus shortcut to select it. Pointer movement never changes the active pane. Highlight the focused pane with a thin accent border and dim inactive panes slightly.
 - ⌘W closes the focused pane. Its sibling expands to fill the gap. Closing the last pane closes the tab.
 
