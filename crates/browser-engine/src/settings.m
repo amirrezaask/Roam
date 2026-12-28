@@ -1,3 +1,4 @@
+#include "chrome_profiles.m"
 // Included by macos.m. AppKit owns controls and recording. Rust validates and
 // persists each proposed edit, then publishes an authoritative snapshot.
 static NSDictionary *snapshot, *shortcuts;
@@ -92,6 +93,12 @@ static NSDictionary *chromeSelection(NSControlStateValue history, NSControlState
 @property(strong) PlyButton *recording;
 @property(copy) NSString *command, *previous;
 @property(strong) NSMutableDictionary *look;
+@property(copy) NSArray<NSDictionary *> *profiles;
+@property(copy) NSString *displayedProfile, *importedProfile;
+@property BOOL scanning;
+@property NSInteger profileIndex;
+@property(strong) NSButton *importHistory, *importMarks;
+@property(strong) PlyButton *importButton;
 - (void)render;
 - (void)showSelection;
 @end
@@ -196,6 +203,7 @@ static PlySettings *prefs;
 - (void)selectSection:(NSSegmentedControl *)sender {
     if (sender.selectedSegment < 0 || sender.selectedSegment >= sender.segmentCount)
         return;
+    if (sender.selectedSegment == 2) self.profiles = nil;
     [self showSelection];
 }
 - (void)selectScope:(NSSegmentedControl *)sender {
@@ -224,6 +232,7 @@ static PlySettings *prefs;
 }
 - (void)windowWillClose:(NSNotification *)note {
     _recording = nil;
+    self.profiles = nil;
 }
 - (void)windowDidResignKey:(NSNotification *)note {
     if (_recording)
@@ -411,36 +420,88 @@ static PlySettings *prefs;
     values[sender.identifier] = sender.state == NSControlStateValueOn ? @YES : @NO;
     [self send:@"edit" value:values path:nil];
 }
+- (void)scanChrome {
+    if (_scanning) return;
+    _scanning = YES;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSString *root = [@"~/Library/Application Support/Google/Chrome" stringByExpandingTildeInPath];
+        NSArray *profiles = chromeProfiles(root);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            prefs.scanning = NO;
+            prefs.profileIndex = 0;
+            prefs.displayedProfile = nil;
+            prefs.profiles = profiles;
+            if (prefs.tabs.selectedSegment == 2) [prefs render];
+        });
+    });
+}
+- (void)chooseChrome:(NSPopUpButton *)sender {
+    self.profileIndex = sender.indexOfSelectedItem;
+    [self render];
+}
+- (void)updateImport:(id)sender {
+    _importButton.enabled = ![snapshot[@"importing"] boolValue] &&
+        (_importHistory.state == NSControlStateValueOn || _importMarks.state == NSControlStateValueOn);
+}
 - (void)importChrome {
-    NSOpenPanel *panel = NSOpenPanel.openPanel;
-    panel.title = @"Import from Google Chrome";
-    panel.message = @"Quit Chrome, then choose a profile folder such as Default or Profile 1.";
-    panel.prompt = @"Import";
-    panel.canChooseDirectories = YES;
-    panel.canChooseFiles = NO;
-    panel.allowsMultipleSelection = NO;
-    panel.directoryURL = [NSURL fileURLWithPath:
-        [@"~/Library/Application Support/Google/Chrome" stringByExpandingTildeInPath] isDirectory:YES];
-    NSButton *history = [NSButton checkboxWithTitle:@"Browsing history" target:nil action:nil];
-    NSButton *marks = [NSButton checkboxWithTitle:@"Bookmarks and folder tags" target:nil action:nil];
-    history.state = marks.state = NSControlStateValueOn;
-    NSTextField *note = [NSTextField wrappingLabelWithString:
-        @"Existing entries are kept. History stays local. Eligible bookmarks may sync if Git Sync is enabled. Cookies and passwords stay in Chrome."];
-    note.preferredMaxLayoutWidth = 390;
-    note.font = [NSFont systemFontOfSize:12];
-    note.textColor = NSColor.secondaryLabelColor;
-    NSStackView *options = [NSStackView stackViewWithViews:@[history, marks, note]];
-    options.orientation = NSUserInterfaceLayoutOrientationVertical;
-    options.alignment = NSLayoutAttributeLeading;
-    options.spacing = 8;
-    options.edgeInsets = NSEdgeInsetsMake(8, 12, 12, 12);
-    [options setFrameSize:options.fittingSize];
-    panel.accessoryView = options;
-    panel.accessoryViewDisclosed = YES;
-    [panel beginSheetModalForWindow:_window completionHandler:^(NSModalResponse result) {
-        if (result != NSModalResponseOK) return;
-        [prefs send:@"chrome" value:chromeSelection(history.state, marks.state) path:panel.URL.path];
-    }];
+    if (_profileIndex < 0 || (NSUInteger)_profileIndex >= _profiles.count || !_importButton.enabled) return;
+    _importButton.enabled = NO;
+    self.importedProfile = self.displayedProfile;
+    [self send:@"chrome" value:chromeSelection(_importHistory.state, _importMarks.state)
+          path:_profiles[_profileIndex][@"path"]];
+}
+- (CGFloat)chromeControls:(NSView *)doc top:(CGFloat)y {
+    NSTextField *heading = label(doc, NSMakeRect(30, y, 250, 22), @"Import from Chrome", NO);
+    heading.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
+    if (!_profiles.count) {
+        if (!_profiles) [self scanChrome];
+        label(doc, NSMakeRect(30, y + 28, 430, 22),
+              _scanning ? @"Looking for Chrome profiles…" : @"No Chrome history or bookmarks found on this Mac.", YES);
+        if (!_scanning)
+            button(doc, NSMakeRect(462, y + 23, 112, 30), @"Try Again", ^(__unused PlyButton *b) {
+                prefs.profiles = nil;
+                [prefs render];
+            });
+        return y + 65;
+    }
+    NSDictionary *profile = _profiles[_profileIndex];
+    if (_profiles.count > 1) {
+        NSPopUpButton *picker = [[NSPopUpButton alloc] initWithFrame:NSMakeRect(285, y - 4, 288, 30)
+                                                           pullsDown:NO];
+        for (NSDictionary *item in _profiles) [picker addItemWithTitle:item[@"name"]];
+        [picker selectItemAtIndex:_profileIndex];
+        picker.accessibilityLabel = @"Chrome profile";
+        picker.target = self;
+        picker.action = @selector(chooseChrome:);
+        picker.enabled = ![snapshot[@"importing"] boolValue];
+        [doc addSubview:picker];
+    } else {
+        label(doc, NSMakeRect(289, y, 285, 22), profile[@"name"], YES);
+    }
+    if (![self.displayedProfile isEqual:profile[@"path"]]) {
+        self.displayedProfile = profile[@"path"];
+        _importHistory = [NSButton checkboxWithTitle:@"Browsing history" target:self action:@selector(updateImport:)];
+        _importMarks = [NSButton checkboxWithTitle:@"Bookmarks" target:self action:@selector(updateImport:)];
+        _importHistory.frame = NSMakeRect(28, y + 33, 155, 24);
+        _importMarks.frame = NSMakeRect(196, y + 33, 145, 24);
+        _importHistory.state = [profile[@"history"] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
+        _importMarks.state = [profile[@"bookmarks"] boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
+    }
+    BOOL idle = ![snapshot[@"importing"] boolValue];
+    _importHistory.enabled = idle && [profile[@"history"] boolValue];
+    _importMarks.enabled = idle && [profile[@"bookmarks"] boolValue];
+    [doc addSubview:_importHistory];
+    [doc addSubview:_importMarks];
+    _importButton = button(doc, NSMakeRect(460, y + 29, 114, 32),
+        [snapshot[@"importing"] boolValue] ? @"Importing…" : @"Import",
+        ^(__unused PlyButton *b) { [prefs importChrome]; });
+    [self updateImport:nil];
+    label(doc, NSMakeRect(30, y + 63, 555, 22),
+          @"History stays local. Eligible bookmarks may sync through Git Sync.", YES);
+    NSString *status = snapshot[@"chromeStatus"];
+    if (status.length && [self.importedProfile isEqual:self.displayedProfile])
+        label(doc, NSMakeRect(30, y + 86, 555, 22), status, YES);
+    return y + 118;
 }
 - (CGFloat)startup:(NSView *)doc {
     CGFloat y = 22;
@@ -472,14 +533,7 @@ static PlySettings *prefs;
     label(doc, NSMakeRect(30, y + 10, 555, 23),
           @"Private windows always start fresh and discard their website data on quit.", YES);
     if ([snapshot[@"private"] boolValue]) return y + 50;
-    y += 52;
-    PlyButton *importer = button(doc, NSMakeRect(22, y, 210, 32), @"Import from Chrome…",
-                                ^(__unused PlyButton *b) { [prefs importChrome]; });
-    importer.enabled = ![snapshot[@"importing"] boolValue];
-    NSString *status = snapshot[@"chromeStatus"];
-    label(doc, NSMakeRect(30, y + 36, 555, 23),
-          status.length ? status : @"Add history and bookmarks from a Chrome profile.", YES);
-    return y + 72;
+    return [self chromeControls:doc top:y + 49];
 }
 - (void)render {
     _recording = nil;

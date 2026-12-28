@@ -97,7 +97,7 @@ fn stage(node: Node, folder: &str, insert: &mut rusqlite::Statement<'_>) -> rusq
 }
 
 fn bookmarks(db: &Connection, path: &Path) -> Result<()> {
-    const INVALID: &str = "Could not read Chrome Bookmarks. Choose a Chrome profile folder.";
+    const INVALID: &str = "Could not read Chrome Bookmarks. Quit Chrome and try again.";
     use std::io::Read;
     let file = std::fs::File::open(path).map_err(|_| INVALID)?;
     let mut bytes = Vec::new();
@@ -139,7 +139,7 @@ fn merge(dir: &Path, profile: &Path, selection: Selection) -> Result<String> {
     let staging = db.transaction().map_err(|_| WRITE)?;
     if selection.history {
         history(&staging, &profile.join("History"))
-            .map_err(|_| "Could not read History. Quit Chrome and choose its profile folder.")?;
+            .map_err(|_| "Could not read History. Quit Chrome and try again.")?;
     }
     if selection.bookmarks {
         bookmarks(&staging, &profile.join("Bookmarks"))?;

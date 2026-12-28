@@ -400,7 +400,9 @@ impl Preferences {
             if self.chrome.is_some() {
                 return Err("Chrome import already running.".into());
             }
-            let profile = r.path.ok_or("Choose a Chrome profile folder.")?;
+            let profile = r
+                .path
+                .ok_or("Chrome profile unavailable. Reopen Settings and retry.")?;
             let selection = serde_json::from_value(r.value.unwrap_or_default())
                 .map_err(|_| "Choose data to import.")?;
             self.chrome = Some(super::chrome::start(profile, selection)?);
