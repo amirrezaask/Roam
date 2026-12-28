@@ -244,7 +244,7 @@ impl Hub {
             "disabled":!self.ready||self.signed_out||s.resuming||(!s.thread.is_empty()&&!s.loaded),
             "running":s.busy(),"cwd":s.draft.cwd,"recent":self.store.recent,
             "models":self.models,"model":model,"effort":o["effort"].as_str().or_else(||s.base["reasoningEffort"].as_str()).unwrap_or_default(),
-            "permission":o["permission"].as_str().unwrap_or("Default"),"plan":o["plan"]==true,
+            "harnessName":"Codex","permissionMenu":s.permission_menu(),"permission":s.permission_id(),"plan":o["plan"]==true,
             "fast":o["fast"].as_bool().unwrap_or(s.base["serviceTier"]=="fast"),
             "usage":s.usage,"limits":self.limits,"skills":s.skills,
             "turns":s.turns.as_slice(),"requests":s.requests,

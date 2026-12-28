@@ -267,12 +267,10 @@ impl Hub {
         let s = &self.sessions[&id];
         if let Some(msg) = s.draft.uncertain.last() {
             let params = s.turn(msg, steer);
-            if !steer {
-                let overridden = matches!(
-                    string(s.options(), "permission"),
-                    "Workspace Write" | "Read Only"
-                );
-                self.sessions.get_mut(&id).unwrap().policy_overridden = overridden;
+            // Codex carries overrides into subsequent turns. Keep restoring the
+            // original policy even if a previous restore request failed.
+            if !steer && s.permission_id() != "Default" {
+                self.sessions.get_mut(&id).unwrap().policy_overridden = true;
             }
             self.request(id, if steer { "turn/steer" } else { "turn/start" }, params);
         }
@@ -589,9 +587,9 @@ impl Hub {
             "account/rateLimits/read" => self.rates(&r["rateLimits"]),
             "config/read" => {
                 let s = self.sessions.get_mut(&id).unwrap();
-                // Only expose the resolved model and effort, never the full config.
+                // Keep only the display defaults needed before thread/start.
                 if s.thread.is_empty() {
-                    s.base = json!({"model":r["config"]["model"],"reasoningEffort":r["config"]["model_reasoning_effort"]});
+                    s.base = json!({"model":r["config"]["model"],"reasoningEffort":r["config"]["model_reasoning_effort"],"sandboxMode":r["config"]["sandbox_mode"]});
                 }
             }
             "skills/list" => {
@@ -783,6 +781,28 @@ mod tests {
         assert!(!s.busy() && s.paused);
         assert_eq!(s.draft.queue, [json!({"text":"later"})]);
         assert_eq!(s.draft.uncertain, [json!({"text":"first"})]);
+    }
+
+    #[test]
+    fn permission_modes_restore_all_inherited_fields() {
+        let mut s = Session {
+            base: json!({"sandbox":{"type":"readOnly"},"approvalPolicy":"untrusted","approvalsReviewer":"user"}),
+            ..Session::default()
+        };
+        for (id, sandbox, policy, reviewer) in [
+            ("full", "dangerFullAccess", "never", "user"),
+            ("auto", "workspaceWrite", "on-request", "auto_review"),
+            ("ask", "workspaceWrite", "on-request", "user"),
+            ("Read Only", "readOnly", "never", "user"),
+            ("Default", "readOnly", "untrusted", "user"),
+        ] {
+            s.draft.options = json!({"permission":id});
+            let p = s.turn(&json!({"text":"test"}), false);
+            assert_eq!(p["sandboxPolicy"]["type"], sandbox);
+            assert_eq!(p["approvalPolicy"], policy);
+            assert_eq!(p["approvalsReviewer"], reviewer);
+            s.policy_overridden = true;
+        }
     }
 
     #[test]

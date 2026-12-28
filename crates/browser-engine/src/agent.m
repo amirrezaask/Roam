@@ -356,6 +356,18 @@ bool ply_agent_probe(int pane,int code) {
     }
     if(code<10 || code>19 || !c.editor.editable)return false;
     if(code==10) {
+        // A second harness can supply unrelated labels, IDs and no help link.
+        PlyAgentComposer *other=[[PlyAgentComposer alloc] initWithFrame:c.frame];
+        other.state=[@{@"permission":@"inspect",@"permissionMenu":@{@"title":@"Access",
+            @"choices":@[@{@"id":@"inspect",@"title":@"Inspect",@"detail":@"View files"}]}} mutableCopy];
+        NSMenuItem *custom=[[other permissionChoices] itemWithTitle:@"Inspect"];
+        if(!custom || custom.state!=NSControlStateValueOn || ![custom.subtitle isEqual:@"View files"]) return false;
+        NSMenu *permissions=[c permissionChoices];
+        NSInteger ask=[permissions indexOfItemWithTitle:@"Ask for approval"];
+        if(ask<0 || ![permissions itemAtIndex:ask].subtitle.length) return false;
+        [permissions performActionForItemAtIndex:ask];
+        if(![c.permissionButton.title isEqual:@"Ask for approval"] ||
+           [c permissionChoices].itemArray[ask].state!=NSControlStateValueOn) return false;
         [c effortMenu:c.modelButton];
         if(!c.effortPopover.shown || c.effortLevels.count!=4) return false;
         [c adjustEffort:c.persistentButton];

@@ -329,7 +329,7 @@ static CGFloat plyComposerButtonWidth(NSButton *button, CGFloat maxWidth) {
 - (void)drawRect:(NSRect)dirty {
     [super drawRect:dirty];
     if (!self.string.length) {
-        NSString *hint = @"Work with Codex";
+        NSString *hint = [@"Work with " stringByAppendingString:self.composer.state[@"harnessName"] ?: @"agent"];
         [hint drawAtPoint:NSMakePoint(0, 3) withAttributes:@{
             NSFontAttributeName:self.font ?: [NSFont systemFontOfSize:14],
             NSForegroundColorAttributeName:[NSColor.labelColor colorWithAlphaComponent:.25]
@@ -463,7 +463,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     _editor.minSize = NSMakeSize(0, 0);
     _editor.maxSize = NSMakeSize(CGFLOAT_MAX, CGFLOAT_MAX);
     [_editor registerForDraggedTypes:@[NSPasteboardTypeFileURL, NSPasteboardTypePNG, NSPasteboardTypeTIFF]];
-    [_editor setAccessibilityLabel:@"Message Codex"];
+    [_editor setAccessibilityLabel:@"Message agent"];
     _editorScroll.documentView = _editor;
     [surface addSubview:_editorScroll];
 
@@ -642,8 +642,8 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
         self.editorScroll.frame = NSMakeRect(16, 15 + chip, MAX(0, innerW - 32), self.editorHeight);
         CGFloat by = surfaceH - 47;
         self.attachButton.frame = NSMakeRect(12, by, 34, 36);
-        CGFloat permissionLimit = innerW < 370 ? 75 : innerW < 520 ? 110 : 180;
-        CGFloat permissionW = MIN(permissionLimit, plyComposerButtonWidth(self.permissionButton, 180));
+        CGFloat permissionLimit = MIN(205,MAX(90,innerW-182));
+        CGFloat permissionW = MIN(permissionLimit, plyComposerButtonWidth(self.permissionButton, 205));
         self.permissionButton.frame = NSMakeRect(48, by + 1, permissionW, 34);
         CGFloat right = innerW - 12;
         if (!self.stopButton.hidden) {
@@ -801,6 +801,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     NSArray *incomingQueue = plyComposerArray(model[@"queue"]);
     BOOL queueChanged = ![self.queue isEqual:incomingQueue];
     self.state = [model mutableCopy];
+    self.editor.accessibilityLabel=[@"Message " stringByAppendingString:model[@"harnessName"] ?: @"agent"];
     if (newKey || revisionChanged) {
         self.conversationKey = key;
         self.history = self.historyByKey[key] ?: @[];
@@ -846,8 +847,13 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     self.directoryButton.title = cwd.length ? (cwd.lastPathComponent.length ? cwd.lastPathComponent : cwd) : @"Directory";
     self.directoryButton.toolTip = cwd.length ? cwd : @"Choose working directory";
     self.directoryButton.accessibilityLabel = self.directoryButton.toolTip;
-    self.permissionButton.title = plyComposerString(model[@"permission"]).length ? model[@"permission"] : @"Default";
-    self.permissionButton.titleColor = [self.permissionButton.title isEqual:@"Workspace Write"]
+    NSDictionary *selected=nil;
+    for (NSDictionary *option in plyComposerArray(model[@"permissionMenu"][@"choices"]))
+        if ([option[@"id"] isEqual:model[@"permission"]]) { selected=option; break; }
+    self.permissionButton.title = selected[@"title"] ?: @"Permissions";
+    self.permissionButton.accessibilityLabel=self.permissionButton.title;
+    self.permissionButton.suffix=@"";
+    self.permissionButton.titleColor = [selected[@"warning"] boolValue]
         ? [NSColor colorWithName:nil dynamicProvider:^NSColor *(NSAppearance *appearance) {
             BOOL dark = [[appearance bestMatchFromAppearancesWithNames:
                 @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua];
@@ -874,7 +880,9 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     self.sendButton.enabled = !disabled && ([self.editor.string stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length > 0 || self.attachments.count > 0);
     self.modelButton.selectedTint = self.effortPopover.shown || [model[@"plan"] boolValue];
     self.usageButton.toolTip = self.usageLabel.stringValue.length ? self.usageLabel.stringValue : @"Usage and limits";
-    self.permissionButton.toolTip = @"Choose permission mode";
+    self.permissionButton.toolTip = selected[@"detail"] ?: @"Choose permission mode";
+    self.permissionButton.enabled = !disabled && selected!=nil;
+    [self.permissionButton setNeedsDisplay:YES];
     self.modelButton.toolTip = @"Model and reasoning effort";
     [self notifyLayout];
 }
@@ -1475,23 +1483,62 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     self.modelButton.selectedTint = YES;
     [self.modelButton setNeedsDisplay:YES];
 }
-- (void)permissionMenu:(id)sender {
-    __weak PlyAgentComposer *weakSelf = self;
-    NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Permission mode"];
-    NSString *current = plyComposerString(self.state[@"permission"]);
-    for (NSString *permission in @[@"Default", @"Read Only", @"Workspace Write"]) {
-        [self addMenuItem:menu title:permission checked:[current isEqual:permission] enabled:YES handler:^{
-            [weakSelf changeOptions:@{@"permission":permission}];
+- (NSMenu *)permissionChoices {
+    NSDictionary *spec=self.state[@"permissionMenu"];
+    NSArray *choices=plyComposerArray(spec[@"choices"]);
+    if (!choices.count) return nil;
+    NSMenu *menu=[[NSMenu alloc] initWithTitle:spec[@"title"]];
+    menu.autoenablesItems=NO;
+    menu.font=[NSFont systemFontOfSize:16];
+    menu.minimumWidth=410;
+    __weak typeof(self) weakSelf=self;
+    NSString *key=self.conversationKey;
+    NSURL *help=[NSURL URLWithString:plyComposerString(spec[@"help"])];
+    if ([help.scheme isEqual:@"https"]) {
+        [self addMenuItem:menu title:spec[@"title"] checked:NO enabled:YES handler:^{
+            [weakSelf emit:@{@"action":@"link",@"url":help.absoluteString}];
         }];
+        NSMutableAttributedString *heading=[[NSMutableAttributedString alloc] initWithString:spec[@"title"]
+            attributes:@{NSForegroundColorAttributeName:NSColor.secondaryLabelColor}];
+        [heading appendAttributedString:[[NSAttributedString alloc] initWithString:@"          "
+            attributes:@{}]];
+        [heading appendAttributedString:[[NSAttributedString alloc] initWithString:@"Learn more"
+            attributes:@{NSForegroundColorAttributeName:NSColor.secondaryLabelColor,NSUnderlineStyleAttributeName:@1}]];
+        menu.itemArray.lastObject.attributedTitle=heading;
+    } else [menu addItem:[NSMenuItem sectionHeaderWithTitle:spec[@"title"]]];
+    for (NSDictionary *choice in choices) {
+        if ([choice[@"separate"] boolValue]) [menu addItem:NSMenuItem.separatorItem];
+        NSString *identifier=choice[@"id"];
+        [self addMenuItem:menu title:choice[@"title"] checked:[identifier isEqual:self.state[@"permission"]]
+            enabled:YES handler:^{
+                if ([weakSelf.conversationKey isEqual:key])
+                    [weakSelf changeOptions:@{@"permission":identifier}];
+            }];
+        NSMenuItem *item=menu.itemArray.lastObject;
+        item.subtitle=choice[@"detail"];
+        if ([choice[@"warning"] boolValue])
+            item.attributedTitle=[[NSAttributedString alloc] initWithString:item.title
+                attributes:@{NSForegroundColorAttributeName:NSColor.systemOrangeColor}];
     }
-    [self showComposerMenu:menu at:self.permissionButton];
+    return menu;
+}
+- (void)permissionMenu:(id)sender {
+    NSMenu *menu=[self permissionChoices];
+    if (!menu) return;
+    NSView *anchor=self.permissionButton.hidden ? (self.moreButton.hidden ? self.attachButton : self.moreButton) : self.permissionButton;
+    self.permissionButton.selectedTint=YES;
+    [self.permissionButton setNeedsDisplay:YES];
+    NSPoint above=NSMakePoint(0,anchor.isFlipped ? -menu.size.height-5 : NSHeight(anchor.bounds)+menu.size.height+5);
+    [menu popUpMenuPositioningItem:nil atLocation:above inView:anchor];
+    self.permissionButton.selectedTint=NO;
+    [self.permissionButton setNeedsDisplay:YES];
 }
 - (void)optionsMenu:(id)sender {
     __weak PlyAgentComposer *weakSelf = self;
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Composer options"];
     [self addMenuItem:menu title:@"Model…" checked:NO enabled:YES handler:^{ [weakSelf modelMenu:nil]; }];
     [self addMenuItem:menu title:@"Reasoning effort…" checked:NO enabled:YES handler:^{ [weakSelf effortMenu:nil]; }];
-    [self addMenuItem:menu title:@"Permission mode…" checked:NO enabled:YES handler:^{ [weakSelf permissionMenu:nil]; }];
+    [self addMenuItem:menu title:@"Permission mode…" checked:NO enabled:self.permissionButton.enabled handler:^{ [weakSelf permissionMenu:nil]; }];
     [menu addItem:NSMenuItem.separatorItem];
     [self addMenuItem:menu title:@"Plan mode" checked:[self.state[@"plan"] boolValue] enabled:YES handler:^{
         [weakSelf changeOptions:@{@"plan":@(![weakSelf.state[@"plan"] boolValue])}];

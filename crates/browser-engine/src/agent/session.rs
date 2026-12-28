@@ -105,6 +105,32 @@ impl Session {
     pub fn options(&self) -> &Value {
         &self.draft.options
     }
+    // The native selector consumes presentation data and returns an opaque ID.
+    // Only the harness adapter translates IDs into server policy fields.
+    pub fn permission_menu(&self) -> Value {
+        let inherited_full = self.base["sandbox"]["type"] == "dangerFullAccess"
+            || self.base["sandboxMode"] == "danger-full-access";
+        json!({
+            "title":"How should Codex actions be approved?",
+            "help":"https://developers.openai.com/codex/agent-approvals-security/",
+            "choices":[
+                {"id":"ask","title":"Ask for approval","detail":"Ask before accessing the network or writing outside the workspace"},
+                {"id":"auto","title":"Approve for me","detail":"Codex reviews approval requests and may deny risky actions"},
+                {"id":"full","title":"Full access","detail":"Unrestricted network and file access without approval","warning":true},
+                {"id":"Read Only","title":"Read only","detail":"No file changes or network access","separate":true},
+                {"id":"Default","title":if inherited_full {"Default · Full access"} else {"Default"},"detail":"Use the original Codex permissions for this conversation","warning":inherited_full}
+            ]
+        })
+    }
+
+    pub fn permission_id(&self) -> &str {
+        match string(self.options(), "permission") {
+            "Workspace Write" => "ask",
+            id @ ("ask" | "auto" | "full" | "Read Only") => id,
+            _ => "Default",
+        }
+    }
+
     pub fn turn(&self, msg: &Value, steer: bool) -> Value {
         let mut input = vec![];
         let text = string(msg, "text");
@@ -163,15 +189,44 @@ impl Session {
         if !self.draft.cwd.is_empty() {
             p["cwd"] = json!(self.draft.cwd);
         }
-        match string(o, "permission") {
-            "Read Only" => p["sandboxPolicy"] = json!({"type":"readOnly","networkAccess":false}),
-            "Workspace Write" => {
-                p["sandboxPolicy"] = json!({"type":"workspaceWrite","writableRoots":[self.draft.cwd],"networkAccess":false,"excludeTmpdirEnvVar":true,"excludeSlashTmp":true})
+        let mode = self.permission_id();
+        if mode == "Default" {
+            if self.policy_overridden {
+                for (field, source, default) in [
+                    (
+                        "sandboxPolicy",
+                        "sandbox",
+                        json!({"type":"readOnly","networkAccess":false}),
+                    ),
+                    ("approvalPolicy", "approvalPolicy", json!("on-request")),
+                    ("approvalsReviewer", "approvalsReviewer", json!("user")),
+                ] {
+                    p[field] = self
+                        .base
+                        .get(source)
+                        .filter(|v| !v.is_null())
+                        .cloned()
+                        .unwrap_or(default);
+                }
             }
-            _ if self.policy_overridden && self.base["sandbox"].is_object() => {
-                p["sandboxPolicy"] = self.base["sandbox"].clone()
-            }
-            _ => {}
+        } else {
+            p["approvalsReviewer"] = json!(if mode == "auto" {
+                "auto_review"
+            } else {
+                "user"
+            });
+            p["approvalPolicy"] = json!(if matches!(mode, "full" | "Read Only") {
+                "never"
+            } else {
+                "on-request"
+            });
+            p["sandboxPolicy"] = match mode {
+                "full" => json!({"type":"dangerFullAccess"}),
+                "Read Only" => json!({"type":"readOnly","networkAccess":false}),
+                _ => {
+                    json!({"type":"workspaceWrite","writableRoots":[self.draft.cwd],"networkAccess":false,"excludeTmpdirEnvVar":true,"excludeSlashTmp":true})
+                }
+            };
         }
         p
     }
