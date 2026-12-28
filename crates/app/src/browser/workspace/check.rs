@@ -540,7 +540,7 @@ impl Check {
                     s.finish_editor(&self.url, false, 0, tx);
                     assert_eq!(s.ws.tabs.len(), 2);
                     s.command(34, tx);
-                    s.finish_editor("Fieldwork", false, 0, tx);
+                    assert!(!s.editing);
                     s.command(35, tx);
                     s.finish_editor("Atlas", false, 0, tx);
                     s.command(26, tx);
@@ -548,10 +548,8 @@ impl Check {
                     s.command(36, tx);
                     s.finish_editor("@atlas", false, 0, tx);
                     assert_eq!(s.ws.active, 1);
-                    s.command(26, tx);
-                    s.command(36, tx);
-                    s.finish_editor("#field", false, 0, tx);
-                    assert_eq!(s.ws.active, 1);
+                    s.command(38, tx);
+                    assert!(!s.editing);
                     s.command(33, tx);
                     s.perform(Action::Address, tx);
                     s.finish_editor(&format!("{}?links", self.url), false, 0, tx);
@@ -591,7 +589,7 @@ impl Check {
                 assert_eq!(s.ws.tab().ids().count(), 4);
                 assert_eq!(parts[0], self.token);
                 println!(
-                    "M3 verified sidebar, tab groups, palette, immediate empty tabs, same-site and external links"
+                    "M3 verified flat tabs, sidebar, palette, immediate empty tabs, same-site and external links"
                 );
                 if std::env::var_os("PLY_CHECK_M8").is_some() {
                     s.ws.prefs.startup.suspend = true;

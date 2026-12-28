@@ -10,6 +10,9 @@ const LIBRARY_ACTIONS: &[(&str, i32)] = &[
 ];
 impl Window {
     pub(super) fn show_menu(&mut self, row: Row) {
+        if !TAB_GROUPS && matches!(row, Row::Group(_) | Row::Add) {
+            return;
+        }
         self.ws.side.menu = Some(row);
         self.ws.side.hide_at = None;
         let mut items: Vec<String> = match row {
@@ -41,18 +44,19 @@ impl Window {
                         "Add to Favorites"
                     },
                     "Close Tab",
-                    "Move to Ungrouped",
-                    "Move to New Group…",
                 ]
                 .map(String::from)
                 .to_vec();
-                v.extend(
-                    self.ws
-                        .side
-                        .groups
-                        .iter()
-                        .map(|g| format!("Move to {}", g.name)),
-                );
+                if TAB_GROUPS {
+                    v.extend(["Move to Ungrouped".into(), "Move to New Group…".into()]);
+                    v.extend(
+                        self.ws
+                            .side
+                            .groups
+                            .iter()
+                            .map(|g| format!("Move to {}", g.name)),
+                    );
+                }
                 v
             }
             _ => [
@@ -89,14 +93,18 @@ impl Window {
                 });
             }
 
-            items.extend(
-                self.ws
-                    .side
-                    .library
-                    .saved
-                    .iter()
-                    .map(|(g, _)| format!("Open Saved · {}", g.name)),
-            );
+            if TAB_GROUPS {
+                items.extend(
+                    self.ws
+                        .side
+                        .library
+                        .saved
+                        .iter()
+                        .map(|(g, _)| format!("Open Saved · {}", g.name)),
+                );
+            } else {
+                items.remove(0);
+            }
             items.extend(LIBRARY_ACTIONS.iter().map(|(name, _)| (*name).to_owned()));
         }
         for title in &mut items {
@@ -108,7 +116,22 @@ impl Window {
         let Some(row) = self.ws.side.menu.take() else {
             return;
         };
-        let i = (code - 1000) as usize;
+        let mut i = (code - 1000) as usize;
+        if !TAB_GROUPS {
+            match row {
+                Row::Add | Row::Group(_) => return,
+                Row::Tab(_) if i >= 4 => return,
+                // Options skips New Group and the saved-group section.
+                Row::Options if i >= 7 => {
+                    if let Some(&(_, action)) = LIBRARY_ACTIONS.get(i - 7) {
+                        self.library_command(action, tx);
+                    }
+                    return;
+                }
+                Row::Options => i += 1,
+                _ => {}
+            }
+        }
         match row {
             Row::Picker => self.pick(i, tx),
             Row::Tab(k) => {
@@ -120,7 +143,9 @@ impl Window {
                         let t = &mut self.ws.tabs[idx];
                         t.pinned = !(t.pinned && t.favorite == (i == 2));
                         t.favorite = t.pinned && i == 2;
-                        t.group = None;
+                        if TAB_GROUPS {
+                            t.group = None;
+                        }
                     }
                     3 => {
                         self.close_tab(idx, tx);
@@ -262,7 +287,7 @@ impl Window {
         }
     }
     pub(in crate::browser::workspace) fn incoming(&mut self, tx: &mut Tx) {
-        if std::env::args().nth(1).as_deref() != Some("--open-group") {
+        if !TAB_GROUPS || std::env::args().nth(1).as_deref() != Some("--open-group") {
             return;
         }
         if let Ok((mut group, links)) =

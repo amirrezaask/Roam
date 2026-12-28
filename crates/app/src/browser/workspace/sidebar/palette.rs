@@ -172,7 +172,7 @@ impl Window {
             if matches!(editor, Editor::New(_)) || force {
                 let group = match editor {
                     Editor::New(g) => g,
-                    _ => self.ws.tabs[self.ws.active].group,
+                    _ => self.ws.tabs[self.ws.active].visible_group(),
                 };
                 if !force
                     && url != HOME
@@ -304,7 +304,8 @@ enum Choice {
 }
 fn prefix(input: &str) -> Option<(char, &str)> {
     let k = input.chars().next()?;
-    matches!(k, '@' | '#' | '>' | '*' | '~' | '$').then(|| (k, input[1..].trim()))
+    (matches!(k, '@' | '>' | '*' | '~' | '$') || (TAB_GROUPS && k == '#'))
+        .then(|| (k, input[1..].trim()))
 }
 fn alias(input: &str) -> Option<String> {
     let (key, q) = input.split_once(' ')?;
@@ -322,7 +323,7 @@ mod tests {
     use super::*;
     #[test]
     fn prefixes_and_safe_search_parameters() {
-        assert_eq!(prefix("#  Design"), Some(('#', "Design")));
+        assert_eq!(prefix("#  Design"), None);
         assert_eq!(prefix("https://example.org/#path"), None);
         assert_eq!(
             alias("!gh rust & cef").as_deref(),

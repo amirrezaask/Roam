@@ -457,7 +457,7 @@ impl Window {
                 self.activate(self.ws.switch(code == 27), tx);
                 return;
             }
-            28 if self.ws.horizontal() => return self.group_picker(),
+            28 if self.ws.horizontal() => return self.tab_picker(),
             28 => {
                 self.ws.side.visible = !self.ws.side.visible;
                 self.ws.side.hide_at = None;

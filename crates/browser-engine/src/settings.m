@@ -514,7 +514,7 @@ static PlySettings *prefs;
     CGFloat y = 22;
     for (NSArray *row in @[
              @[
-                 @"restore", @"Restore tabs and groups on launch",
+                 @"restore", @"Restore tabs on launch",
                  @"Restores one page per tab. Split layouts are temporary."
              ],
              @[

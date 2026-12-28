@@ -31,6 +31,9 @@ pub(super) struct Tab {
     pub(super) inactive_since: Option<Instant>,
 }
 impl Tab {
+    fn visible_group(&self) -> Option<Id> {
+        self.group.filter(|_| TAB_GROUPS)
+    }
     pub(super) fn new(key: Id, pane: Id) -> Self {
         Self {
             key,
@@ -299,26 +302,28 @@ impl Workspace {
                 rows.extend(list.map(|t| Row::Tab(t.key)));
             }
         }
-        rows.push(Row::Heading("Groups"));
-        for g in &self.side.groups {
-            rows.push(Row::Group(g.id));
-            if !g.collapsed {
-                rows.extend(
-                    self.tabs
-                        .iter()
-                        .filter(|t| t.group == Some(g.id))
-                        .map(|t| Row::Tab(t.key)),
-                )
+        if TAB_GROUPS {
+            rows.push(Row::Heading("Groups"));
+            for g in &self.side.groups {
+                rows.push(Row::Group(g.id));
+                if !g.collapsed {
+                    rows.extend(
+                        self.tabs
+                            .iter()
+                            .filter(|t| t.group == Some(g.id))
+                            .map(|t| Row::Tab(t.key)),
+                    )
+                }
             }
-        }
-        if self.side.groups.is_empty() {
-            rows.push(Row::Add)
+            if self.side.groups.is_empty() {
+                rows.push(Row::Add)
+            }
         }
         rows.push(Row::Heading("Tabs"));
         rows.extend(
             self.tabs
                 .iter()
-                .filter(|t| !t.pinned && t.group.is_none())
+                .filter(|t| !t.pinned && (!TAB_GROUPS || t.group.is_none()))
                 .map(|t| Row::Tab(t.key)),
         );
         rows
@@ -393,6 +398,8 @@ impl Workspace {
                 0
             } else if t.pinned {
                 1
+            } else if !TAB_GROUPS {
+                2
             } else {
                 self.side
                     .groups
@@ -410,9 +417,14 @@ impl Workspace {
     }
     fn assign(&mut self, key: Id, group: Option<Id>) {
         if let Some(t) = self.tabs.iter_mut().find(|t| t.key == key) {
-            t.group = group;
+            if TAB_GROUPS {
+                t.group = group;
+            }
             t.pinned = false;
             t.favorite = false;
+        }
+        if !TAB_GROUPS {
+            return;
         }
         for g in &mut self.side.groups {
             if Some(g.id) == group {
@@ -421,6 +433,9 @@ impl Workspace {
         }
     }
     fn reorder(&mut self, src: Row, dst: Row) {
+        if !TAB_GROUPS && matches!((src, dst), (Row::Group(_), _) | (_, Row::Group(_))) {
+            return;
+        }
         let active = self.tabs[self.active].key;
         match (src, dst) {
             (Row::Tab(k), Row::Group(g)) => self.assign(k, Some(g)),
@@ -430,7 +445,15 @@ impl Workspace {
                     return;
                 };
                 let target = &self.tabs[j];
-                let info = (target.group, target.pinned, target.favorite);
+                let info = (
+                    if TAB_GROUPS {
+                        target.group
+                    } else {
+                        self.tabs[i].group
+                    },
+                    target.pinned,
+                    target.favorite,
+                );
                 let mut t = self.tabs.remove(i);
                 (t.group, t.pinned, t.favorite) = info;
                 self.tabs.insert(j, t);
@@ -534,7 +557,12 @@ impl Window {
             self.ws.tab_mut().focus(id);
         }
         if target == Placement::Tab {
-            self.create_tab(&url, self.ws.tabs[self.ws.active].group, String::new(), tx)
+            self.create_tab(
+                &url,
+                self.ws.tabs[self.ws.active].visible_group(),
+                String::new(),
+                tx,
+            )
         } else {
             self.split(false, &url, tx)
         }
@@ -547,7 +575,8 @@ impl Window {
         let mut tab = Tab::new(self.ws.side.key(), pane);
         tab.name = name;
         tab.group = group;
-        if let Some(g) = self.ws.side.groups.iter_mut().find(|g| Some(g.id) == group) {
+        if TAB_GROUPS && let Some(g) = self.ws.side.groups.iter_mut().find(|g| Some(g.id) == group)
+        {
             g.collapsed = false;
         }
         self.ws.tabs.push(tab);
@@ -589,7 +618,8 @@ impl Window {
     pub(super) fn sidebar_command(&mut self, code: i32, tx: &mut Tx) {
         let t = &self.ws.tabs[self.ws.active];
         match code {
-            33 => self.create_tab(HOME, t.group, String::new(), tx),
+            33 => self.create_tab(HOME, t.visible_group(), String::new(), tx),
+            34 | 38 if !TAB_GROUPS => {}
             34 => self.prompt(Editor::Group, ""),
             35 => self.prompt(Editor::Name(t.key), &self.ws.label(t)),
             36 => self.prompt(Editor::New(None), ">"),
@@ -672,18 +702,18 @@ mod tests {
         ws
     }
     #[test]
-    fn horizontal_tabs_follow_the_current_group_without_changing_panes() {
+    fn horizontal_tabs_include_all_restored_tabs_without_changing_panes() {
         let mut ws = workspace();
         assert!(!ws.horizontal());
         ws.prefs.look.tabs = "Horizontal".into();
-        ws.assign(1, Some(10));
-        ws.assign(3, Some(10));
+        ws.tabs[1].group = Some(10);
+        ws.tabs[3].group = Some(10);
         ws.active = 3;
         ws.panes.insert(12, Pane::browser(Navigation::default()));
         ws.tab_mut().insert(12, Right);
         assert_eq!(ws.sidebar_width(1180.), 0.);
-        assert_eq!(ws.members(), [1, 3]);
-        assert!(ws.picker_items().contains(&"✓  Group 10".into()));
+        assert_eq!(ws.members(), [0, 1, 2, 3]);
+        assert!(ws.picker_items().iter().all(|s| !s.contains("Group")));
         ws.prefs.look.tabs = "Vertical".into();
         assert!(ws.sidebar_width(1180.) > 0.);
         assert_eq!(ws.tab().ids().collect::<Vec<_>>(), [3, 12]);
@@ -693,11 +723,16 @@ mod tests {
         let mut ws = workspace();
         ws.active = 2;
         ws.tab_mut().insert(12, Right);
-        ws.assign(2, Some(10));
+        ws.tabs[2].group = Some(10);
         ws.side.groups[0].collapsed = true;
-        assert!(!ws.rows().contains(&Row::Tab(2)));
+        assert!(ws.rows().contains(&Row::Tab(2)));
+        assert!(
+            !ws.rows()
+                .iter()
+                .any(|r| matches!(r, Row::Group(_) | Row::Add | Row::Heading("Groups")))
+        );
         assert_eq!(ws.id(), 12);
-        assert_eq!(ws.switch(true), 0);
+        assert_eq!(ws.switch(true), 3);
         ws.reorder(Row::Tab(2), Row::Group(11));
         assert_eq!(ws.tab().ids().collect::<Vec<_>>(), [2, 12]);
         assert!(ws.rows().contains(&Row::Tab(2)));
@@ -706,27 +741,27 @@ mod tests {
     fn reordering_tabs_and_groups_preserves_selection() {
         let mut ws = workspace();
         ws.active = 1;
-        ws.assign(0, Some(10));
-        ws.assign(2, Some(11));
+        ws.tabs[1].group = Some(10);
+        ws.tabs[2].group = Some(11);
         ws.reorder(Row::Group(10), Row::Group(11));
-        assert_eq!(ws.order(), [2, 0, 1, 3]);
+        assert_eq!(ws.order(), [0, 1, 2, 3]);
         ws.reorder(Row::Tab(1), Row::Tab(2));
         assert_eq!(ws.id(), 1);
-        assert_eq!(ws.tabs[ws.active].group, Some(11));
+        assert_eq!(ws.tabs[ws.active].group, Some(10));
         ws.reorder(Row::Tab(1), Row::Heading("Tabs"));
-        assert_eq!(ws.tabs[ws.active].group, None);
+        assert_eq!(ws.tabs[ws.active].group, Some(10));
     }
     #[test]
     fn right_rail_and_left_rail_hit_same_rows() {
         let mut ws = workspace();
-        assert_eq!(ws.hit_row(44., 103.), Some(Row::Group(10)));
+        assert_eq!(ws.hit_row(44., 103.), Some(Row::Tab(0)));
         assert_eq!(ws.hit_row(220., 750.), Some(Row::Options));
         ws.side.library.right = true;
         ws.area.set(Rect {
             x: 0.,
             ..ws.area.get()
         });
-        assert_eq!(ws.hit_row(976., 103.), Some(Row::Group(10)));
+        assert_eq!(ws.hit_row(976., 103.), Some(Row::Tab(0)));
         assert_eq!(ws.hit_row(1152., 750.), Some(Row::Options));
         assert_eq!(ws.hit_row(44., 103.), None);
     }

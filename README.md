@@ -18,7 +18,7 @@ scripts/ply
 scripts/ply https://example.com
 scripts/check-m1              # Local redirect and scroll check, requires Python 3
 scripts/check-m2              # Four live panes, scrolling, state and layout checks
-scripts/check-m3              # Sidebar, groups, palette and real link clicks
+scripts/check-m3              # Sidebar, tabs, palette and real link clicks
 scripts/check-m5              # Startup, local history and private isolation
 scripts/check-m6              # Filtering, cookies, site exceptions and startup traffic
 scripts/check-m7              # Git commits, startup pull and data boundaries
@@ -26,7 +26,7 @@ scripts/check-m9              # Mixed native panes and Chromium
 scripts/check-m10             # Embedded Ghostty, shell lifecycle and input
 ```
 
-Use ⌘T for an empty tab, ⌘L to enter an address and ⇧⌘G to group the active tab. In Settings → Appearance choose vertical tabs (default) or horizontal tabs in the toolbar. ⌘S toggles the sidebar or opens the horizontal group picker. Drag tabs between groups. Right-click a row to manage it. The bottom menu controls placement, hover reveal, saved groups and Control-Tab previews.
+Use ⌘T for an empty tab and ⌘L to enter an address. In Settings → Appearance choose vertical tabs (default) or horizontal tabs in the toolbar. ⌘S toggles the sidebar or lists all horizontal tabs. Right-click a tab to manage it. The bottom menu controls placement, hover reveal and Control-Tab previews. Tab groups are temporarily disabled. Existing group assignments stay in saved sessions.
 
 Press ⌘L or click the magnifier to open a floating field for a web address or Google search. Return opens it and Escape cancels editing. Use ⌘[ and ⌘] for history, ⌘R to reload and ⌥⌘I to toggle Chromium DevTools in an adjacent pane. After building, launch again with `open target/debug/Ply.app`.
 
@@ -46,7 +46,7 @@ Split right with ⌘D, stack below with ⇧⌘D or duplicate the current URL wit
 
 In the split chooser, press B for Browser, T for Terminal or A for Agent. Right-click a pane to split, move, zoom or close it. ⌘= and ⌘− adjust page zoom, terminal text size or conversation text size. ⌘0 resets the size.
 
-Press **⌘,** for [Settings and keyboard shortcuts](docs/m4.md). See [M3 sidebar and groups](docs/m3.md), [M2 pane controls and measurements](docs/m2.md) and [M1 navigation](docs/m1.md).
+Press **⌘,** for [Settings and keyboard shortcuts](docs/m4.md). See [M3 sidebar and tabs](docs/m3.md), [M2 pane controls and measurements](docs/m2.md) and [M1 navigation](docs/m1.md).
 
 ## Release build
 

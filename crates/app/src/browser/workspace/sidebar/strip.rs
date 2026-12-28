@@ -11,6 +11,9 @@ impl Workspace {
         }
     }
     pub(super) fn members(&self) -> Vec<usize> {
+        if !TAB_GROUPS {
+            return self.order();
+        }
         let group = self.displayed().group;
         self.order()
             .into_iter()
@@ -20,13 +23,16 @@ impl Workspace {
     pub(super) fn picker_items(&self) -> Vec<String> {
         let active = self.displayed();
         let mark = |on| if on { "✓  " } else { "" };
-        let mut items = vec![format!("{}Ungrouped", mark(active.group.is_none()))];
-        for g in &self.side.groups {
-            items.push(format!("{}{}", mark(active.group == Some(g.id)), g.name));
-        }
-        items.push("New Group…".into());
-        if active.group.is_some() {
-            items.push("Manage Group…".into());
+        let mut items = Vec::new();
+        if TAB_GROUPS {
+            items.push(format!("{}Ungrouped", mark(active.group.is_none())));
+            for g in &self.side.groups {
+                items.push(format!("{}{}", mark(active.group == Some(g.id)), g.name));
+            }
+            items.push("New Group…".into());
+            if active.group.is_some() {
+                items.push("Manage Group…".into());
+            }
         }
         items.extend(["Tab Actions…", "More…"].map(String::from));
         for i in self.members() {
@@ -38,10 +44,22 @@ impl Workspace {
 }
 
 impl Window {
-    pub(in crate::browser::workspace) fn group_picker(&mut self) {
+    pub(in crate::browser::workspace) fn tab_picker(&mut self) {
         self.show_menu(Row::Picker);
     }
     pub(super) fn pick(&mut self, i: usize, tx: &mut Tx) {
+        if !TAB_GROUPS {
+            match i {
+                0 => self.show_menu(Row::Tab(self.ws.tabs[self.ws.active].key)),
+                1 => self.show_menu(Row::Options),
+                _ => {
+                    if let Some(&idx) = self.ws.members().get(i - 2) {
+                        self.activate(idx, tx);
+                    }
+                }
+            }
+            return;
+        }
         let n = self.ws.side.groups.len();
         if i <= n {
             let group = i.checked_sub(1).map(|k| self.ws.side.groups[k].id);

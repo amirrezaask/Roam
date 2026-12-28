@@ -242,7 +242,7 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
         button.hidden = YES;
     NSView *navigation = capsule(0, 84, browser && !compact ? 108 : 36);
     tool(navigation, 28, horizontal ? @"rectangle.stack" : @"sidebar.left",
-         horizontal ? @"Tab Groups" : @"Tabs", 2, YES);
+         @"Tabs", 2, YES);
     if (browser && !compact) {
         tool(navigation, 2, @"chevron.left", @"Back", 38, [m[@"back"] boolValue]);
         tool(navigation, 3, @"chevron.right", @"Forward", 74, [m[@"forward"] boolValue]);

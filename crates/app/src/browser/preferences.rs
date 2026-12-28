@@ -128,6 +128,9 @@ fn commands() -> Vec<Command> {
     for i in 1..=9 {
         add("Tabs", format!("Tab {i}"), 99 + i, format!("⌘{i}"));
     }
+    if !super::TAB_GROUPS {
+        rows.retain(|c| !matches!(c.code, 34 | 38));
+    }
     rows
 }
 
@@ -224,6 +227,10 @@ impl Keymap {
             // Older keymaps may contain the removed Overview command. Drop only
             // that entry before checking the remaining user bindings.
             map.remove("Overview");
+            if !super::TAB_GROUPS {
+                map.remove("New Group");
+                map.remove("Find Group");
+            }
             let claimed: BTreeSet<_> = map.values().flatten().cloned().collect();
             for c in commands {
                 map.entry(c.name.clone()).or_insert_with(|| {
@@ -569,10 +576,14 @@ mod tests {
         let commands = commands();
         assert!(!commands.iter().any(|c| c.name == "Overview"));
         let mut keys = Keymap::default();
+        keys.browser.insert("New Group".into(), vec!["⇧⌘G".into()]);
+        keys.inspector.insert("Find Group".into(), vec![]);
         keys.browser.insert("Overview".into(), vec!["⌘T".into()]);
         keys.inspector.insert("Overview".into(), vec!["⌘L".into()]);
         keys.complete(&commands).unwrap();
         assert!(!keys.browser.contains_key("Overview"));
+        assert!(!keys.browser.contains_key("New Group"));
+        assert!(!keys.inspector.contains_key("Find Group"));
         assert!(!keys.inspector.contains_key("Overview"));
         assert_eq!(keys.browser["New Tab"], ["⌘T"]);
         keys.browser.insert("Unknown".into(), vec![]);

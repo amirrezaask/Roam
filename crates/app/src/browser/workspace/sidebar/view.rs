@@ -107,7 +107,7 @@ impl Workspace {
                     if !t.pinned {
                         pixels = self.side.icons.get(&t.focused());
                     }
-                    if let Some(g) = t.group.and_then(|id| self.group(id)) {
+                    if let Some(g) = t.visible_group().and_then(|id| self.group(id)) {
                         indent = 30.;
                         color = tok::accent(g.color % 6, self.prefs.dark).alpha(0.82);
                     }

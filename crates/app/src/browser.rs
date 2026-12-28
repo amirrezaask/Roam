@@ -4,6 +4,8 @@ use std::time::Duration;
 use url::Url;
 use workspace::Workspace;
 
+// Keep saved membership and session formats intact while group UI is paused.
+const TAB_GROUPS: bool = false;
 const BAR: f32 = 52.;
 const HOME: &str = "about:blank";
 
