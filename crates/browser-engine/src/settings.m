@@ -84,6 +84,8 @@ static NSDictionary *chromeSelection(NSControlStateValue history, NSControlState
              @"bookmarks": bookmarks == NSControlStateValueOn ? @YES : @NO};
 }
 
+#include "terminal_settings.m"
+
 @interface PlySettings : NSObject <NSSearchFieldDelegate, NSWindowDelegate>
 @property(strong) NSWindow *window;
 @property(strong) NSSegmentedControl *tabs, *scope;
@@ -120,11 +122,11 @@ static PlySettings *prefs;
     NSView *v = [[PlySheet alloc] initWithFrame:NSMakeRect(0, 0, 620, 600)];
     _window.contentView = v;
     _tabs =
-        [NSSegmentedControl segmentedControlWithLabels:@[ @"Appearance", @"Shortcuts", @"Startup" ]
+        [NSSegmentedControl segmentedControlWithLabels:@[ @"Appearance", @"Shortcuts", @"Startup", @"Terminal" ]
                                           trackingMode:NSSegmentSwitchTrackingSelectOne
                                                 target:self
                                                 action:@selector(selectSection:)];
-    _tabs.frame = NSMakeRect(126, 14, 368, 32);
+    _tabs.frame = NSMakeRect(64, 14, 492, 32);
     for (NSInteger i = 0; i < _tabs.segmentCount; i++)
         [_tabs setWidth:122 forSegment:i];
     _tabs.selectedSegment = 0;
@@ -149,6 +151,10 @@ static PlySettings *prefs;
     [v addSubview:_list];
     _status = label(v, NSMakeRect(28, 516, 563, 22), @"", YES);
     button(v, NSMakeRect(20, 550, 120, 32), @"Reset All…", ^(__unused PlyButton *b) {
+      if (prefs.tabs.selectedSegment == 3) {
+        [prefs confirm:@"Restore all local terminal preferences?" accept:@"Reset" block:^{ terminalReset(); [prefs render]; }];
+        return;
+      }
       [prefs confirm:@"Restore defaults for this entire section?"
               accept:@"Reset"
                block:^{
@@ -258,7 +264,7 @@ static PlySettings *prefs;
     _look = [snapshot[@"look"] mutableCopy];
     CGFloat y = 4;
     for (NSArray *row in @[
-             @[ @"New split", @"split", @[ @"Ask", @"Browser", @"Same type" ] ],
+             @[ @"New split", @"split", @[ @"Ask", @"Browser", @"Terminal", @"Same type" ] ],
              @[ @"Mode", @"mode", @[ @"System", @"Light", @"Dark" ] ],
              @[ @"Tab layout", @"tabs", @[ @"Vertical", @"Horizontal" ] ],
              @[ @"Accent", @"accent" ],
@@ -536,19 +542,166 @@ static PlySettings *prefs;
     if ([snapshot[@"private"] boolValue]) return y + 50;
     return [self chromeControls:doc top:y + 49];
 }
+- (void)terminalChange:(NSControl *)control {
+    NSString *key = control.identifier;
+    if ([control isKindOfClass:NSColorWell.class]) {
+        NSColor *c = [[(NSColorWell *)control color] colorUsingColorSpace:NSColorSpace.sRGBColorSpace];
+        if (c) terminalSet(key, [NSString stringWithFormat:@"#%02X%02X%02X",
+            (int)round(c.redComponent * 255), (int)round(c.greenComponent * 255), (int)round(c.blueComponent * 255)]);
+    } else if ([control isKindOfClass:NSButton.class] && ![control isKindOfClass:NSPopUpButton.class]) {
+        terminalSet(key, [(NSButton *)control state] == NSControlStateValueOn ? @YES : @NO);
+    } else if ([control isKindOfClass:NSPopUpButton.class]) {
+        NSString *value = [(NSPopUpButton *)control titleOfSelectedItem];
+        if ([terminalDefaults()[key] isKindOfClass:NSNumber.class]) terminalSet(key, @(value.integerValue));
+        else terminalSet(key, value);
+    } else if ([control isKindOfClass:NSTextField.class]) {
+        NSString *value = control.stringValue;
+        if ([key isEqual:@"font"] ? terminalFontValid(value) : terminalSingleLine(value))
+            terminalSet(key, value);
+        else { NSBeep(); control.stringValue = terminalValue(key); }
+    }
+}
+- (void)editTerminalEnvironment {
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = @"Terminal environment";
+    alert.informativeText = @"Enter one NAME=value per line. Values stay on this Mac and are excluded from Git Sync.";
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 400, 180)];
+    scroll.hasVerticalScroller = YES;
+    NSTextView *text = [[NSTextView alloc] initWithFrame:NSMakeRect(0, 0, 400, 180)];
+    text.font = [NSFont monospacedSystemFontOfSize:12 weight:NSFontWeightRegular];
+    text.string = terminalValue(@"environment");
+    scroll.documentView = text;
+    alert.accessoryView = scroll;
+    [alert addButtonWithTitle:@"Save"];
+    [alert addButtonWithTitle:@"Cancel"];
+    [alert beginSheetModalForWindow:_window completionHandler:^(NSModalResponse result) {
+        if (result != NSAlertFirstButtonReturn) return;
+        NSString *value = text.string;
+        for (NSString *line in [value componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
+            if (line.length && !terminalEnvLine(line, NULL, NULL)) {
+                NSBeep();
+                self.status.stringValue = @"Invalid environment entry. Use NAME=value on each line.";
+                return;
+            }
+        }
+        terminalSet(@"environment", value);
+    }];
+}
+- (void)chooseTerminalEditor {
+    NSOpenPanel *panel = NSOpenPanel.openPanel;
+    panel.canChooseDirectories = NO;
+    panel.canChooseFiles = YES;
+    panel.allowedContentTypes = @[ UTTypeApplication ];
+    panel.directoryURL = [NSURL fileURLWithPath:@"/Applications"];
+    [panel beginSheetModalForWindow:_window completionHandler:^(NSModalResponse result) {
+        if (result == NSModalResponseOK && [panel.URL.pathExtension.lowercaseString isEqual:@"app"]) {
+            terminalSet(@"editor", panel.URL.path);
+            [self render];
+        }
+    }];
+}
+- (CGFloat)terminal:(NSView *)doc {
+    CGFloat y = 8;
+    NSArray *rows = @[
+        @[ @"Typography" ],
+        @[ @"Font family", @"font", @"text" ],
+        @[ @"Font size", @"size", @8, @36 ],
+        @[ @"Font weight", @"weight", @[ @"Regular", @"Medium", @"Semibold", @"Bold" ] ],
+        @[ @"Programming ligatures", @"ligatures", @"bool" ],
+        @[ @"Line height adjustment", @"height", @-4, @16 ],
+        @[ @"Letter spacing adjustment", @"spacing", @-4, @8 ],
+        @[ @"Cursor" ],
+        @[ @"Shape", @"cursor", @[ @"Bar", @"Block", @"Underline", @"Hollow" ] ],
+        @[ @"Blink", @"blink", @"bool" ], @[ @"Animate cursor", @"animation", @"bool" ],
+        @[ @"Colors" ],
+        @[ @"Text", @"foreground", @"color" ], @[ @"Background", @"background", @"color" ],
+        @[ @"Cursor", @"cursorColor", @"color" ], @[ @"Selection", @"selection", @"color" ],
+        @[ @"Background opacity (%)", @"opacity", @20, @100 ],
+        @[ @"Shell and history" ],
+        @[ @"Shell", @"shell", @[ @"/bin/zsh", @"/bin/bash", @"/bin/sh", @"/opt/homebrew/bin/fish" ] ],
+        @[ @"Startup command", @"startup", @"text" ],
+        @[ @"Scrollback (MiB)", @"scrollback", @[ @"10", @"25", @"50", @"100", @"250", @"512", @"1024" ] ],
+        @[ @"Environment variables", @"environment", @"environment" ],
+        @[ @"Layout and input" ],
+        @[ @"Horizontal padding", @"paddingX", @0, @24 ], @[ @"Vertical padding", @"paddingY", @0, @24 ],
+        @[ @"System bell", @"bell", @"bool" ], @[ @"Allow mouse reporting", @"mouse", @"bool" ],
+        @[ @"Scroll speed", @"scroll", @[ @"0.5", @"1", @"2", @"3" ] ],
+        @[ @"Links and notifications" ],
+        @[ @"Open web links externally", @"webExternal", @"bool" ],
+        @[ @"Notify after long commands", @"notify", @"bool" ],
+        @[ @"File editor", @"editor", @"editor" ]
+    ];
+    for (NSArray *row in rows) {
+        if (row.count == 1) {
+            NSTextField *heading = label(doc, NSMakeRect(29, y + 5, 550, 23), row[0], YES);
+            heading.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
+            y += 34;
+            continue;
+        }
+        NSString *key = row[1];
+        id type = row[2], value = terminalValue(key);
+        label(doc, NSMakeRect(30, y + 5, 290, 22), row[0], NO);
+        NSControl *control = nil;
+        NSRect frame = NSMakeRect(341, y, 247, 28);
+        if ([type isEqual:@"bool"]) {
+            NSButton *toggle = [NSButton checkboxWithTitle:@"" target:self action:@selector(terminalChange:)];
+            toggle.frame = frame;
+            toggle.state = [value boolValue] ? NSControlStateValueOn : NSControlStateValueOff;
+            control = toggle;
+        } else if ([type isEqual:@"color"]) {
+            NSColorWell *well = [[NSColorWell alloc] initWithFrame:NSMakeRect(535, y, 53, 28)];
+            well.color = hexColor(value);
+            control = well;
+        } else if ([type isEqual:@"text"]) {
+            NSTextField *field = [[NSTextField alloc] initWithFrame:frame];
+            field.stringValue = value;
+            field.placeholderString = [key isEqual:@"startup"] ? @"Optional shell command" : @"Font family";
+            control = field;
+        } else if ([type isEqual:@"environment"]) {
+            button(doc, frame, @"Edit Environment…", ^(__unused PlyButton *b) { [self editTerminalEnvironment]; });
+        } else if ([type isEqual:@"editor"]) {
+            button(doc, NSMakeRect(341, y, 160, 28), @"Choose App…", ^(__unused PlyButton *b) { [self chooseTerminalEditor]; });
+            PlyButton *clear = button(doc, NSMakeRect(505, y, 80, 28), @"Default", ^(__unused PlyButton *b) {
+                terminalSet(@"editor", nil); [self render];
+            });
+            clear.enabled = [value length] > 0;
+            label(doc, NSMakeRect(30, y + 29, 550, 20), [value length] ? value : @"Reveal in Finder", YES);
+            y += 20;
+        } else {
+            NSPopUpButton *pop = [[NSPopUpButton alloc] initWithFrame:frame pullsDown:NO];
+            if (row.count == 4) {
+                for (NSInteger n = [type integerValue]; n <= [row[3] integerValue]; n++)
+                    [pop addItemWithTitle:@(n).stringValue];
+            } else [pop addItemsWithTitles:type];
+            [pop selectItemWithTitle:[value description]];
+            control = pop;
+        }
+        if (control) {
+            control.identifier = key;
+            control.target = self;
+            control.action = @selector(terminalChange:);
+            control.accessibilityLabel = row[0];
+            [doc addSubview:control];
+        }
+        y += 36;
+    }
+    return y + 12;
+}
 - (void)render {
     _recording = nil;
     BOOL keyboard = _tabs.selectedSegment == 1;
     BOOL startup = _tabs.selectedSegment == 2;
+    BOOL terminal = _tabs.selectedSegment == 3;
     for (NSView *v in _window.contentView.subviews)
         if (v.tag == 51)
-            v.hidden = startup;
+            v.hidden = startup || terminal;
 
     _scope.hidden = _search.hidden = !keyboard;
     _list.frame = keyboard ? NSMakeRect(0, 94, 620, 410) : NSMakeRect(0, 58, 620, 446);
     NSPoint origin = _list.contentView.bounds.origin;
     PlySheet *doc = [[PlySheet alloc] initWithFrame:NSZeroRect];
-    CGFloat h = startup    ? [self startup:doc]
+    CGFloat h = terminal   ? [self terminal:doc]
+                : startup    ? [self startup:doc]
                 : keyboard ? [self bindings:doc]
                            : [self appearance:doc];
     doc.frame = NSMakeRect(0, 0, 600, MAX(h, _list.frame.size.height));
@@ -559,6 +712,8 @@ static PlySettings *prefs;
                               ? error
                               : (keyboard ? @"Click a shortcut to change it, or + to add another."
                                           : @"Changes apply immediately.");
+    if (terminal)
+        _status.stringValue = @"Local to this Mac. Changes apply to new terminals.";
     if (startup && !error.length)
         _status.stringValue = @"These choices apply to normal windows only.";
     _status.toolTip = error;

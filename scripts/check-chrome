@@ -8,5 +8,5 @@ mkdir -p "$work/Chrome/Default" "$work/Chrome/Profile 2" "$work/Chrome/Guest Pro
 touch "$work/Chrome/Default/History" "$work/Chrome/Default/Bookmarks" \
       "$work/Chrome/Profile 2/History" "$work/Chrome/Guest Profile/History"
 echo '{"profile":{"last_used":"Profile 2","info_cache":{"Profile 2":{"name":"Work"}}}}' >"$work/Chrome/Local State"
-clang -Icrates/browser-engine/src -fobjc-arc -framework AppKit scripts/check-chrome.m -o "$work/check"
-"$work/check" "$work/Chrome"
+clang -Icrates/browser-engine/src -fobjc-arc -framework AppKit -framework UniformTypeIdentifiers scripts/check-chrome.m -o "$work/check"
+PLY_TEST=1 "$work/check" "$work/Chrome"

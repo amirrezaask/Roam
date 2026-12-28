@@ -460,6 +460,8 @@ impl Engine {
         while let Some(&id) = self.surfaces.keys().next() {
             self.close_pane(id);
         }
+        // SAFETY: all native surfaces have been retired on the main thread.
+        unsafe { navigation::ply_terminal_shutdown() };
         if self.live {
             permissions::shutdown();
         }

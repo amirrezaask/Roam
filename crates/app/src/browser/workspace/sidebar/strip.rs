@@ -134,6 +134,7 @@ impl Window {
         }
         let model = serde_json::json!({
             "width":w,"rail":rail,"tabs":tabs,"private":browser_engine::private_window(),
+            "terminal":self.focused_kind()==PaneKind::Terminal,"directory":self.engine.terminal_value(self.ws.id(),3),"shell":self.engine.terminal_value(self.ws.id(),8),
             "metal":self.focused_kind()==PaneKind::Metal,"browser":self.focused_kind()==PaneKind::Browser,"zoom":self.zoomed(),
             "back":self.nav.back,"forward":self.nav.forward,"loading":self.nav.loading,
         });

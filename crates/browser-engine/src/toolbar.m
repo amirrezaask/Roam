@@ -210,9 +210,21 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
         tool(navigation, 3, @"chevron.right", @"Forward", 74, [m[@"forward"] boolValue]);
     }
     CGFloat start = browser && !compact ? 200 : 128;
-    CGFloat contextWidth = browser ? (compact ? 72 : 144) : 36;
+    BOOL isTerminal=[m[@"terminal"] boolValue];
+    CGFloat contextWidth = isTerminal ? (w>820 ? 268 : 108) : browser ? (compact ? 72 : 144) : 36;
     NSView *context = capsule(1, start, contextWidth);
-    if (browser) {
+    if (isTerminal) {
+        tool(context,111,@"magnifyingglass",@"Find in Terminal",2,YES);
+        tool(context,112,@"eraser",@"Clear Terminal",38,YES);
+        tool(context,113,@"folder",@"Terminal Directory",74,YES);
+        NSButton *folder=tools[@113];
+        folder.frame=NSMakeRect(74,2,contextWidth-76,32);
+        folder.imagePosition=w>820 ? NSImageLeft : NSImageOnly;
+        folder.font=[NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
+        folder.cell.lineBreakMode=NSLineBreakByTruncatingTail;
+        folder.title=[NSString stringWithFormat:@"  %@  ·  %@",[m[@"directory"] lastPathComponent],m[@"shell"]];
+        folder.toolTip=m[@"directory"];
+    } else if (browser) {
         tool(context, 1, @"magnifyingglass", @"Search or enter an address", 2, YES);
         tool(context, 65, @"shield.lefthalf.filled", @"Privacy", 38, YES);
         if (!compact) {

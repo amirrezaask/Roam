@@ -54,6 +54,7 @@ fn destination(input: &str) -> Result<String, &'static str> {
 enum PaneKind {
     Browser,
     Inspector,
+    Terminal,
     Metal,
 }
 
@@ -145,7 +146,7 @@ fn poll(s: &mut Window, _: f64, tx: &mut Tx) -> bool {
         }
     }
     while let Some(input) = s.engine.input() {
-        if s.check.is_none() || matches!(input.code, 30 | 73 | 75 | 76) {
+        if s.check.is_none() || matches!(input.code, 30 | 73 | 75 | 76 | 127..=131) {
             dirty |= s.input(input, tx);
         }
     }

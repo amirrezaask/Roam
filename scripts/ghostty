@@ -1,0 +1,25 @@
+#!/bin/bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+dest="${CARGO_TARGET_DIR:-$PWD/target}/ghostty"
+mkdir -p "$dest"
+cd "$dest"
+rev=ef4f1570d62117ebc51e3b0f07ad4f34032267b6
+if [[ -f "$rev.ready" && -f GhosttyKit.xcframework/macos-arm64_x86_64/libplyghostty.a && -f src/src/shell-integration/zsh/.zshenv ]]; then exit 0; fi
+fetch() {
+    if ! test -s "$1"; then
+        curl --fail --location --retry 2 --max-time 600 --max-filesize 150000000 "$3" -o "$1.partial"
+        mv "$1.partial" "$1"
+    fi
+    echo "$2  $1" | shasum -a 256 -c -
+}
+fetch kit.tgz ae38ade4e1c7e4d6ce21b8d7c16e9a95c346005848b4e2daa2afb6f56084c024 "https://github.com/manaflow-ai/ghostty/releases/download/xcframework-$rev-crashsubdir-cmux-crash-sentry-off-noi18n-v2/GhosttyKit.xcframework.tar.gz"
+fetch src.tar.gz 151b57759824312bbf6e64bbcd1647c6942c2aa330a0bbf28195810d96e5e0db "https://codeload.github.com/manaflow-ai/ghostty/tar.gz/$rev"
+tar xzf kit.tgz GhosttyKit.xcframework/macos-arm64_x86_64
+mkdir -p src
+tar xzf src.tar.gz -C src --strip-components=1 "ghostty-$rev/src/shell-integration" "ghostty-$rev/LICENSE"
+# Localize Zig private externs (notably memset) before linking them into a Rust host.
+kit=GhosttyKit.xcframework/macos-arm64_x86_64
+xcrun ld -r -arch arm64 -platform_version macos 26.0 "$(xcrun --show-sdk-version)" -all_load "$kit/ghostty-internal.a" -o "$kit/ply-ghostty.o"
+xcrun ar rcs "$kit/libplyghostty.a" "$kit/ply-ghostty.o"
+touch "$rev.ready"

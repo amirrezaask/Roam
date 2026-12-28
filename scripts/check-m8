@@ -32,4 +32,6 @@ test "$(lipo -archs "$app/Contents/MacOS/Ply")" = arm64
 du -sh "$app" "$image"
 export PLY_TEST_APP="$app" PLY_CHECK_M8=1 PLY_CONFIG_DIR="$work/config" PLY_DATA_DIR="$work/data"
 scripts/check-m3
+unset PLY_CHECK_M8
+scripts/check-m10
 scripts/check-recovery

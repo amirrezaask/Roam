@@ -11,7 +11,7 @@ Ply is a keyboard-first browser for Apple Silicon Macs running macOS 26 or later
 
 ## Run the browser
 
-Use an Apple Silicon Mac with macOS 26+, Rust, Xcode command line tools and CMake. The first build fetches the pinned Rune revision and the CEF SDK. Run from the repository root.
+Use an Apple Silicon Mac with macOS 26+, Rust, Xcode command line tools and CMake. The first build fetches the pinned Rune revision, CEF SDK and GhosttyKit. Run `scripts/ghostty` before using Cargo directly. Run from the repository root.
 
 ```sh
 scripts/ply
@@ -22,6 +22,8 @@ scripts/check-m3              # Sidebar, groups, palette and real link clicks
 scripts/check-m5              # Startup, local history and private isolation
 scripts/check-m6              # Filtering, cookies, site exceptions and startup traffic
 scripts/check-m7              # Git commits, startup pull and data boundaries
+scripts/check-m9              # Mixed native panes and Chromium
+scripts/check-m10             # Embedded Ghostty, shell lifecycle and input
 ```
 
 Use ⌘T for an empty tab, ⌘L to enter an address and ⇧⌘G to group the active tab. In Settings → Appearance choose vertical tabs (default) or horizontal tabs in the toolbar. ⌘S toggles the sidebar or opens the horizontal group picker. Drag tabs between groups. Right-click a row to manage it. The bottom menu controls placement, hover reveal, saved groups and Control-Tab previews.
@@ -36,7 +38,9 @@ Use ⌘K → Git Sync to connect a private repository, review local versions and
 
 **Use test data only.** Normal windows retain history, saved groups, pins, favorites, bookmarks and finished download records. In Settings → Startup, opt into tab restoration or persistent logins independently. Website storage defaults to a disposable profile with mock Keychain. Persistent website storage uses macOS Keychain and may prompt after rebuilds.
 
-Split right with ⌘D, stack below with ⇧⌘D or duplicate the current URL with ⌥⌘D. Click a pane or use ⌥⌘ with the arrow keys to focus it. Its tools appear in the toolbar. Drag dividers to change the proportions. Scrolling stays inside web pages. Press Escape to cancel a drag. Use ⌥⌘A to switch between normal, fast and disabled motion. Toggle zoom with ⇧⌘Return.
+Use ⌃⌘T to open a [Ghostty terminal](docs/m10.md) alongside the current pane. Configure the shell in Settings → Terminal.
+
+Split right with ⌘D, stack below with ⇧⌘D or duplicate the current URL with ⌥⌘D. Click a pane or use ⌥⌘ with the arrow keys to focus it. Its tools appear in the toolbar. Drag dividers to change the proportions. Scrolling stays inside each pane. Press Escape to cancel a drag. Use ⌥⌘A to switch between normal, fast and disabled motion. Toggle zoom with ⇧⌘Return.
 
 Press **⌘,** for [Settings and keyboard shortcuts](docs/m4.md). See [M3 sidebar and groups](docs/m3.md), [M2 pane controls and measurements](docs/m2.md) and [M1 navigation](docs/m1.md).
 

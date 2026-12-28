@@ -68,6 +68,15 @@ fn commands() -> Vec<Command> {
         (
             "Panes",
             &[
+                ("New Terminal Pane", 110, "⌃⌘T"),
+                ("Find in Terminal", 111, ""),
+                ("Clear Terminal", 112, ""),
+                ("Terminal Directory", 113, ""),
+                ("Terminal Passthrough", 114, "⌃⌘Y"),
+                ("Previous Prompt", 115, ""),
+                ("Select Last Output", 116, ""),
+                ("Copy Last Command", 117, ""),
+                ("Search All Terminals", 118, "⌃⇧⌘F"),
                 ("New Browser Pane", 68, "⌃⌘B"),
                 ("Choose Pane Type", 69, "⌃⌘P"),
                 ("Split Right", 13, "⌘D"),
@@ -157,8 +166,10 @@ fn rgb(s: &str) -> Option<u32> {
 }
 impl Appearance {
     fn validate(&self) -> Result<(), String> {
-        if !matches!(self.split.as_str(), "Ask" | "Browser" | "Same type")
-            || !matches!(self.mode.as_str(), "System" | "Light" | "Dark")
+        if !matches!(
+            self.split.as_str(),
+            "Ask" | "Browser" | "Terminal" | "Same type"
+        ) || !matches!(self.mode.as_str(), "System" | "Light" | "Dark")
             || !matches!(self.tabs.as_str(), "Vertical" | "Horizontal")
             || !matches!(self.motion.as_str(), "Normal" | "Fast" | "Off")
             || !matches!(self.density.as_str(), "Compact" | "Regular" | "Relaxed")

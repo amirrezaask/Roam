@@ -1,3 +1,4 @@
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
 // Minimal shell for the settings implementation. No browser process or live profile.
@@ -18,6 +19,23 @@ int main(int argc, char **argv) {
         NSString *dir = @(argv[1]);
         snapshot = @{};
         prefs = [PlySettings new];
+        assert(terminalTesting());
+        prefs.tabs.selectedSegment = 3;
+        [prefs render];
+        NSPopUpButton *size = nil;
+        for (NSView *v in prefs.list.documentView.subviews)
+            if ([v.identifier isEqual:@"size"]) size=(NSPopUpButton *)v;
+        assert([size isKindOfClass:NSPopUpButton.class]);
+        [size selectItemWithTitle:@"18"];
+        [prefs terminalChange:size];
+        assert([ply_terminal_config() containsString:@"font-size = 18\n"]);
+        terminalSet(@"environment",@"PLY_LOCAL=isolated");
+        assert([ply_terminal_environment()[@"PLY_LOCAL"] isEqual:@"isolated"]);
+        assert(![ply_terminal_config() containsString:@"isolated"]);
+        assert(requests.count==0);
+        terminalReset();
+        assert([ply_terminal_config() containsString:@"font-size = 13\n"]);
+        puts("Terminal controls, local environment isolation and reset passed");
         prefs.tabs.selectedSegment = 2;
         prefs.profiles = chromeProfiles(dir);
         assert(prefs.profiles.count == 2);

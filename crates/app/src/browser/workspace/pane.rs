@@ -4,6 +4,7 @@ use super::*;
 pub(super) enum Pane {
     Browser(Box<Navigation>),
     Inspector { source: Id },
+    Terminal(String),
     Metal,
 }
 
@@ -15,6 +16,7 @@ impl Pane {
         match self {
             Self::Browser(_) => PaneKind::Browser,
             Self::Inspector { .. } => PaneKind::Inspector,
+            Self::Terminal(_) => PaneKind::Terminal,
             Self::Metal => PaneKind::Metal,
         }
     }
@@ -24,10 +26,11 @@ impl Pane {
             _ => None,
         }
     }
-    pub(super) fn label(&self) -> &'static str {
+    pub(super) fn label(&self) -> &str {
         match self {
             Self::Browser(_) => "New pane",
             Self::Inspector { .. } => "Developer Tools",
+            Self::Terminal(label) => label,
             Self::Metal => "Metal Test",
         }
     }
@@ -48,6 +51,12 @@ impl Window {
             Pane::Browser(_) => self.engine.open_web_page(id),
             Pane::Inspector { source } => {
                 if !self.engine.inspect(*source, id) {
+                    return None;
+                }
+            }
+            Pane::Terminal(_) => {
+                if !self.engine.open_terminal(id, self.ws.id()) {
+                    eprintln!("Could not create Ghostty surface");
                     return None;
                 }
             }
@@ -86,11 +95,15 @@ impl Window {
     }
     pub(super) fn request_split(&mut self, down: bool, choose: bool, tx: &mut Tx) {
         let default = self.ws.prefs.look.split.as_str();
-        if choose || (default == "Ask" && self.ws.test_panes) {
+        if choose || default == "Ask" {
             if self.ws.pending_split.is_none() {
                 self.ws.pending_split = Some((self.ws.id(), down));
                 self.engine.pick_pane(self.ws.test_panes);
             }
+        } else if default == "Terminal"
+            || (default == "Same type" && self.focused_kind() == PaneKind::Terminal)
+        {
+            self.insert_pane(Pane::Terminal("Terminal".into()), down, tx);
         } else if default == "Same type" && self.focused_kind() == PaneKind::Metal {
             self.insert_pane(Pane::Metal, down, tx);
         } else {
@@ -106,6 +119,7 @@ impl Window {
         }
         match code {
             70 => self.split(down, "", tx),
+            72 => self.insert_pane(Pane::Terminal("Terminal".into()), down, tx),
             71 => self.insert_pane(Pane::Metal, down, tx),
             _ => {}
         }

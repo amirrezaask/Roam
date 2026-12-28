@@ -315,7 +315,7 @@ impl Window {
                     self.insert_pane(Pane::Inspector { source }, false, tx);
                 }
             }
-            PaneKind::Metal => {}
+            PaneKind::Metal | PaneKind::Terminal => {}
         }
     }
     fn dismiss_tools(&mut self, id: Id) {
@@ -341,6 +341,10 @@ impl Window {
         }
     }
     fn close(&mut self, tx: &mut Tx) -> bool {
+        if self.engine.job_running(self.ws.id()) {
+            self.engine.confirm_job(self.ws.id(), false);
+            return false;
+        }
         if !self.remove_focused(tx, true) {
             return false;
         }
@@ -397,12 +401,12 @@ impl Window {
         match code {
             66 => return self.ws.git.show(&self.engine),
             65 if self.focused_kind() == PaneKind::Browser => return self.engine.privacy(id),
-            57 if self.focused_kind() != PaneKind::Browser => return,
+            57 | 63 | 64 if self.focused_kind() != PaneKind::Browser => return,
             57..=64 => return self.library_command(code, tx),
             33..=38 => return self.sidebar_command(code, tx),
             13 | 14 | 69 => return self.request_split(code == 14, code == 69, tx),
             68 => return self.split(false, "", tx),
-            70 | 71 | 73 => return self.finish_split(code, tx),
+            70..=73 => return self.finish_split(code, tx),
             74 => return self.engine.clear_surface(id),
             75 | 76 if self.ws.confirming_quit => {
                 self.ws.confirming_quit = false;
@@ -492,6 +496,10 @@ impl Window {
     }
     pub(super) fn input(&mut self, event: Input, tx: &mut Tx) -> bool {
         let Input { code, x, y } = event;
+        if (110..=131).contains(&code) {
+            self.terminal_event(code, x as Id, tx);
+            return true;
+        }
         if code == 67 {
             self.perform(Action::Stop, tx);
             return true;

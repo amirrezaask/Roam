@@ -32,6 +32,121 @@ impl Check {
             pages: 0,
         })
     }
+    fn check_terminal(&mut self, s: &mut Window, tx: &mut Tx) {
+        let id = self.metal;
+        let output = || s.engine.terminal_value(id, 2);
+        eprintln!("M10 step {} busy={}", self.step, s.engine.job_running(id));
+        match self.step {
+            0 => {
+                s.input(
+                    Input {
+                        code: 110,
+                        ..Default::default()
+                    },
+                    tx,
+                );
+                assert_eq!(s.focused_kind(), PaneKind::Terminal);
+                self.metal = s.ws.id();
+                assert_eq!(s.engine.browser_count(), 1);
+            }
+            1 => {
+                assert_eq!(
+                    s.engine.terminal_value(id, 4),
+                    "ready",
+                    "presented Metal surface, backing scale and focus"
+                );
+                assert!(!output().trim().is_empty(), "missing prompt");
+                assert!(!s.engine.job_running(id), "idle shell reported busy");
+                s.engine
+                    .terminal_action(id, 200, "cd /private/tmp && printf 'Ply%s\n' Ready");
+            }
+            2 => {
+                assert!(output().contains("PlyReady"));
+                assert_eq!(s.engine.terminal_value(id, 3), "/private/tmp");
+                s.command(16, tx);
+                s.engine
+                    .terminal_action(id, 200, "sleep 3 && printf 'Ply%s\n' Done");
+            }
+            3 => {
+                assert!(s.engine.job_running(id));
+                s.command(15, tx);
+                s.engine.terminal_action(id, 201, "");
+                assert_eq!(s.ws.id(), id);
+                s.command(16, tx);
+                s.command(33, tx);
+            }
+            4 => s.command(26, tx),
+            5 => s.command(24, tx),
+            6 => {
+                s.input(
+                    Input {
+                        code: 90,
+                        x: id as f32,
+                        y: 0.,
+                    },
+                    tx,
+                );
+            }
+            7 => {
+                s.command(22, tx);
+            }
+            8 => {
+                assert_eq!(s.ws.id(), id);
+                assert!(output().contains("PlyDone"));
+                assert!(!s.engine.job_running(id));
+                s.input(
+                    Input {
+                        code: 110,
+                        ..Default::default()
+                    },
+                    tx,
+                );
+                assert_eq!(s.engine.terminal_value(s.ws.id(), 3), "/private/tmp");
+            }
+            9 => s.engine.terminal_action(s.ws.id(), 200, "exit"),
+            10 => {
+                assert_eq!(s.ws.id(), id);
+                assert!(output().contains("PlyDone"));
+                s.engine.terminal_action(id, 202, "");
+            }
+            11 => {
+                assert!(output().contains("日本"));
+                s.engine.terminal_action(id, 203, "");
+            }
+            12 => {
+                assert!(output().matches("日本").count() >= 2);
+                assert!(s.engine.terminal_value(id, 7).contains("日本"));
+                s.engine.terminal_action(id, 116, "");
+                s.engine.terminal_action(id, 115, "");
+                s.engine.terminal_action(id, 204, "");
+                assert!(s.engine.terminal_value(id, 5).contains("PlyDone"));
+                s.input(
+                    Input {
+                        code: 118,
+                        ..Default::default()
+                    },
+                    tx,
+                );
+                s.finish_editor("$ PlyDone", false, 0, tx);
+            }
+            13 => {
+                assert_eq!(s.engine.terminal_value(id, 6), "found");
+                s.engine.terminal_action(id, 205, &self.url);
+            }
+            14 => {
+                assert_eq!(s.focused_kind(), PaneKind::Browser);
+                s.command(15, tx);
+                assert_eq!(s.ws.id(), id);
+                s.engine.terminal_action(id, 114, "");
+                s.engine.terminal_action(id, 114, "");
+                println!(
+                    "M10 verified Ghostty shell, output, directory inheritance, job cancellation, inactive tabs, zoom, detach, extract and shell exit"
+                );
+                s.engine.check_close_button();
+            }
+            _ => panic!("terminal shutdown timed out"),
+        }
+    }
     fn check_mixed(&mut self, s: &mut Window, tx: &mut Tx) {
         match self.mixed {
             0 => {
@@ -193,6 +308,13 @@ impl Check {
             return false;
         }
         let count = parts[1].parse::<u32>().unwrap();
+        if std::env::var_os("PLY_CHECK_M10").is_some() {
+            self.check_terminal(s, tx);
+            self.step += 1;
+            self.after =
+                Instant::now() + Duration::from_millis(if self.step == 1 { 1500 } else { 550 });
+            return true;
+        }
         let mut delay = 110;
         if self.step == 26 && std::env::var_os("PLY_CHECK_M9").is_some() && self.mixed < 10 {
             self.check_mixed(s, tx);

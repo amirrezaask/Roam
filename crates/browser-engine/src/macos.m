@@ -1,5 +1,6 @@
 // Rune owns the event loop. AppKit owns native controls and CEF hosts.
 #import <AppKit/AppKit.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <QuartzCore/QuartzCore.h>
 
 static void emit(int code, float x, float y);
@@ -460,7 +461,9 @@ void ply_float(void *handle, bool floating) {
         tile.floating = nil;
     }
 }
+#include "terminal.m"
 void ply_remove(void *handle) {
+    ply_terminal_dispose(handle);
     @autoreleasepool {
         ply_float(handle, false);
         NSView *child = (__bridge NSView *)handle;
@@ -523,6 +526,7 @@ void ply_layout(void *handle, const float *r, int flags, int radius, int hint) {
     }
     if (flags & 1) {
         if (!tile.concealed) {
+            if ([child isKindOfClass:PlyTerminal.class]) ghostty_surface_set_occlusion(((PlyTerminal *)child).surface,false);
             tile.concealed = YES;
             syncInspector(tile);
             tile.dragging = NO;
@@ -545,6 +549,7 @@ void ply_layout(void *handle, const float *r, int flags, int radius, int hint) {
         return;
     }
     BOOL arriving = tile.concealed || !tile.placed;
+    if (arriving && [child isKindOfClass:PlyTerminal.class]) ghostty_surface_set_occlusion(((PlyTerminal *)child).surface,true);
     tile.placed = YES;
     tile.concealed = NO;
     tile.hidden = NO;
@@ -651,7 +656,7 @@ void ply_layout(void *handle, const float *r, int flags, int radius, int hint) {
         if (child.hidden && !blank && !arriving)
             animate(child.layer, @"opacity", @0, @1, duration * 0.75);
         child.hidden = blank;
-        if (selected && arriving && [child isKindOfClass:PlyMetalTest.class])
+        if (selected && arriving && ([child isKindOfClass:PlyMetalTest.class] || [child isKindOfClass:PlyTerminal.class]))
             ply_surface_focus(handle);
         CGFloat inset = header ? 2 : 0;
         NSRect body = NSMakeRect(inset, header ? 31 : 0, MAX(1, w - 2 * inset),
@@ -989,6 +994,18 @@ void ply_monitor(void) {
                        NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp;
     NSEvent * (^handler)(NSEvent *) = ^NSEvent *(NSEvent *event) {
       NSView *view = shell;
+      if (event.type == NSEventTypeKeyDown && [event.window.firstResponder isKindOfClass:PlyTerminal.class]) {
+          PlyTerminal *t = (PlyTerminal *)event.window.firstResponder;
+          if (t.hasMarkedText) return event;
+          if (t.passthrough) {
+              if (event.keyCode==53 && (terminalMods(event)&3)==3) [t togglePass];
+              else [t keyDown:event];
+              return nil;
+          }
+          if (terminalMods(event)==GHOSTTY_MODS_SUPER && (event.keyCode==8 || event.keyCode==9 || event.keyCode==0 || event.keyCode==3)) {
+              [t keyDown:event]; return nil;
+          }
+      }
       if (event.type == NSEventTypeKeyDown && prefs.window.keyWindow) {
           if (prefs.recording) {
               [prefs record:event];

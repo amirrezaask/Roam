@@ -35,6 +35,8 @@ The [pane specification](pane-interview.md) defines the accepted sequence and sc
 
 ### M10 · Terminal
 
+[Terminal controls, distribution and verification](m10.md)
+
 - First prove a real embedded Ghostty surface can coexist with CEF on macOS. Verify Retina resize, clipboard, selection, IME, shell exit and resource cleanup. Document the pinned library version, distribution requirements and limitations.
 - Demonstrate directory inheritance and home fallback, native settings, toolbar actions, prompt and output navigation, passthrough with a visible escape route, local and global search, link routing and long-running command notifications.
 - Keep a job running while switching tabs and moving panes. Compare closing an idle shell with closing a foreground job. Test cancelling close and quitting without restoring shells or scrollback.

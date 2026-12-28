@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
 export CARGO_PROFILE_DEV_DEBUG=0
+scripts/ghostty
 export CEF_PATH="${CEF_PATH:-$CARGO_TARGET_DIR/m0/sdk}"
 if [[ "${1:-}" == "--stage-release" ]]; then
     bin="$2"
@@ -42,6 +43,10 @@ bundle() {
 PLIST
 }
 bundle "$bin" Ply ply '' false
+resources="$bin/Ply.app/Contents/Resources/ghostty"
+mkdir -p "$resources"
+cp -R "$CARGO_TARGET_DIR/ghostty/src/src/shell-integration" "$resources/"
+cp "$CARGO_TARGET_DIR/ghostty/src/LICENSE" "$resources/LICENSE"
 cp assets/Ply.icns "$bin/Ply.app/Contents/Resources/"
 plutil -insert CFBundleIconFile -string Ply.icns "$bin/Ply.app/Contents/Info.plist"
 fw="$bin/Ply.app/Contents/Frameworks"

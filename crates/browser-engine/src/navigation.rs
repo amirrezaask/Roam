@@ -89,6 +89,12 @@ unsafe extern "C" {
     fn ply_float(handle: *mut c_void, floating: bool);
     fn ply_remove(handle: *mut c_void);
     fn ply_monitor();
+    fn ply_new_terminal(id: i32, parent: *mut c_void) -> *mut c_void;
+    fn ply_terminal_busy(handle: *mut c_void) -> bool;
+    fn ply_terminal_value(handle: *mut c_void, code: i32) -> *const std::ffi::c_char;
+    fn ply_terminal_action(handle: *mut c_void, code: i32, query: *const std::ffi::c_char);
+    fn ply_confirm_job(id: i32, tab: bool);
+    pub(super) fn ply_terminal_shutdown();
     fn ply_test_surface(id: i32) -> *mut c_void;
     fn ply_surface_focus(handle: *mut c_void);
     fn ply_surface_clear(handle: *mut c_void);
@@ -534,6 +540,56 @@ impl Engine {
 
     fn page(&self, id: usize) -> Option<&Page> {
         self.pages.iter().find(|p| p.id == id)
+    }
+    pub fn open_terminal(&mut self, id: usize, source: usize) -> bool {
+        if self.handle(id).is_some() {
+            return false;
+        }
+        let parent = self
+            .surfaces
+            .get(&source)
+            .map_or(std::ptr::null_mut(), |v| v.as_ptr());
+        // SAFETY: AppKit retains the view through its tile. Parent is borrowed synchronously.
+        let Some(view) = std::ptr::NonNull::new(unsafe { ply_new_terminal(id as i32, parent) })
+        else {
+            return false;
+        };
+        self.surfaces.insert(id, view);
+        true
+    }
+    pub fn terminal_value(&self, id: usize, code: i32) -> String {
+        let Some(v) = self.surfaces.get(&id) else {
+            return String::new();
+        };
+        // SAFETY: registered UI-thread view, copy the borrowed UTF-8 before the pool drains.
+        unsafe {
+            let value = ply_terminal_value(v.as_ptr(), code);
+            if value.is_null() {
+                String::new()
+            } else {
+                std::ffi::CStr::from_ptr(value)
+                    .to_string_lossy()
+                    .into_owned()
+            }
+        }
+    }
+    pub fn terminal_action(&self, id: usize, code: i32, query: &str) {
+        if let Some(v) = self.surfaces.get(&id)
+            && let Ok(q) = std::ffi::CString::new(query)
+        {
+            // SAFETY: the view stays registered and the string is copied during this call.
+            unsafe { ply_terminal_action(v.as_ptr(), code, q.as_ptr()) }
+        }
+    }
+    pub fn job_running(&self, id: usize) -> bool {
+        // SAFETY: the view is registered on the UI thread.
+        self.surfaces
+            .get(&id)
+            .is_some_and(|v| unsafe { ply_terminal_busy(v.as_ptr()) })
+    }
+    pub fn confirm_job(&self, id: usize, tab: bool) {
+        // SAFETY: the main window is live on this thread.
+        unsafe { ply_confirm_job(id as i32, tab) }
     }
     pub fn open_test_surface(&mut self, id: usize) -> bool {
         if self.handle(id).is_some() {

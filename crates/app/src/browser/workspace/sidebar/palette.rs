@@ -138,6 +138,19 @@ impl Window {
                             self.create_tab(&url, None, String::new(), tx);
                         }
                     }
+                    Choice::Terminal(id) => {
+                        if let Some(i) = self
+                            .ws
+                            .tabs
+                            .iter()
+                            .position(|tab| tab.ids().any(|p| p == id))
+                        {
+                            self.activate(i, tx);
+                            self.ws.tab_mut().focus(id);
+                            self.select(tx);
+                            self.engine.terminal_action(id, 111, query);
+                        }
+                    }
                     Choice::Tab(i) => self.activate(i, tx),
                     Choice::Group(k) => {
                         self.ws.side.visible = true;
@@ -217,6 +230,29 @@ impl Window {
     fn matches(&self, kind: char, query: &str) -> Vec<(String, Choice)> {
         let mut list = Vec::new();
         match kind {
+            '$' => {
+                for tab in &self.ws.tabs {
+                    for id in tab.ids() {
+                        if let Pane::Terminal(title) = &self.ws.panes[&id] {
+                            let q = query.to_lowercase();
+                            if q.is_empty() {
+                                list.push((title.clone(), Choice::Terminal(id)));
+                            } else if let Some(line) = self
+                                .engine
+                                .terminal_value(id, 2)
+                                .lines()
+                                .rev()
+                                .find(|line| line.to_lowercase().contains(&q))
+                            {
+                                list.push((
+                                    format!("{title} · {}", line.trim()),
+                                    Choice::Terminal(id),
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
             '*' => {
                 if let Ok(rows) = self.ws.bookmarks.search(query) {
                     for (label, url) in rows {
@@ -260,6 +296,7 @@ impl Window {
     }
 }
 enum Choice {
+    Terminal(Id),
     Command(i32),
     Link(String),
     Tab(usize),
@@ -267,7 +304,7 @@ enum Choice {
 }
 fn prefix(input: &str) -> Option<(char, &str)> {
     let k = input.chars().next()?;
-    matches!(k, '@' | '#' | '>' | '*' | '~').then(|| (k, input[1..].trim()))
+    matches!(k, '@' | '#' | '>' | '*' | '~' | '$').then(|| (k, input[1..].trim()))
 }
 fn alias(input: &str) -> Option<String> {
     let (key, q) = input.split_once(' ')?;

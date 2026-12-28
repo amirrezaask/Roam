@@ -48,3 +48,10 @@ opt-level = 2
 # Keep the development binary within the macOS compact unwind table limit.
 [profile.dev.package.adblock]
 opt-level = 1
+
+# Keep the enlarged macOS binary within compact unwind limits.
+[profile.dev.package.ply]
+opt-level = 1
+
+[profile.dev.package.regex-automata]
+opt-level = 2

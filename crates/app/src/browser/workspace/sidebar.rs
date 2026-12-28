@@ -5,6 +5,7 @@ mod menu;
 mod palette;
 mod session;
 mod strip;
+mod terminal;
 mod view;
 use super::*;
 use serde::{Deserialize, Serialize};
@@ -583,6 +584,16 @@ impl Window {
             self.request_quit(tx);
             return;
         }
+        if self.ws.tabs[index]
+            .ids()
+            .any(|id| self.engine.job_running(id))
+        {
+            self.engine.confirm_job(self.ws.tabs[index].key, true);
+            return;
+        }
+        self.close_tab_confirmed(index, tx);
+    }
+    pub(super) fn close_tab_confirmed(&mut self, index: usize, tx: &mut Tx) {
         let selected = self.ws.tabs[self.ws.active].key;
         let focus = self.ws.id();
         let foreground = self.ws.active == index;

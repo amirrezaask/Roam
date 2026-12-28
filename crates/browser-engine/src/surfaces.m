@@ -39,15 +39,22 @@ void *ply_test_surface(int pane) {
     return (__bridge void *)surface;
 }
 void ply_surface_focus(void *handle) {
+    if ([terminal(handle) isKindOfClass:PlyTerminal.class]) {
+        PlyTerminal *t=terminal(handle);
+        if (!t.search.currentEditor) [t.window makeFirstResponder:t];
+        return;
+    }
     PlyMetalTest *surface = (__bridge PlyMetalTest *)handle;
     if (!surface.field.currentEditor)
         [surface.window makeFirstResponder:surface.field];
 }
 bool ply_surface_dirty(void *handle) {
+    if ([terminal(handle) isKindOfClass:PlyTerminal.class]) return ply_terminal_busy(handle);
     NSTextField *field = ((__bridge PlyMetalTest *)handle).field;
     return (field.currentEditor.string ?: field.stringValue).length > 0;
 }
 void ply_surface_clear(void *handle) {
+    if ([terminal(handle) isKindOfClass:PlyTerminal.class]) return;
     NSTextField *field = ((__bridge PlyMetalTest *)handle).field;
     field.currentEditor.string = @"";
     field.stringValue = @"";
@@ -68,12 +75,12 @@ bool ply_surface_probe(void *handle, bool compose) {
 
 void ply_pick_pane(bool test) {
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@"New Pane"];
-    for (int i = 0; i < (test ? 2 : 1); ++i) {
-        NSMenuItem *item = [menu addItemWithTitle:i ? @"Metal Test" : @"Browser"
+    for (int i = 0; i < (test ? 3 : 2); ++i) {
+        NSMenuItem *item = [menu addItemWithTitle:@[@"Browser",@"Terminal",@"Metal Test"][i]
                                             action:@selector(sidebarAction:) keyEquivalent:@""];
         item.target = NSApp;
-        item.tag = 70 + i;
-        item.image = [NSImage imageWithSystemSymbolName:i ? @"cube" : @"globe"
+        item.tag = i == 1 ? 72 : i == 2 ? 71 : 70;
+        item.image = [NSImage imageWithSystemSymbolName:@[@"globe",@"terminal",@"cube"][i]
                                accessibilityDescription:nil];
     }
     [NSApp performSelector:@selector(showPaneMenu:) withObject:menu afterDelay:0];
@@ -82,7 +89,7 @@ static NSAlert *quitAlert;
 void ply_confirm_quit(void) {
     quitAlert = [NSAlert new];
     quitAlert.messageText = @"Quit Ply?";
-    quitAlert.informativeText = @"Text in Metal test panes will be lost.";
+    quitAlert.informativeText = @"Running terminal jobs will stop and unsaved pane contents will be lost.";
     [quitAlert addButtonWithTitle:@"Quit"];
     [quitAlert addButtonWithTitle:@"Cancel"].keyEquivalent = @"\033";
     [quitAlert beginSheetModalForWindow:root().window completionHandler:^(NSModalResponse result) {
