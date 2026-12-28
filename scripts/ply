@@ -42,6 +42,8 @@ bundle() {
 PLIST
 }
 bundle "$bin" Ply ply '' false
+cp assets/Ply.icns "$bin/Ply.app/Contents/Resources/"
+plutil -insert CFBundleIconFile -string Ply.icns "$bin/Ply.app/Contents/Info.plist"
 fw="$bin/Ply.app/Contents/Frameworks"
 mkdir -p "$fw"
 if [[ ! -d "$fw/$framework" || "$source/Chromium Embedded Framework" -nt "$fw/$framework/Chromium Embedded Framework" ]]; then

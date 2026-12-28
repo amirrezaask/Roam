@@ -21,6 +21,8 @@ hdiutil detach "$work/volume"
 mounted=false
 app="$work/Ply.app"
 codesign --verify --deep --strict --verbose=2 "$app"
+test "$(plutil -extract CFBundleIconFile raw "$app/Contents/Info.plist")" = Ply.icns
+cmp assets/Ply.icns "$app/Contents/Resources/Ply.icns"
 for file in PLY-LICENSE.txt CEF-CREDITS.html CEF-LICENSE.txt THIRD_PARTY_NOTICES.txt; do
     test -s "$app/Contents/Resources/$file"
 done
