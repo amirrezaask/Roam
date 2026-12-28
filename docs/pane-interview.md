@@ -6,7 +6,7 @@
 
 - Browser, Terminal and Agent share the same tiling, focus, motion, zoom, detach and contextual toolbar conventions. Keep tabs and flat tab groups. An Agent pane chooses its working directory in its own UI. No project layer.
 - Offer a native type picker on split, dedicated shortcuts and configurable defaults. Command-T still creates an empty browser tab.
-- Switching tabs leaves shells and agent runs alive. Quitting ends terminal processes. Preserve Agent conversations independently. Never recreate pane layouts or terminal sessions at launch. Decide how to handle an in-flight turn at quit separately.
+- Switching tabs leaves shells and agent runs alive. Quitting ends terminal processes. Preserve Agent conversations independently. Never recreate pane layouts or terminal sessions at launch. If turns are running, confirm quit before interrupting them. Cancelling quit leaves the workspace running.
 - Embed Ghostty's engine with Ply-owned UI and configuration. Implement Codex first through its official app-server. Keep the primary interface native with Rust, Rune and AppKit.
 - Eventually support terminal links, explicit pane attachments, page inspection and screenshots, terminal interaction, and permission-controlled pane management. The initial agent has no implicit access to sibling panes.
 - Safari guides browser chrome, Rex guides motion and tiling, T3 Code guides the Agent composer and conversation. The HTML study simulates controls only. It never runs a command or sends a prompt.
@@ -50,6 +50,32 @@ The [official protocol](https://developers.openai.com/codex/app-server/) and gen
 - Dedicated Diff, Editor and other utility panes are future work. Keep them out of the current milestones.
 - Switching tabs retains live layouts. Restarting Ply never recreates pane layouts, placeholder tiles or shells. Agent conversations remain available to reopen independently. Existing optional browser tab and group restoration does not restore split geometry.
 
-### Next decisions
+### Composer and conversation decisions
 
-Agent questions 1–12 are recommendations awaiting confirmation, with dedicated utility panes deferred. Resolve cross-pane permissions, in-flight work at quit, the passthrough escape shortcut and milestone acceptance criteria. The Agent study is a proposal.
+Open a new Agent pane with an empty composer and history in its contextual toolbar. Switch conversations in place. Discover and resume supported Codex CLI, Desktop and Ply conversations, distinguishing their origins where available. Inherit the focused Terminal or Agent directory when available. Otherwise offer recent directories. Keep the directory selector inside the pane.
+
+Use the installed Codex CLI and its authentication by default. Allow an executable override and verify compatibility. Managed installation comes later. Respect Codex configuration and expose only supported per-conversation overrides within its policy.
+
+- **Composer.** Support file and folder references with `@`, skills with `$`, slash commands, file drops, pasted images, screenshots, attachments, prompt history, voice input and pane references. Keep drafts per conversation, including attachment ownership. Never replace a draft with an incoming question.
+- **Controls.** Provide model, effort, permission mode, directory, plan mode, fast mode where supported, context usage, rate limits, attach, send and stop. Use global defaults and preserve thread-specific choices. Compact the footer by pane width. Handle text composition before shortcuts.
+- **Sending.** When idle, Enter sends. During a turn, Enter queues and Command-Enter steers. Make bindings configurable. Support editing, removing and reordering queued messages. Distinguish an unsent queue from a request already accepted by Codex.
+- **Timeline.** Show active work, fold finished activity into expandable summaries and show inline diffs. Keep code and results selectable. Preserve the reader's scroll anchor and offer a return to live output. Keep approvals and questions above the composer. Dedicated review panes remain deferred.
+- **Attention.** Offer configurable macOS notifications, pane/tab/group indicators and a global activity popover listing running agents and pending approvals. Jump to the originating conversation without letting a background event take focus.
+- **Quit.** Confirm before interrupting active turns. On confirmation, stop dispatching queued work, interrupt active turns and preserve resumable conversations. Resolve uncertain outcomes with the harness on reopen. Never automatically resend an uncertain message.
+
+## Cross-pane decisions
+
+An Agent composer’s `@` menu groups pane and file results. Rank current-tab panes first, then other tabs and groups. Show type, title and location so duplicate names remain distinguishable. The browser palette retains its existing tab-search behavior.
+
+Attaching a pane creates a **live reference** for that conversation. Show its source and connection state, allow removal and reflect new content on subsequent reads. Scope access to the selected source. When a pane closes or permission is revoked, stop updates and mark the reference unavailable. No automatic rebinding to the next focused pane. A screenshot or selected excerpt is an explicit capture from that live source.
+
+| Capability | Behavior |
+| --- | --- |
+| Browser context | Attach selections and screenshots. Inspect the DOM, console and network activity under the corresponding grants. |
+| Browser interaction | Navigate, click and type in the authorized target. Viewing a page alone never grants control. |
+| Terminal | Share selections, the last command and output, or live output. Treat execution in an existing shell and creation of a new visible shell as separate actions. |
+| Pane management | Authorize creating, arranging and closing panes separately. Preserve foreground-job confirmation and normal close behavior. |
+
+Offer **Allow once**, **Allow for this conversation**, **Always allow for this working directory and capability**, and **Deny**. Show the requester, directory, target and action before granting access. Make persistent grants reviewable and revocable in Settings. A remembered grant does not attach every pane in the directory. Ply permissions and harness approvals are independent.
+
+Expose the same internal commands through an MCP server and a harness-facing CLI. General external scripting is deferred. See the [architecture](architecture.md#cross-pane-command-routing) and [milestone checks](implementation-plan.md#pane-milestone-acceptance).

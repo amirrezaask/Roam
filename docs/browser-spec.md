@@ -5,7 +5,7 @@ Interview complete. This specification defines the first release and explicitly 
 [Technical architecture](architecture.md) · [Implementation plan](implementation-plan.md) · [Offline interaction study](canvas.html)
 
 ## Product
-An open-source, keyboard-first macOS browser inspired by Arc. Launch and browse without a browser account. Keep the interface unobtrusive and familiar to macOS users.
+An open-source, keyboard-first macOS workspace with Browser, Terminal and Agent panes. Launch and browse without a browser account. Keep the interface unobtrusive and familiar to macOS users.
 
 ## Browser window
 - Default visual direction is borderless, edge-to-edge page content. Avoid a decorative frame.
@@ -34,6 +34,14 @@ Aim for Rex-style keyboard-driven tiling, including multi-pane layouts, directio
 - Click a pane or use a focus shortcut to select it. Pointer movement never changes the active pane. Highlight the focused pane with a thin accent border and dim inactive panes slightly.
 - ⌘W closes the focused pane. Its sibling expands to fill the gap. Closing the last pane closes the tab.
 
+## Terminal and Agent
+
+The [pane specification](pane-interview.md) defines the first-party integrations. Ply owns windows, controls and multiplexing. CEF renders web pages, Ghostty powers terminals and the official Codex app-server powers Agent conversations. Use tabs and flat groups without a project layer.
+
+Keep shells and turns active across tab switches. Confirm quit before interrupting active turns. Preserve conversations independently of layouts. Never restore terminal sessions. Offer configurable notifications, activity indicators and a global activity popover.
+
+Use [live pane references](pane-interview.md#cross-pane-decisions) across tabs and groups, prioritizing the current tab. Require scoped grants for inspection, interaction and layout changes. Keep grants, drafts, conversation content and terminal output out of Git Sync.
+
 ## Layout and interaction
 - Use manually arranged columns that always fit the available window width. Stack panes vertically within each column. This supersedes arbitrary recursive splits. No automatic layout presets.
 - Support swap, move, rotate, equalize, zoom, extract to tab, merge from tab, detach to window, duplicate URL and undo pane close. Zoom fills the content area and hides siblings until restored.
@@ -51,13 +59,13 @@ Aim for Rex-style keyboard-driven tiling, including multi-pane layouts, directio
 - Default bindings are ⌘T empty tab, ⌘L edit focused URL, ⌘K commands, ⌘⇧T restore closed tab or pane, ⌘D split right, ⌘⇧D split down, ⌘⇧Enter toggle zoom, ⌘W close focused pane, ⌘⇧W close tab and ⌘S toggle sidebar.
 
 ## Canvas and shortcuts
-- Distribute available space proportionally across columns and within each stack. Allow arbitrarily small splits. Preserve manual proportions on window resize. Keep all tiles in view and send scrolling directly to the page. Wrap directional focus at boundaries. Keep pane overview disabled. Keep inactive panes fully active without application-imposed suspension. Measure resource costs and verify CEF behavior. Restore the exact layout and previous focused pane when switching back to a tab.
+- Distribute available space proportionally across columns and within each stack. Allow arbitrarily small splits. Preserve manual proportions on window resize. Keep all tiles in view and send scrolling directly to the page. Wrap directional focus at boundaries. Keep pane overview disabled. Limit optional inactive-tab suspension to eligible browser content. Never suspend a shell or agent run on tab switch. Measure resource costs and verify CEF behavior. Restore the exact layout and previous focused pane when switching back to a tab.
 - Shortcut settings support recording by pressing keys, search by command or chord, conflict detection and resolution, multiple bindings per command, resets by command or category and full reset, keymap import and export, and context-specific bindings. Display shortcuts in palette results.
 
 ## Privacy and blocking
 Disable telemetry and remote search suggestions by default. Crash reports are opt-in. Block third-party cookies, ads and trackers by default. Prefer HTTPS. Keep history local by default. No browser account.
 Use Brave’s adblock-rust with configurable filter lists, automatic list updates, cosmetic filtering and per-site exceptions.
-Target the official Bitwarden extension as a default integration. Test installation, unlock, autofill and updates in CEF. If blocked, ship without it and prioritize it immediately afterward. General Chrome extension compatibility is optional.
+Target the official Bitwarden extension as a default integration. Test installation, unlock, autofill and updates in CEF. Schedule the integration after the pane milestones in M13. General Chrome extension compatibility is optional.
 
 ## Git integration
 Let the user connect a Git repository and automatically commit every settings change. History support is a future feature. Use existing Git authentication, pull at startup, allow manual sync and optionally push automatically while connected. Surface conflicts without silent overwrites and support restoring earlier versions. Include config.toml, keybindings.toml, themes, bookmarks, saved tab groups and filters. Exclude credentials, cookies, tokens and private data. Future history sync requires separate opt-in.

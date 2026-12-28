@@ -31,7 +31,17 @@ Ply owns native UI, windows, keyboard routing and multiplexing. Keep one layout 
 | Terminal | Embed the Ghostty library for terminal behavior and rendering. Ply supplies the containing view, settings and all splits. Validate the embedding API and shell lifecycle in an isolated probe. |
 | Agent | Ply renders the composer and conversation. An adapter speaks the official harness protocol, starting with Codex app-server. Keep pane IDs distinct from harness thread, turn and request IDs. |
 
-See the [pane interview](pane-interview.md) for product decisions and open questions.
+See the [pane interview](pane-interview.md) for product decisions.
+
+## Cross-pane command routing
+
+Route the local MCP server and harness CLI through the same Rust command dispatcher. Bind each call to the actual harness connection, conversation, working directory, action and stable target ID. Authenticate the caller independently of arguments supplied by a model. Keep the CLI scoped to the harness integration for now.
+
+Check grants before dispatch and again when a queued action runs. Consume one-shot grants once. End conversation grants with the conversation. Key durable grants by canonical working directory and capability. Recheck access after directory changes, navigation across origins and target replacement. Fail closed on ambiguous identity. Never let a grant override Codex policy or cross the private-window boundary.
+
+Live references follow a stable pane across moves. Bound and coalesce updates, keep source labels and treat external content as data. Remove subscriptions on detach from the conversation, revocation or source destruction. Avoid exposing credentials, cookies and authorization headers in inspection output. Report stale targets instead of falling back to focus.
+
+Aggregate status from the turn and pending-request records. Deduplicate attention events across the popover, badges and native notifications. Route approval responses to their original request, including after a pane move. On quit, collect confirmation before destructive actions. If cancelled, leave processes and requests intact.
 
 ## State and events
 
