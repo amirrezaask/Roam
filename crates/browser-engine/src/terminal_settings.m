@@ -1,5 +1,7 @@
 // Local terminal preferences. This suite is never included in Ply's sync or exports.
 #include <stdlib.h>
+#include <pwd.h>
+#include <unistd.h>
 #include <string.h>
 extern char **environ;
 static NSString *const terminalSuite = @"io.ply.terminal.preferences";
@@ -10,7 +12,7 @@ static NSDictionary *terminalDefaults(void) {
         @"height": @0, @"spacing": @0, @"cursor": @"Bar", @"blink": @YES,
         @"animation": @YES, @"foreground": @"#E5E5E5", @"background": @"#171717",
         @"cursorColor": @"#E5E5E5", @"selection": @"#54585F", @"opacity": @100,
-        @"scrollback": @50, @"shell": @"/bin/zsh", @"startup": @"", @"environment": @"",
+        @"scrollback": @50, @"shell": @"Login Shell", @"startup": @"", @"environment": @"",
         @"paddingX": @8, @"paddingY": @6, @"bell": @NO, @"mouse": @YES,
         @"scroll": @"1", @"webExternal": @NO, @"notify": @NO, @"editor": @""
     };
@@ -83,6 +85,28 @@ static NSString *terminalColor(NSString *key) {
     if ([v isKindOfClass:NSString.class] && [pattern firstMatchInString:v options:0 range:NSMakeRange(0, v.length)]) return v;
     return terminalDefaults()[key];
 }
+static NSArray<NSString *> *terminalShellChoices(void) {
+    return @[@"Login Shell", @"/bin/zsh", @"/bin/bash", @"/bin/sh", @"/opt/homebrew/bin/fish"];
+}
+static BOOL usableShell(NSString *path) {
+    return terminalSingleLine(path) && path.isAbsolutePath &&
+        [NSFileManager.defaultManager isExecutableFileAtPath:path];
+}
+static NSString *terminalShell(void) {
+    // M10 supplies a disposable .zshrc and checks zsh prompt markers.
+    if (getenv("PLY_CHECK_M10") && getenv("PLY_CHECK_URL")) return @"/bin/zsh";
+    NSString *choice = terminalChoice(@"shell", terminalShellChoices(), @"Login Shell");
+    if (usableShell(choice)) return choice;
+    // A Finder launch can omit SHELL. A parent terminal can also override it.
+    struct passwd entry, *account = NULL;
+    char buffer[16384];
+    if (!getpwuid_r(getuid(), &entry, buffer, sizeof(buffer), &account) && account && account->pw_shell) {
+        NSString *path = [NSString stringWithUTF8String:account->pw_shell];
+        if (usableShell(path)) return path;
+    }
+    NSString *fallback = NSProcessInfo.processInfo.environment[@"SHELL"];
+    return usableShell(fallback) ? fallback : @"/bin/zsh";
+}
 NSString *ply_terminal_scroll_speed(void) {
     return terminalChoice(@"scroll", @[ @"0.5", @"1", @"2", @"3" ], @"1");
 }
@@ -91,7 +115,7 @@ NSString *ply_terminal_config(void) {
     if (!terminalFontValid(font)) font = @"Menlo";
     NSString *weight = terminalChoice(@"weight", @[ @"Regular", @"Medium", @"Semibold", @"Bold" ], @"Regular");
     NSString *cursor = terminalChoice(@"cursor", @[ @"Bar", @"Block", @"Underline", @"Hollow" ], @"Bar");
-    NSString *shell = terminalChoice(@"shell", @[ @"/bin/zsh", @"/bin/bash", @"/bin/sh", @"/opt/homebrew/bin/fish" ], @"/bin/zsh");
+    NSString *shell = terminalShell();
     NSMutableString *s = [NSMutableString stringWithFormat:
         @"font-family = %@\nfont-size = %ld\nfont-style = %@\nfont-feature = %@\nadjust-cell-height = %ld\nadjust-cell-width = %ld\ncursor-style = %@\ncursor-style-blink = %@\nforeground = %@\nbackground = %@\ncursor-color = %@\nselection-background = %@\nbackground-opacity = %.2f\nscrollback-limit = %ld\nwindow-padding-x = %ld\nwindow-padding-y = %ld\nbell-features = %@\nmouse-reporting = %@\nmouse-scroll-multiplier = %@\nshell-integration-features = no-cursor\n",
         font, (long)terminalNumber(@"size", 8, 36, 13), weight,
@@ -113,8 +137,10 @@ NSString *ply_terminal_config(void) {
     if (terminalSingleLine(startup) && startup.length) {
         // The command is intentionally user-authored shell input. Quote the whole
         // script as one argument so it cannot add Ghostty configuration lines.
-        NSString *script = [NSString stringWithFormat:@"%@; exec %@ -l", startup, shell];
-        [s appendFormat:@"command = shell:%@ -lc %@\n", shell, terminalShellQuote(script)];
+        NSString *script = [NSString stringWithFormat:@"%@; exec %@ -l", startup, terminalShellQuote(shell)];
+        [s appendFormat:@"command = shell:%@ -lc %@\n", terminalShellQuote(shell), terminalShellQuote(script)];
+    } else if ([shell containsString:@" "]) {
+        [s appendFormat:@"command = shell:exec %@ -l\n", terminalShellQuote(shell)];
     } else {
         [s appendFormat:@"command = direct:%@ -l\n", shell];
     }
@@ -124,6 +150,7 @@ NSString *ply_terminal_config(void) {
 NSDictionary<NSString *, NSString *> *ply_terminal_environment(void) {
     NSString *environment = terminalValue(@"environment");
     NSMutableDictionary *result = [NSMutableDictionary dictionary];
+    result[@"SHELL"] = terminalShell();
     if ([environment isKindOfClass:NSString.class]) {
         for (NSString *line in [environment componentsSeparatedByCharactersInSet:NSCharacterSet.newlineCharacterSet]) {
             NSString *key, *value;

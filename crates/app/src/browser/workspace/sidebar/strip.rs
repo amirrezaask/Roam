@@ -133,7 +133,8 @@ impl Window {
             }
         }
         let model = serde_json::json!({
-            "width":w,"rail":rail,"tabs":tabs,"private":browser_engine::private_window(),
+            "paneID":ws.id(),"multiple":ws.tab().ids().nth(1).is_some(),"canDetach":ws.tabs.len()>1 || ws.tab().ids().nth(1).is_some(),
+            "paneRight":ws.area.get().x+ws.area.get().w,"paneTop":ws.area.get().y,"width":w,"rail":rail,"tabs":tabs,"private":browser_engine::private_window(),
             "terminal":self.focused_kind()==PaneKind::Terminal,"directory":self.engine.terminal_value(self.ws.id(),3),"shell":self.engine.terminal_value(self.ws.id(),8),
             "metal":self.focused_kind()==PaneKind::Metal,"browser":self.focused_kind()==PaneKind::Browser,"zoom":self.zoomed(),
             "back":self.nav.back,"forward":self.nav.forward,"loading":self.nav.loading,

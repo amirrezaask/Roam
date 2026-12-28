@@ -98,7 +98,20 @@ impl Window {
         if choose || default == "Ask" {
             if self.ws.pending_split.is_none() {
                 self.ws.pending_split = Some((self.ws.id(), down));
-                self.engine.pick_pane(self.ws.test_panes);
+                let area = self.ws.area.get();
+                let r = self
+                    .ws
+                    .tab()
+                    .layout(area, self.ws.gap)
+                    .into_iter()
+                    .find(|(id, _)| *id == self.ws.id())
+                    .map_or(area, |(_, r)| r);
+                self.engine.pick_pane(
+                    self.ws.test_panes,
+                    down,
+                    r.x + r.w / 2.,
+                    r.y + (r.h / 4.).min(60.),
+                );
             }
         } else if default == "Terminal"
             || (default == "Same type" && self.focused_kind() == PaneKind::Terminal)

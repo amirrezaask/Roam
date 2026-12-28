@@ -408,6 +408,7 @@ impl Window {
             68 => return self.split(false, "", tx),
             70..=73 => return self.finish_split(code, tx),
             74 => return self.engine.clear_surface(id),
+            77..=79 => return self.engine.zoom_content(id, code),
             75 | 76 if self.ws.confirming_quit => {
                 self.ws.confirming_quit = false;
                 if code == 75 {
@@ -495,7 +496,31 @@ impl Window {
         true
     }
     pub(super) fn input(&mut self, event: Input, tx: &mut Tx) -> bool {
-        let Input { code, x, y } = event;
+        let Input { mut code, x, y } = event;
+        // A context menu belongs to the clicked pane, even if another pane
+        // still has keyboard focus. Ignore actions from a stale menu.
+        if code == 132 {
+            let id = x as Id;
+            code = y as i32;
+            if self.ws.floating.contains(&id) {
+                if matches!(code, 77..=79) {
+                    self.engine.zoom_content(id, code);
+                    return true;
+                }
+                if matches!(code, 111 | 112) {
+                    self.engine.terminal_action(id, code, "");
+                    return true;
+                }
+                if code != 90 {
+                    return false;
+                }
+            } else if !self.ws.tab().ids().any(|i| i == id) {
+                return false;
+            } else if id != self.ws.id() {
+                self.ws.tab_mut().focus(id);
+                self.select(tx);
+            }
+        }
         if (110..=131).contains(&code) {
             self.terminal_event(code, x as Id, tx);
             return true;

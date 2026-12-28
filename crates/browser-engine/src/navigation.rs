@@ -100,12 +100,16 @@ unsafe extern "C" {
     fn ply_surface_clear(handle: *mut c_void);
     fn ply_surface_dirty(handle: *mut c_void) -> bool;
     fn ply_surface_probe(handle: *mut c_void, compose: bool) -> bool;
-    fn ply_pick_pane(test: bool);
+    fn ply_pick_pane(test: bool, down: bool, x: f32, y: f32);
+    fn ply_pane_action(index: usize, code: *mut i32) -> *const std::ffi::c_char;
+    fn ply_dispatch_pane(pane: i32, code: i32);
+    fn ply_detached(pane: i32) -> bool;
     fn ply_confirm_quit();
     fn ply_cancel_test_quit();
     fn ply_link_modifier() -> i32;
     fn ply_check_close();
     fn ply_check_tab_close() -> bool;
+    fn ply_check_restore() -> bool;
     fn ply_check_hover() -> bool;
     fn ply_check_aux_close() -> bool;
     fn ply_dock(handle: *mut c_void, id: i32) -> *mut c_void;
@@ -361,11 +365,59 @@ wrap_life_span_handler! {
     }
 }
 
+// CEF reserves 26500..=28500 for application menu IDs.
+const PANE_MENU_BASE: i32 = 26500;
+fn menu_actions(pane: i32, browser: bool) -> impl Iterator<Item = (i32, &'static str)> {
+    // SAFETY: CEF context menu callbacks run on the AppKit thread.
+    let detached = unsafe { ply_detached(pane) };
+    [(21, "Duplicate Pane"), (5, "Developer Tools")]
+        .into_iter()
+        .filter(move |_| browser && !detached)
+        .chain(detached.then_some((90, "Return to Workspace")))
+        .chain((0..).take_while(move |_| !detached).map_while(|i| {
+            let mut code = 0;
+            // SAFETY: CEF invokes menu handlers on the AppKit thread. The bridge
+            // returns a static UTF-8 literal or null at the end of the list.
+            unsafe {
+                let ptr = ply_pane_action(i, &mut code);
+                if ptr.is_null() {
+                    return None;
+                }
+                Some((code, std::ffi::CStr::from_ptr(ptr).to_str().ok()?))
+            }
+        }))
+}
+wrap_context_menu_handler! {
+    struct PaneMenu { pane: i32, web: bool, }
+    impl ContextMenuHandler {
+        fn on_before_context_menu(&self,_browser:Option<&mut Browser>,_frame:Option<&mut cef::Frame>,
+            _params:Option<&mut ContextMenuParams>,model:Option<&mut MenuModel>) {
+            let Some(menu)=model else {return};
+            for (code,title) in menu_actions(self.pane,self.web) {
+                if matches!(code,21|13|90) && menu.count()>0 {menu.add_separator();}
+                menu.add_item(PANE_MENU_BASE+code,Some(&CefString::from(title)));
+            }
+        }
+        fn on_context_menu_command(&self,_browser:Option<&mut Browser>,_frame:Option<&mut cef::Frame>,
+            _params:Option<&mut ContextMenuParams>,command_id:i32,_flags:EventFlags)->i32 {
+            for (code,_) in menu_actions(self.pane,self.web) {
+                if command_id==PANE_MENU_BASE+code {
+                    // SAFETY: Queue IDs only. Rune verifies membership before dispatch.
+                    unsafe { ply_dispatch_pane(self.pane,code) }
+                    return 1;
+                }
+            }
+            0
+        }
+    }
+}
+
 wrap_client! {
-    struct WebClient {
+    struct WebClient { pane:i32,
         shared: Arc<Shared>,
     }
     impl Client {
+        fn context_menu_handler(&self)->Option<ContextMenuHandler>{Some(PaneMenu::new(self.pane,true))}
         fn permission_handler(&self)->Option<PermissionHandler>{Some(permissions::handler(self.shared.clone()))}
         fn download_handler(&self) -> Option<DownloadHandler> {
             Some(downloads::Downloads::new())
@@ -410,8 +462,9 @@ wrap_life_span_handler! {
     }
 }
 wrap_client! {
-    struct ToolsClient { created: Created, shared: Arc<Shared>, }
+    struct ToolsClient { pane:i32, created: Created, shared: Arc<Shared>, }
     impl Client {
+        fn context_menu_handler(&self)->Option<ContextMenuHandler>{Some(PaneMenu::new(self.pane,false))}
         fn life_span_handler(&self) -> Option<LifeSpanHandler> {
             Some(ToolsLife::new(self.created.clone(),self.shared.clone()))
         }
@@ -457,6 +510,23 @@ impl Engine {
         // SAFETY: the isolated M3 fixture owns the live AppKit controls on the main thread.
         assert!(unsafe { ply_check_tab_close() }, "tab close control failed");
     }
+    pub fn check_page_zoom(&self, id: usize) {
+        let host = self.page(id).unwrap().browser.host().unwrap();
+        let initial = host.zoom_level();
+        self.zoom_content(id, 77);
+        assert!(host.zoom_level() > initial, "CEF did not zoom in");
+        self.zoom_content(id, 78);
+        assert!(
+            (host.zoom_level() - initial).abs() < 0.001,
+            "CEF did not zoom out"
+        );
+        self.zoom_content(id, 79);
+    }
+    pub fn check_restore(&self) {
+        // SAFETY: the isolated M10 probe runs on the AppKit thread.
+        let restored = unsafe { ply_check_restore() };
+        assert!(restored, "floating unzoom control failed");
+    }
     pub fn check_hover(&self) {
         // SAFETY: the isolated M2 probe owns the live AppKit controls on the main thread.
         assert!(unsafe { ply_check_hover() }, "toolbar or pane hover failed");
@@ -479,7 +549,7 @@ impl Engine {
         let info = WindowInfo::default();
         let created = Created::default();
         let shared = Arc::new(Shared::default());
-        let mut client = ToolsClient::new(created.clone(), shared.clone());
+        let mut client = ToolsClient::new(id as i32, created.clone(), shared.clone());
         host.show_dev_tools(
             Some(&info),
             Some(&mut client),
@@ -505,7 +575,7 @@ impl Engine {
         // SAFETY: the live Rune root retains this new wrapper on the main thread.
         let parent = unsafe { ply_tile(id as i32) };
         let shared = Arc::new(Shared::default());
-        let mut client = WebClient::new(shared.clone());
+        let mut client = WebClient::new(id as i32, shared.clone());
         let info = tile_info(parent);
         // Only normal windows with persistent storage may use the disk-backed global context.
         let context = self.context.get_or_insert_with(|| {
@@ -573,6 +643,19 @@ impl Engine {
             }
         }
     }
+    pub fn zoom_content(&self, id: usize, code: i32) {
+        let command = match code {
+            77 => ZoomCommand::IN,
+            78 => ZoomCommand::OUT,
+            79 => ZoomCommand::RESET,
+            _ => return,
+        };
+        if let Some(host) = self.page(id).and_then(|page| page.browser.host()) {
+            host.zoom(command);
+        } else {
+            self.terminal_action(id, code, "");
+        }
+    }
     pub fn terminal_action(&self, id: usize, code: i32, query: &str) {
         if let Some(v) = self.surfaces.get(&id)
             && let Ok(q) = std::ffi::CString::new(query)
@@ -631,9 +714,9 @@ impl Engine {
         // SAFETY: UI thread, nil alert is a no-op.
         unsafe { ply_cancel_test_quit() }
     }
-    pub fn pick_pane(&self, test: bool) {
+    pub fn pick_pane(&self, test: bool, down: bool, x: f32, y: f32) {
         // SAFETY: the menu is queued on the AppKit thread.
-        unsafe { ply_pick_pane(test) }
+        unsafe { ply_pick_pane(test, down, x, y) }
     }
     fn handle(&self, id: usize) -> Option<*mut c_void> {
         if let Some(view) = self.surfaces.get(&id) {

@@ -200,6 +200,44 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
     CGFloat w = [m[@"width"] doubleValue];
     BOOL compact = horizontal && w < 780;
     BOOL zoom = [m[@"zoom"] boolValue];
+    if (paneZoom != zoom) {
+        paneZoom = zoom;
+        for (PlyTile *tile in canvas.subviews) {
+            NSView *body = tile.subviews.firstObject;
+            if ([body isKindOfClass:PlyTerminal.class]) [(PlyTerminal *)body layoutFind];
+        }
+    }
+    activePane = [m[@"paneID"] intValue];
+    multiplePanes = [m[@"multiple"] boolValue];
+    canDetach = [m[@"canDetach"] boolValue];
+    if (zoom && !restoreGlass) {
+        restoreGlass = [NSGlassEffectView new];
+        restoreGlass.cornerRadius = 18;
+        restoreGlass.contentView = [NSView new];
+        restoreGlass.wantsLayer = YES;
+        restoreGlass.layer.zPosition = 15;
+        [parent addSubview:restoreGlass];
+        PlyToolButton *button = [[PlyToolButton alloc] initWithFrame:NSMakeRect(0,0,36,36)];
+        button.hover = [[PlyHover alloc] initWithView:button rect:button.bounds];
+        button.title = @"";
+        button.imagePosition = NSImageOnly;
+        button.bordered = NO;
+        button.target = NSApp;
+        button.action = @selector(sidebarAction:);
+        button.tag = 16;
+        button.image = [NSImage imageWithSystemSymbolName:@"arrow.down.right.and.arrow.up.left" accessibilityDescription:@"Unzoom Pane"];
+        button.accessibilityLabel = button.toolTip = @"Unzoom Pane";
+        [restoreGlass.contentView addSubview:button];
+    }
+    if (zoom) {
+        CGFloat top = [m[@"paneTop"] doubleValue]+12;
+        restoreGlass.frame = NSMakeRect([m[@"paneRight"] doubleValue]-48,
+            parent.isFlipped ? top : NSHeight(parent.bounds)-top-36,36,36);
+        restoreGlass.autoresizingMask = NSViewMinXMargin | (parent.isFlipped ? NSViewMaxYMargin : NSViewMinYMargin);
+        restoreGlass.contentView.frame = restoreGlass.bounds;
+        if (restoreGlass.hidden) animate(restoreGlass.layer,@"opacity",@0,@1,duration);
+    }
+    restoreGlass.hidden = !zoom;
     for (NSButton *button in tools.allValues)
         button.hidden = YES;
     NSView *navigation = capsule(0, 84, browser && !compact ? 108 : 36);

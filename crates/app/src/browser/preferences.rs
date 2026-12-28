@@ -81,6 +81,9 @@ fn commands() -> Vec<Command> {
                 ("Choose Pane Type", 69, "⌃⌘P"),
                 ("Split Right", 13, "⌘D"),
                 ("Split Down", 14, "⇧⌘D"),
+                ("Zoom In", 77, "⌘="),
+                ("Zoom Out", 78, "⌘-"),
+                ("Actual Size", 79, "⌘0"),
                 ("Zoom Pane", 16, "⇧⌘Return"),
                 ("Close Pane", 15, "⌘W"),
                 ("Restore Closed Pane", 17, "⇧⌘T"),
@@ -550,6 +553,9 @@ mod tests {
         keys.complete(&commands()).unwrap();
         assert!(keys.browser["New Browser Pane"].is_empty());
         assert_eq!(keys.inspector["New Browser Pane"], ["⌃⌘B"]);
+        assert_eq!(keys.browser["Zoom In"], ["⌘="]);
+        assert_eq!(keys.browser["Zoom Out"], ["⌘-"]);
+        assert_eq!(keys.browser["Actual Size"], ["⌘0"]);
         assert_eq!(keys.browser["Choose Pane Type"], ["⌃⌘P"]);
     }
     #[test]

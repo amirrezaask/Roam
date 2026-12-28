@@ -618,7 +618,7 @@ static PlySettings *prefs;
         @[ @"Cursor", @"cursorColor", @"color" ], @[ @"Selection", @"selection", @"color" ],
         @[ @"Background opacity (%)", @"opacity", @20, @100 ],
         @[ @"Shell and history" ],
-        @[ @"Shell", @"shell", @[ @"/bin/zsh", @"/bin/bash", @"/bin/sh", @"/opt/homebrew/bin/fish" ] ],
+        @[ @"Shell", @"shell", terminalShellChoices() ],
         @[ @"Startup command", @"startup", @"text" ],
         @[ @"Scrollback (MiB)", @"scrollback", @[ @"10", @"25", @"50", @"100", @"250", @"512", @"1024" ] ],
         @[ @"Environment variables", @"environment", @"environment" ],

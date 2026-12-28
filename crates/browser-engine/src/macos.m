@@ -4,21 +4,39 @@
 #import <QuartzCore/QuartzCore.h>
 
 static void emit(int code, float x, float y);
+static NSView *root(void);
+static NSGlassEffectView *restoreGlass;
+static BOOL paneZoom, multiplePanes, canDetach;
+static int activePane;
+static void paneItem(NSMenu *menu, int pane, int code, NSString *title, NSString *icon);
+static void appendPaneActions(NSMenu *menu, int pane);
+@interface PlySplitMenu : NSMenu
+@property NSPoint anchor;
+@end
+@implementation PlySplitMenu
+@end
 @interface PlyApplication : NSApplication
 @property(nonatomic, getter=isHandlingSendEvent) BOOL handlingSendEvent;
 @end
 
 static BOOL pumping;
 @implementation PlyApplication
-- (void)showPaneMenu:(NSMenu *)menu {
+- (void)showPaneMenu:(PlySplitMenu *)menu {
     if (getenv("PLY_CHECK_M9") && getenv("PLY_CHECK_URL"))
         [menu performSelector:@selector(cancelTracking) withObject:nil afterDelay:0.06
                       inModes:@[NSEventTrackingRunLoopMode]];
-    if (![menu popUpMenuPositioningItem:nil atLocation:NSEvent.mouseLocation inView:nil])
+    NSView *view = root();
+    NSPoint anchor = menu.anchor;
+    anchor.x -= menu.size.width / 2;
+    anchor.y = view.isFlipped ? anchor.y : view.bounds.size.height - anchor.y;
+    if (![menu popUpMenuPositioningItem:nil atLocation:anchor inView:view])
         emit(73, 0, 0);
 }
 - (void)showSidebarMenu:(NSMenu *)menu {
     [menu popUpMenuPositioningItem:nil atLocation:NSEvent.mouseLocation inView:nil];
+}
+- (void)paneAction:(NSMenuItem *)item {
+    emit(132, [item.representedObject intValue], item.tag);
 }
 - (void)sidebarAction:(NSMenuItem *)item {
     emit((int)item.tag, 0, 0);
@@ -1026,6 +1044,13 @@ void ply_monitor(void) {
               emit(95, 0, 0);
           return event;
       }
+      if (event.type == NSEventTypeKeyDown && [event.window.delegate isKindOfClass:PlyTile.class]) {
+          NSNumber *zoom = shortcuts[@"browser"][chord(event)];
+          if (zoom.intValue >= 77 && zoom.intValue <= 79) {
+              emit(132, ((PlyTile *)event.window.delegate).pane, zoom.intValue);
+              return nil;
+          }
+      }
       if (event.window.parentWindow == view.window && event.window.parentWindow) {
           if (event.type == NSEventTypeLeftMouseDown) {
               for (PlyTile *tile in canvas.subviews)
@@ -1093,12 +1118,32 @@ void ply_monitor(void) {
           }
           if (event.type == NSEventTypeRightMouseDown ||
               (event.type == NSEventTypeLeftMouseDown && mods == NSEventModifierFlagControl)) {
-              if (!inRail)
+              if (!inRail) {
+                  if (y < 52) return event;
+                  NSView *hit = [view hitTest:[view.superview convertPoint:event.locationInWindow fromView:nil]];
+                  // Chromium supplies its own link, edit and selection menu.
+                  // A blank workspace or a tile header has no content responder.
+                  if ([hit isKindOfClass:PlyTile.class] || hit == canvas || hit == view) {
+                      PlyTile *tile = [hit isKindOfClass:PlyTile.class] ? (PlyTile *)hit : nil;
+                      NSView *body = tile.subviews.firstObject;
+                      BOOL terminal = [body isKindOfClass:PlyTerminal.class];
+                      BOOL web = !tile.inspector && !terminal && ![body isKindOfClass:PlyMetalTest.class];
+                      NSMenu *menu = headerMenu(tile ? tile.pane : activePane, web, terminal);
+                      [NSMenu popUpContextMenu:menu withEvent:event forView:view];
+                      return nil;
+                  }
+                  if ([hit isKindOfClass:PlyTerminal.class] && event.type == NSEventTypeLeftMouseDown) {
+                      [(PlyTerminal *)hit rightMouseDown:event];
+                      return nil;
+                  }
                   return event;
+              }
               emit(88, p.x, y);
               return nil;
           }
           if (event.type == NSEventTypeLeftMouseDown) {
+              if (!restoreGlass.hidden && restoreGlass &&
+                  NSPointInRect(p, restoreGlass.frame)) return event;
               if ([[view hitTest:[view.superview convertPoint:event.locationInWindow fromView:nil]]
                               isKindOfClass:PlyTabClose.class])
                   return event;
@@ -1214,6 +1259,15 @@ bool ply_check_tab_close(void) {
         [button setRowHovered:NO];
     }
     return selected == 1;
+}
+bool ply_check_restore(void) {
+    NSView *shell = root();
+    [shell layoutSubtreeIfNeeded];
+    NSButton *button = restoreGlass.contentView.subviews.firstObject;
+    if (!button || restoreGlass.hidden || button.tag != 16 || tools[@16].hidden) return false;
+    NSPoint center = [button convertPoint:NSMakePoint(NSMidX(button.bounds),NSMidY(button.bounds))
+                                  toView:shell.superview];
+    return [shell hitTest:center] == button && [button.accessibilityLabel isEqual:@"Unzoom Pane"];
 }
 bool ply_check_hover(void) {
     PlyToolButton *download = (PlyToolButton *)tools[@61];

@@ -238,9 +238,15 @@ static ghostty_input_mods_e terminalMods(NSEvent *e) {
 - (void)setFrameSize:(NSSize)size {
     [super setFrameSize:size];
     [self resizeTerminal];
-    CGFloat w = MIN(246,MAX(1,size.width-20));
-    _search.frame = NSMakeRect(size.width-w-10,10,w,26);
+    [self layoutFind];
     _escapeButton.frame = NSMakeRect(8,8,180,28);
+}
+- (void)layoutFind {
+    if (!_search) return;
+    CGFloat inset = paneZoom && self.window == root().window ? 56 : 10;
+    CGFloat right = MAX(11, NSWidth(self.bounds) - inset);
+    CGFloat width = MIN(246, right - 10);
+    _search.frame = NSMakeRect(right-width, 10, width, 26);
 }
 - (void)updateTrackingAreas {
     [super updateTrackingAreas];
@@ -279,7 +285,24 @@ static ghostty_input_mods_e terminalMods(NSEvent *e) {
     [self mouseMoved:e];
     if (_surface && ghostty_surface_mouse_captured(_surface))
         ghostty_surface_mouse_button(_surface,GHOSTTY_MOUSE_PRESS,GHOSTTY_MOUSE_RIGHT,terminalMods(e));
-    else [self showDirectory];
+    else {
+        NSMenu *menu = [NSMenu new];
+        menu.autoenablesItems = NO;
+        SEL actions[] = {@selector(copy:), @selector(paste:), @selector(selectAll:)};
+        for (NSString *label in @[@"Copy",@"Paste",@"Select All"]) {
+            SEL action = actions[menu.numberOfItems];
+            NSMenuItem *item = [menu addItemWithTitle:label action:action keyEquivalent:@""];
+            item.target = self;
+            if (action == @selector(copy:)) item.enabled = _surface && ghostty_surface_has_selection(_surface);
+        }
+        [menu addItem:NSMenuItem.separatorItem];
+        paneItem(menu,_pane,111,@"Find in Terminal…",@"magnifyingglass");
+        paneItem(menu,_pane,112,@"Clear Terminal",@"eraser");
+        NSMenuItem *shell = [menu addItemWithTitle:@"Shell" action:nil keyEquivalent:@""];
+        shell.submenu = [self directoryMenu];
+        appendPaneActions(menu,_pane);
+        [NSMenu popUpContextMenu:menu withEvent:e forView:self];
+    }
 }
 - (void)rightMouseUp:(NSEvent *)e {
     if (_surface && ghostty_surface_mouse_captured(_surface))
@@ -427,7 +450,7 @@ static ghostty_input_mods_e terminalMods(NSEvent *e) {
         _search.placeholderString = @"Find in Terminal";
         [_search setAccessibilityLabel:@"Find in Terminal"];
         [self addSubview:_search];
-        [self setFrameSize:self.frame.size];
+        [self layoutFind];
     }
     _search.hidden = NO;
     _search.stringValue = text;
@@ -461,7 +484,7 @@ static ghostty_input_mods_e terminalMods(NSEvent *e) {
     ghostty_surface_free_text(_surface,&result);
     return s ?: @"";
 }
-- (void)showDirectory {
+- (NSMenu *)directoryMenu {
     NSMenu *menu = [NSMenu new];
     for (NSString *label in @[_directory,@"Show in Finder",@"Copy Path",@"Previous Prompt",@"Select Last Output",@"Copy Last Command",@"Toggle Passthrough"]) {
         NSMenuItem *item = [menu addItemWithTitle:label action:menu.numberOfItems ? @selector(directoryAction:):NULL keyEquivalent:@""];
@@ -478,7 +501,10 @@ static ghostty_input_mods_e terminalMods(NSEvent *e) {
             [menu addItemWithTitle:status action:nil keyEquivalent:@""];
         }
     }
-    [menu popUpMenuPositioningItem:nil atLocation:NSEvent.mouseLocation inView:nil];
+    return menu;
+}
+- (void)showDirectory {
+    [[self directoryMenu] popUpMenuPositioningItem:nil atLocation:NSEvent.mouseLocation inView:nil];
 }
 - (void)directoryAction:(NSMenuItem *)item {
     switch (item.tag) {
@@ -591,6 +617,8 @@ const char *ply_terminal_value(void *p,int code) {
         NSLog(@"M10 presentation %llu size %d,%d frame %@ focus %@ layer %@",t.presented,size.width_px,size.height_px,NSStringFromRect(t.frame),t.window.firstResponder.class,t.layer.class);
         return (t.presented && fits && t.window.firstResponder==t && checkTerminalScroll(t)) ? "ready" : "pending";
     }
+    if (checkingTerminal() && code==9)
+        return @(ghostty_surface_size(t.surface).cell_height_px).stringValue.UTF8String;
     if (checkingTerminal() && code==5) return [terminalBoard() stringForType:NSPasteboardTypeString].UTF8String;
     if (checkingTerminal() && code==6) return t.matches>0 ? "found":"missing";
     if (checkingTerminal() && code==7) return t.lastCommand.UTF8String;
@@ -632,6 +660,9 @@ void ply_terminal_action(void *p,int code,const char *query) {
             [root().window endSheet:root().window.attachedSheet returnCode:NSAlertFirstButtonReturn];
     }
     switch(code){
+        case 77: [t run:@"increase_font_size:1"]; break;
+        case 78: [t run:@"decrease_font_size:1"]; break;
+        case 79: [t run:@"reset_font_size"]; break;
         case 111: [t findText:[NSString stringWithUTF8String:query]]; break;
         case 112: [t run:@"clear_screen"]; break;
         case 113: [t performSelector:@selector(showDirectory) withObject:nil afterDelay:0]; break;

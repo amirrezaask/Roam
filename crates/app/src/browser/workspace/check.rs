@@ -38,6 +38,7 @@ impl Check {
         eprintln!("M10 step {} busy={}", self.step, s.engine.job_running(id));
         match self.step {
             0 => {
+                s.engine.check_page_zoom(s.ws.id());
                 s.input(
                     Input {
                         code: 110,
@@ -63,11 +64,27 @@ impl Check {
             2 => {
                 assert!(output().contains("PlyReady"));
                 assert_eq!(s.engine.terminal_value(id, 3), "/private/tmp");
-                s.command(16, tx);
+                self.count = s.engine.terminal_value(id, 9).parse().unwrap();
+                s.command(77, tx);
+                assert!(!s.zoomed());
+                s.ws.tab_mut().focus(0);
+                s.input(
+                    Input {
+                        code: 132,
+                        x: id as f32,
+                        y: 16.,
+                    },
+                    tx,
+                );
+                assert_eq!(s.ws.id(), id);
+                assert!(s.zoomed());
                 s.engine
                     .terminal_action(id, 200, "sleep 3 && printf 'Ply%s\n' Done");
             }
             3 => {
+                s.engine.check_restore();
+                assert!(s.engine.terminal_value(id, 9).parse::<u32>().unwrap() > self.count);
+                s.command(78, tx);
                 assert!(s.engine.job_running(id));
                 s.command(15, tx);
                 s.engine.terminal_action(id, 201, "");
@@ -75,7 +92,10 @@ impl Check {
                 s.command(16, tx);
                 s.command(33, tx);
             }
-            4 => s.command(26, tx),
+            4 => {
+                assert_eq!(s.engine.terminal_value(id, 9), self.count.to_string());
+                s.command(26, tx);
+            }
             5 => s.command(24, tx),
             6 => {
                 s.input(
