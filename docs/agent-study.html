@@ -12,17 +12,17 @@ button,select,textarea{color:inherit;font:inherit;border:none;background:none}bu
 select{max-width:145px}small,summary,.foot,nav,.quiet{color:var(--muted);font-size:12px}summary{padding:6px 0}
 #chat{overflow:auto;flex:1;min-height:0;scrollbar-width:thin}article,footer{width:min(100% - 34px,690px);margin:auto}article{padding:24px 0 16px}
 .bubble{margin:0 0 20px auto;background:var(--wash);padding:10px 15px;border-radius:17px;width:fit-content;max-width:84%;white-space:pre-wrap;overflow-wrap:anywhere}
-pre{font:12px/1.65 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;background:var(--wash);padding:12px;border-radius:10px}
-.diff{border:1px solid var(--line);border-radius:12px;padding:4px 12px}.diff summary{color:var(--ink)}.diff span{float:right;color:light-dark(#18713e,#63d793)}.diff i{color:light-dark(#c23838,#f48484);font-style:normal}
-footer{padding-top:8px;padding-bottom:12px;gap:6px;position:relative}.card{border:1px solid var(--line);box-shadow:0 3px 14px #0001;background:var(--wash);padding:9px;border-radius:18px}.card:focus-within{border-color:var(--blue)}
+pre{font:12px/1.65 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;margin:5px 0 8px;padding:2px 0 2px 11px;border-left:2px solid var(--line)}
+.diff{border-block:1px solid var(--line);padding:4px 0}.diff summary{color:var(--ink)}.diff span{float:right;color:light-dark(#18713e,#63d793)}.diff i{color:light-dark(#c23838,#f48484);font-style:normal}
+footer{padding-top:8px;padding-bottom:12px;gap:6px;position:relative}.composer{border-top:1px solid var(--line);padding:9px 0 0}.composer:focus-within{border-color:var(--blue)}
 textarea{display:block;resize:none;width:100%;height:64px;max-height:20vh;outline:none;padding:5px 6px;font-size:15px}
 .row{flex-wrap:wrap}.push{margin-left:auto}#go{background:var(--ink);color:var(--paper);border-radius:18px;font-size:15px;min-width:32px}
 #go:disabled{opacity:.38;cursor:default}.foot{justify-content:space-between;flex-wrap:wrap}.foot select{padding:2px 0}
-#activity{padding:12px 0;color:var(--muted);font-size:13px}.notice{border:1px solid var(--line);border-radius:14px;padding:10px 13px;background:var(--paper)}
+#activity{padding:12px 0;color:var(--muted);font-size:13px}.notice{border-top:1px solid var(--line);padding:10px 6px 2px}
 footer{max-height:70%;overflow:auto}#jump{position:sticky;top:0;align-self:center;z-index:1}#queue{max-height:95px;overflow:auto;flex-shrink:0}#queue:empty,[hidden]{display:none!important}.queued{display:flex;align-items:center;gap:6px;font-size:13px;overflow-wrap:anywhere}.queued span{flex:1;max-height:58px;overflow:auto}
 #jump{background:var(--paper);box-shadow:0 2px 12px #0002;color:var(--blue)}
 #context button{background:var(--paper);margin:2px}#state{color:var(--blue);font-size:12px}
-@container(max-width:480px){article,footer{width:calc(100% - 20px)}.row{gap:2px}.row select{max-width:72px;padding:4px 1px}.card .row button{padding:4px}.card .row{flex-wrap:nowrap}#go{font-size:12px;padding:5px 7px}header{padding:7px 10px}.wide{display:none}.bubble{max-width:92%}textarea{height:54px}.card{padding:6px}}
+@container(max-width:480px){article,footer{width:calc(100% - 20px)}.row{gap:2px}.row select{max-width:72px;padding:4px 1px}.composer .row button{padding:4px}.composer .row{flex-wrap:nowrap}#go{font-size:12px;padding:5px 7px}header{padding:7px 10px}.wide{display:none}.bubble{max-width:92%}textarea{height:54px}.composer{padding:6px 0 0}}
 @media(max-width:540px){body{padding:6px;gap:6px}nav strong{display:none}nav{justify-content:center;gap:1px}nav button{padding:4px}}
 @media(prefers-reduced-motion:reduce){main{transition:none}}
 </style>
@@ -45,7 +45,7 @@ Ran     cargo test -p ply address</pre></details>
 <button id="jump" hidden>↓ Latest</button>
 <div id="approval" class="notice" hidden><b>Allow this command?</b><pre>cargo test -p ply</pre><div class="row"><small>~/dev/ply</small><button class="push" id="deny">Decline</button><button id="allow">Allow once</button></div></div>
 <div id="queue"></div>
-<div class="card">
+<div class="composer">
 <div id="context"></div>
 <textarea aria-label="Message Codex" placeholder="Ask Codex…   @ files, $ skills, / commands"></textarea>
 <div class="row">
