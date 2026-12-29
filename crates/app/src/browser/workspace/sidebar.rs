@@ -103,7 +103,6 @@ enum Row {
     Tab(Id),
     Group(Id),
     Heading(&'static str),
-    New,
     Add,
     Options,
     Picker,
@@ -228,7 +227,7 @@ impl Sidebar {
     }
 }
 
-const FOOT: f32 = 50.;
+const RAIL_PADDING: f32 = 6.;
 impl Workspace {
     pub(super) fn snapshot(&self) -> Closed {
         let t = &self.tabs[self.active];
@@ -345,7 +344,7 @@ impl Workspace {
         rows
     }
     fn capacity(&self) -> usize {
-        ((self.area.get().h - FOOT - 6.) / self.prefs.row())
+        ((self.area.get().h - 2. * RAIL_PADDING) / self.prefs.row())
             .floor()
             .max(1.) as usize
     }
@@ -356,7 +355,7 @@ impl Workspace {
             .map_or(&self.tabs[self.active], |i| &self.tabs[i])
     }
     fn row_y(&self, i: usize) -> f32 {
-        self.area.get().y + 6. + i as f32 * self.prefs.row()
+        self.area.get().y + RAIL_PADDING + i as f32 * self.prefs.row()
     }
     fn reveal(&self) {
         let t = self.displayed();
@@ -380,13 +379,6 @@ impl Workspace {
             return None;
         }
         let left = if self.side.right() { a.w } else { 0. };
-        if y >= a.y + a.h - FOOT {
-            return Some(if x - left > self.rail_width() - 46. {
-                Row::Options
-            } else {
-                Row::New
-            });
-        }
         if y < self.row_y(0) {
             return None;
         }
@@ -458,7 +450,7 @@ impl Workspace {
         let active = self.tabs[self.active].key;
         match (src, dst) {
             (Row::Tab(k), Row::Group(g)) => self.assign(k, Some(g)),
-            (Row::Tab(k), Row::Heading("Tabs") | Row::New) => self.assign(k, None),
+            (Row::Tab(k), Row::Heading("Tabs")) => self.assign(k, None),
             (Row::Tab(k), Row::Tab(to)) if k != to => {
                 let (Some(i), Some(j)) = (self.index(k), self.index(to)) else {
                     return;
@@ -848,17 +840,28 @@ mod tests {
         }
     }
     #[test]
+    fn tabs_can_use_the_former_footer() {
+        let ws = workspace();
+        ws.area.set(Rect {
+            h: 124.,
+            ..ws.area.get()
+        });
+        assert_eq!(ws.capacity(), 3);
+        assert_eq!(ws.hit_row(44., 151.), Some(Row::Tab(2)));
+        assert_eq!(ws.hit_row(44., 175.), None);
+    }
+    #[test]
     fn right_rail_and_left_rail_hit_same_rows() {
         let mut ws = workspace();
         assert_eq!(ws.hit_row(44., 78.), Some(Row::Tab(0)));
-        assert_eq!(ws.hit_row(220., 750.), Some(Row::Options));
+        assert_eq!(ws.hit_row(220., 750.), None);
         ws.side.library.right = true;
         ws.area.set(Rect {
             x: 0.,
             ..ws.area.get()
         });
         assert_eq!(ws.hit_row(976., 78.), Some(Row::Tab(0)));
-        assert_eq!(ws.hit_row(1152., 750.), Some(Row::Options));
+        assert_eq!(ws.hit_row(1152., 750.), None);
         assert_eq!(ws.hit_row(44., 78.), None);
     }
     #[test]

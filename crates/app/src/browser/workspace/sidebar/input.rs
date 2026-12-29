@@ -148,19 +148,17 @@ impl Window {
         }
         self.ws.side.delta = 0.;
         self.ws.side.drag = None;
-        let row = hit?;
         if code == 88 {
-            self.show_menu(if matches!(row, Row::Group(_) | Row::Tab(_)) {
-                row
-            } else {
-                Row::Options
+            // AppKit only sends this event for a context click inside the rail.
+            self.show_menu(match hit {
+                Some(row @ (Row::Group(_) | Row::Tab(_))) => row,
+                _ => Row::Options,
             });
             return Some(true);
         }
+        let row = hit?;
         match row {
-            Row::Options => self.show_menu(row),
             Row::Add => self.sidebar_command(34, tx),
-            Row::New => self.sidebar_command(33, tx),
             Row::Tab(k) => {
                 self.activate(self.ws.index(k).unwrap(), tx);
                 if code == 82 {

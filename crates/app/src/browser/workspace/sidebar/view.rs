@@ -13,7 +13,6 @@ glyph!(
 );
 glyph!(ADD, "M3 10H17M10 3V17");
 glyph!(EXPAND, "M5 8L10 13L15 8");
-glyph!(DOTS, "M3 10h1M9.5 10h1M16 10h1");
 glyph!(PIN, "M7 3H13L12 8L16 12H4L8 8ZM10 12V18");
 glyph!(HEART, "M10 17L3 10C-1 4 6 0 10 6C14 0 21 4 17 10Z");
 pub(super) const ICONS: [&rune::Icon; 4] = [&FOLDER, &STAR, &HEART, &TOOLS];
@@ -40,17 +39,10 @@ impl Workspace {
             {
                 return false;
             }
-            match key {
-                "rail-new" => s.command(33, tx),
-                "rail-options" => s.show_menu(Row::Options),
-                _ => {
-                    let Some(k) = key.strip_prefix("rail-tab-").and_then(|id| id.parse().ok())
-                    else {
-                        return false;
-                    };
-                    s.tab_action(96, k, tx);
-                }
-            }
+            let Some(k) = key.strip_prefix("rail-tab-").and_then(|id| id.parse().ok()) else {
+                return false;
+            };
+            s.tab_action(96, k, tx);
             true
         });
         root = root.child(
@@ -256,7 +248,7 @@ impl Workspace {
                 );
             }
             if self.side.drag.is_some_and(|(source, _)| source == r) && self.side.delta != 0. {
-                let top = (y + self.side.delta).clamp(self.area.get().y, h - FOOT - height);
+                let top = (y + self.side.delta).clamp(self.area.get().y, h - RAIL_PADDING - height);
                 lifted = Some(
                     item.absolute(x + 11., top)
                         .frame_motion(ease(0.))
@@ -272,40 +264,7 @@ impl Workspace {
         if let Some(row) = lifted {
             root = root.child(row);
         }
-        root.child(
-            frame("rail-new".into(), h - 42., width - 58., x + 8.)
-                .hover_fill(theme.control_off)
-                .label("New Tab")
-                .role("button")
-                .shortcut_hint(self.prefs.key(33).to_owned())
-                .a11y_actions(&[rune::a11y::Action::Click])
-                .child(
-                    rune::icon(&ADD, 17.)
-                        .absolute(9., 8.)
-                        .color(theme.text_secondary),
-                )
-                .child(
-                    text("New Tab")
-                        .absolute(34., 8.)
-                        .font(rune::TextStyle::new(13., 500.))
-                        .color(theme.text),
-                )
-                .child(
-                    text(self.prefs.key(33).to_owned())
-                        .absolute(width - 94., 9.)
-                        .font(rune::TextStyle::new(12., 400.))
-                        .color(theme.text_secondary),
-                ),
-        )
-        .child(
-            frame("rail-options".into(), h - 42., 32., x + width - 40.)
-                .label("Sidebar options")
-                .role("button")
-                .a11y_actions(&[rune::a11y::Action::Click])
-                .hover_fill(theme.control_off)
-                .center()
-                .child(rune::icon(&DOTS, 19.).color(theme.text_secondary)),
-        )
+        root
     }
 }
 
