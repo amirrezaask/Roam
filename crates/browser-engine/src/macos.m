@@ -916,7 +916,7 @@ void ply_address_show(const uint8_t *bytes, size_t n, bool anchored) {
         panel.layer.shadowOpacity = 0.18;
         panel.layer.shadowRadius = 14;
         location.alphaValue = 0;
-        location.accessibilityElement = NO;
+        location.accessibilityHidden = YES;
     }
     address = overlay;
     editingAddress = YES;
@@ -1037,7 +1037,7 @@ void ply_address_hide(void) {
     if (!address)
         return;
     location.alphaValue = 1;
-    location.accessibilityElement = YES;
+    location.accessibilityHidden = NO;
     [address removeFromSuperview];
     address = nil;
     editingAddress = NO;
@@ -1172,6 +1172,7 @@ void ply_monitor(void) {
     NSEventMask mask = NSEventMaskFlagsChanged | NSEventMaskMouseMoved | NSEventMaskScrollWheel |
                        NSEventMaskRightMouseDown | NSEventMaskKeyDown | NSEventMaskLeftMouseDown |
                        NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp;
+    __block __weak PlyTabClose *pressedClose;
     NSEvent * (^handler)(NSEvent *) = ^NSEvent *(NSEvent *event) {
       NSView *view = shell;
       if (event.type == NSEventTypeKeyDown && [event.window.firstResponder isKindOfClass:PlyTerminal.class]) {
@@ -1230,10 +1231,33 @@ void ply_monitor(void) {
           ply_open_settings();
           return nil;
       }
+      if (pressedClose && (event.type == NSEventTypeLeftMouseDragged ||
+                           event.type == NSEventTypeLeftMouseUp)) {
+          PlyTabClose *button = pressedClose;
+          BOOL inside = button.window == event.window && NSPointInRect(
+              [button convertPoint:event.locationInWindow fromView:nil], button.bounds);
+          [button highlight:inside && event.type == NSEventTypeLeftMouseDragged];
+          if (event.type == NSEventTypeLeftMouseUp) {
+              pressedClose = nil;
+              if (inside && closers[@(button.tag)] == button)
+                  [button sendAction:button.action to:button.target];
+          }
+          return nil;
+      }
+      if (event.type == NSEventTypeLeftMouseDown || (event.type == NSEventTypeKeyDown && event.keyCode == 53)) {
+          [pressedClose highlight:NO];
+          pressedClose = nil;
+      }
       if (event.type == NSEventTypeLeftMouseDown && !(mods & NSEventModifierFlagControl) &&
           (!address || address.anchored) && event.window == view.window) {
-          PlyTabClose *close = closeAtPoint(event.locationInWindow);
-          if (close && !close.selectedTab) return event;
+          PlyTabClose *button = closeAtPoint(event.locationInWindow);
+          if (button && !button.selectedTab) {
+              // NSWindow may have cached the row before the tracking-area enter.
+              // Capture by identity so dragging out or removing the tab cancels.
+              pressedClose = button;
+              [button highlight:YES];
+              return nil;
+          }
       }
       if (address.anchored && (event.type == NSEventTypeLeftMouseDown ||
                                event.type == NSEventTypeRightMouseDown)) {

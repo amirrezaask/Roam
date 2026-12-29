@@ -341,7 +341,7 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
         else
             tool(context, 4, @"arrow.clockwise", @"Reload", contextWidth-34, !empty);
         location.alphaValue = address.anchored ? 0 : 1;
-        location.accessibilityElement = !address.anchored;
+        location.accessibilityHidden = address.anchored;
         if (address.anchored) address.needsLayout = YES;
     } else if ([m[@"metal"] boolValue]) {
         tool(context, 74, @"eraser", @"Clear Test Text", 2, YES);
