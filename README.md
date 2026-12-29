@@ -1,97 +1,54 @@
 # Ply
 
-Ply is a keyboard-first browser for Apple Silicon Macs running macOS 26 or later. Each tab owns a window-filling layout of columns with vertically stacked panes.
+Ply is a keyboard-first browser for Apple Silicon Macs. **Each tab is a workspace** where you can arrange Chromium pages, Ghostty terminals and Codex conversations side by side.
 
-## Design
+Keep a local preview open while you run tests below it and discuss a failure with Codex in the next column. Switch tabs to work on something else. When you come back, the preview, shell and conversation are still together.
 
-- [Product specification](docs/browser-spec.md)
-- [Technical architecture](docs/architecture.md)
-- [Implementation plan and acceptance checks](docs/implementation-plan.md)
-- [Interactive HTML study](docs/canvas.html) — open locally with `open docs/canvas.html`. The prototype uses offline sample pages.
+[Watch the 16-second demo (MP4)](docs/demo.mp4) · [Run Ply](#run-ply) · [Developer guide](docs/development.md)
 
-## Run the browser
+[![Ply showing two independently scrolled views of the Rust homepage beside a Codex Agent pane](docs/screenshots/workspace.png)](docs/demo.mp4)
 
-Use an Apple Silicon Mac with macOS 26+, Rust, Xcode command line tools and CMake. The first build fetches the pinned Rune revision, CEF SDK and GhosttyKit. Run `scripts/ghostty && scripts/cef-sdk` before using Cargo directly on a clean checkout. Run from the repository root.
+## Try it in one tab
+
+1. Open a long page and press **⌥⌘D** to open the same URL beside it. Scroll the second pane while keeping your place in the first.
+2. Press **⇧⌘Return** to give the focused pane the whole tab. Press it again to restore the layout.
+3. Press **⌃⌘A** to open an Agent beside the page. Choose a working folder in the composer before sending your first message. Ply uses your [local Codex installation](docs/m11.md#connect-codex).
+
+To choose what goes where, press **⌘D** to split right or **⇧⌘D** to stack a pane below. Click Browser, Terminal or Agent in the dial. Drag a divider to resize the panes.
+
+![Ply’s split chooser with Browser, Terminal and Agent options to the right of a web page](docs/screenshots/split.png)
+
+## Everyday shortcuts
+
+| Action | Shortcut |
+| --- | --- |
+| Open a tab or edit the current address | ⌘T or ⌘L |
+| Focus a neighboring pane | ⌥⌘ + arrow key |
+| Open a terminal alongside the focused pane | ⌃⌘T |
+| Open Chromium DevTools beside the page | ⌥⌘I |
+| Show the sidebar or list horizontal tabs | ⌘S |
+| Open the command palette | ⌘K |
+| Open settings and keyboard shortcuts | ⌘, |
+
+Choose vertical or horizontal tabs in **Settings → Appearance**. Both layouts hide the tab bar when only one tab is open. See [browser controls](docs/development.md#browser-controls) for bookmarks, history, private windows and site permissions.
+
+## Run Ply
+
+You'll need an Apple Silicon Mac running macOS 26 or later, Rust, Xcode Command Line Tools and CMake. From the repository root, run
 
 ```sh
 scripts/ply
-scripts/ply https://example.com
-scripts/check-m1              # Local redirect and scroll check, requires Python 3
-scripts/check-m2              # Four live panes, scrolling, state and layout checks
-scripts/check-m3              # Sidebar, tabs, palette and real link clicks
-scripts/check-m5              # Startup, local history and private isolation
-scripts/check-extensions      # Local Chrome extension and manager
-scripts/check-chromium-tabs  # Extension focus and form fill across splits
-scripts/check-web-links       # macOS URL delivery and original tab survival
-scripts/check-m6              # Filtering, cookies, site exceptions and startup traffic
-scripts/check-m7              # Git commits, startup pull and data boundaries
-scripts/check-m9              # Mixed native panes and Chromium
-scripts/check-m10             # Embedded Ghostty, shell lifecycle and input
 ```
 
-### Video playback
+The first build fetches Rune, the Chromium Embedded Framework SDK and GhosttyKit. To open a specific page, run `scripts/ply https://rust-lang.org`.
 
-Development, release and DMG builds use [Anomaly’s CEF 158.0.7](https://github.com/anomalyco/cef-builds/releases/tag/158.0.7%2Bg8900448%2Bchromium-158.0.8127.108) for H.264 and AAC playback. After a clean, the build downloads the Apple Silicon SDK from GitHub and verifies its pinned SHA-256 before extraction. A failed download or checksum stops the build. To prepare an offline build, pass the matching archive to `scripts/cef-sdk --install-codecs ARCHIVE`.
+**Use test data only while Ply is in development.** Regular windows keep local history, bookmarks and download records. Website logins are temporary by default. In **Settings → Startup**, you can enable persistent logins and tab restoration separately. [Chrome extensions and Bitwarden](docs/extensions.md) require persistent logins and a restart.
 
-```sh
-scripts/ply --build-only
-scripts/check-media           # Local H.264/AAC playback, requires FFmpeg with libx264 and AAC
-PLY_TEST_APP=/Volumes/Ply/Ply.app scripts/check-media  # With the DMG mounted
-```
+## Explore the project
 
-Set `CEF_PATH` to override the SDK explicitly. For Cargo with a custom target directory, use `CEF_PATH="$(scripts/cef-sdk)" cargo build` after preparing GhosttyKit. When updating CEF, keep the Cargo bindings, `.cargo/config.toml`, and the SDK version and checksum in `scripts/cef-sdk` in sync. Review the upstream release’s codec licensing notice before redistributing builds.
-
-### Browser controls
-
-Use ⌘T for a new tab with the address field focused. In Settings → Appearance choose vertical tabs (default) or horizontal tabs in a separate row below the toolbar. Both layouts hide the tab bar for a single tab, even with split panes. Opening a second tab restores the chosen layout. Both layouts show site favicons and distinct terminal and agent icons. ⌘S toggles the sidebar or lists all horizontal tabs. Right-click a tab to manage it. Right-click empty sidebar space for placement, hover reveal and Control-Tab previews. Related browser tabs group into topics automatically. Click a topic to collapse or expand it. Right-click it to ungroup or close its tabs. Settings → Appearance → Organize tabs also offers Show Related Tabs for suggestions and Never to disable grouping.
-
-With a browser pane focused, press ⌘L or click the toolbar address to edit the full URL or search Google. Paste a local file URL such as `file:///Users/me/Documents/report.html` to open it in the pane. Return opens it and Escape cancels editing. Use ⌘[ and ⌘] for history, ⌘R to reload and ⌥⌘I to toggle Chromium DevTools in an adjacent pane. After building, launch again with `open target/debug/Ply.app`.
-
-Use ⌘F to find text on the current page. Return or ⌘G advances to the next match. Hold Shift to go backward. Escape closes Find.
-
-Use ⌘B to bookmark a page, ⇧⌘B to search bookmarks, ⌘Y for history, ⇧⌘N for a private window and ⌘J for downloads. See [M5 local data](docs/m5.md).
-
-For [Chrome extensions and Bitwarden](docs/extensions.md), enable **Settings → Startup → Keep website logins between launches** and restart Ply. Use **Extensions → Chrome Web Store** to install or **Manage Extensions** to load an unpacked directory. Click the Bitwarden shield beside the address field to open its popup. Look under the puzzle piece for additional extensions. To autofill, focus the login page and choose **Fill** under **Autofill suggestions** in the [Bitwarden popup](docs/extensions.md#using-bitwarden-in-a-regular-pane).
-
-Use **Ply → Default Browser Settings…** to open Desktop & Dock and select the installed Ply app as your default browser. HTTP and HTTPS links from other apps open in new tabs in the regular window. A fresh launch can use its blank tab. Building Ply leaves your current default unchanged.
-
-In persistent profiles use **Ply → Website Permissions…** to review location and notification decisions. Screen sharing uses Chromium’s picker. See [permission checks](docs/m6.md#checking-website-permissions).
-
-Press ⌥⌘P to review blocked requests, change site protections or add filter lists. See [M6 privacy](docs/m6.md).
-
-Use ⌘K → Git Sync to connect a private repository, review local versions and restore settings. Automatic push starts off. See [M7 Git Sync](docs/m7.md).
-
-**Use test data only.** Normal windows retain history, saved groups, pins, favorites, bookmarks and finished download records. In Settings → Startup, opt into tab restoration or persistent logins independently. Website storage defaults to a disposable profile with mock Keychain. Persistent website storage uses macOS Keychain and may prompt after rebuilds.
-
-Use ⌃⌘T to open a [Ghostty terminal](docs/m10.md) alongside the current pane. Configure the shell in Settings → Terminal.
-
-Use ⌃⌘A to open an [Agent pane](docs/m11.md) with the installed Codex app-server. Choose a working folder in the composer or resume a conversation from History.
-
-Split right with ⌘D, stack below with ⇧⌘D or duplicate the current URL with ⌥⌘D. Click a pane or use ⌥⌘ with the arrow keys to focus it. Its tools appear in the toolbar. Drag dividers to change the proportions. Scrolling stays inside each pane. Press Escape to cancel a drag. Use ⌥⌘A to switch between normal, fast and disabled motion. Press ⇧⌘Return to maximize a pane. Use the same shortcut or the floating button at the top right to restore the layout.
-
-In the split chooser, press B for Browser, T for Terminal or A for Agent. Right-click a pane to split, move, zoom or close it. ⌘= and ⌘− adjust page zoom, terminal text size or conversation text size. ⌘0 resets the size.
-
-Press **⌘,** for [Settings and keyboard shortcuts](docs/m4.md). See [M3 sidebar and tabs](docs/m3.md), [M2 pane controls and measurements](docs/m2.md) and [M1 navigation](docs/m1.md).
-
-## Release build
-
-For daily permission testing, quit the previous release, then run `scripts/package --app-only` and `open target/dist/Ply.app`. This locally signed build has a separate macOS identity from the development app. Quit any other copy using the normal profile before switching so Ply can retain website logins. See [macOS permission checks](docs/m6.md#checking-website-permissions).
-
-Run `scripts/package` for a local Apple Silicon disk image. See the [release checklist](docs/m8.md) and [manual upgrade guide](docs/upgrade.md).
-
-In Settings → Startup you can suspend inactive tabs after 15 minutes. This is off by default. A crashed renderer can be restarted with ⌘R.
-
-## Run the M0 probe
-
-```sh
-scripts/m0                    # Build and launch the Rune-composited probe
-PLY_VIEW=native scripts/m0    # Compare native CEF child views
-scripts/check-m0              # Four automated launches, requires Python 3
-```
-
-The test window has two local, animated Chromium documents and a Rune waveform. Try Pair, Overview, Slide, Zoom and Palette. Click an input to try text entry. The palette is a visual overlap test. Close the window to end the run.
-
-See [M0 measurements](docs/m0.md) for the rendering comparison.
+- [Product specification](docs/browser-spec.md) and [interactive layout prototype](docs/canvas.html) — open the prototype locally with `open docs/canvas.html`.
+- [Technical architecture](docs/architecture.md) and [implementation plan](docs/implementation-plan.md)
+- [Builds, test scripts and packaging](docs/development.md) · [Release checklist](docs/m8.md)
 
 ## License
 
