@@ -4,7 +4,9 @@
 @property NSBezierPath *sector;
 @property NSPoint contentCenter;
 @property NSTrackingArea *tracking;
-@property BOOL hovered, compact;
+@property(nonatomic) BOOL hovered, compact;
+@property NSPoint lift;
+@property(nonatomic) CGFloat progress;
 @end
 
 @implementation PlyPaneButton
@@ -13,6 +15,7 @@
 - (void)placeAt:(NSPoint)center radius:(CGFloat)radius {
     CGFloat angle = self.tag == 1 ? -90 : self.tag == 138 ? 150 : 30;
     CGFloat dx = cos(angle * M_PI / 180), dy = sin(angle * M_PI / 180);
+    self.lift = NSMakePoint(4 * dx, 4 * dy);
     NSPoint tip = NSMakePoint(center.x + 3 * dx, center.y + 3 * dy);
     NSBezierPath *sector = [NSBezierPath bezierPath];
     [sector moveToPoint:tip];
@@ -47,18 +50,29 @@
     [self addTrackingArea:self.tracking];
     self.hovered = [self.sector containsPoint:[self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil]];
 }
-- (void)mouseMoved:(NSEvent *)event {
-    BOOL inside = [self.sector containsPoint:[self convertPoint:event.locationInWindow fromView:nil]];
-    if (inside != self.hovered) {
-        self.hovered = inside;
-        self.needsDisplay = YES;
-    }
+// Keep the hit path fixed while the artwork lifts away from the hub.
++ (id)defaultAnimationForKey:(NSString *)key {
+    if ([key isEqual:@"progress"]) return [CABasicAnimation animation];
+    return [super defaultAnimationForKey:key];
 }
-- (void)mouseEntered:(NSEvent *)event { [self mouseMoved:event]; }
-- (void)mouseExited:(NSEvent *)event {
-    self.hovered = NO;
+- (void)setProgress:(CGFloat)value {
+    _progress = value;
     self.needsDisplay = YES;
 }
+- (void)setHovered:(BOOL)inside {
+    if (_hovered == inside) return;
+    _hovered = inside;
+    [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
+        context.duration = NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion ? 0 : duration * .75;
+        context.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+        self.animator.progress = inside ? 1 : 0;
+    } completionHandler:nil];
+}
+- (void)mouseMoved:(NSEvent *)event {
+    self.hovered = [self.sector containsPoint:[self convertPoint:event.locationInWindow fromView:nil]];
+}
+- (void)mouseEntered:(NSEvent *)event { [self mouseMoved:event]; }
+- (void)mouseExited:(NSEvent *)event { self.hovered = NO; }
 - (void)drawFocusRingMask {
     if (self.sector) [self.sector fill];
     else [super drawFocusRingMask];
@@ -66,27 +80,31 @@
 
 - (void)drawRect:(NSRect)dirty {
     if (!self.sector) return [super drawRect:dirty];
-    BOOL active = self.hovered || self.highlighted;
+    CGFloat progress = self.highlighted ? 1 : self.progress;
+    CGFloat lift = self.highlighted ? 0 : self.progress;
+    NSAffineTransform *translation = [NSAffineTransform transform];
+    [translation translateXBy:self.lift.x * lift yBy:self.lift.y * lift];
+    [translation concat];
     NSColor *accent = NSColor.controlAccentColor;
     NSColor *base = [NSColor.controlBackgroundColor blendedColorWithFraction:.06 ofColor:NSColor.labelColor];
-    NSColor *fill = active ? [base blendedColorWithFraction:self.highlighted ? .26 : .12 ofColor:accent] : base;
+    NSColor *fill = [base blendedColorWithFraction:self.highlighted ? .26 : .12 * progress ofColor:accent];
     [NSGraphicsContext saveGraphicsState];
     NSShadow *shadow = [NSShadow new];
     shadow.shadowOffset = NSMakeSize(0, -2);
-    shadow.shadowBlurRadius = self.hovered ? 7 : 4;
+    shadow.shadowBlurRadius = 4 + 3 * lift;
     shadow.shadowColor = [NSColor.blackColor colorWithAlphaComponent:.15];
     [shadow set];
     [[fill colorWithAlphaComponent:.96] setFill];
     [self.sector fill];
     [NSGraphicsContext restoreGraphicsState];
-    [(active ? [accent colorWithAlphaComponent:.6] : NSColor.separatorColor) setStroke];
-    self.sector.lineWidth = active ? 1 : .5;
+    [[NSColor.separatorColor blendedColorWithFraction:progress ofColor:[accent colorWithAlphaComponent:.6]] setStroke];
+    self.sector.lineWidth = .5 + .5 * progress;
     [self.sector stroke];
 
     NSPoint p = self.contentCenter;
-    CGFloat size = self.compact ? 17 : 23;
+    CGFloat size = (self.compact ? 17 : 23) * (1 + .12 * lift);
     NSImage *icon = [self.image imageWithSymbolConfiguration:
-        [NSImageSymbolConfiguration configurationWithPaletteColors:@[active ? accent : NSColor.labelColor]]];
+        [NSImageSymbolConfiguration configurationWithPaletteColors:@[[NSColor.labelColor blendedColorWithFraction:progress ofColor:accent]]]];
     CGFloat scale = size / MAX(icon.size.width, icon.size.height);
     CGFloat w = icon.size.width * scale, h = icon.size.height * scale;
     [icon drawInRect:NSMakeRect(p.x-w/2, p.y-h/2-(self.compact ? 0 : 10), w, h)

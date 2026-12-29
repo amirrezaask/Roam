@@ -188,6 +188,7 @@ static void drawHover(NSPoint center, CGFloat diameter, BOOL pressed) {
                                                        diameter, diameter)] fill];
 }
 
+static CFTimeInterval duration;
 #include "pane_wheel.m"
 
 // The wrapper can change windows without removing CEF's own view from its parent.
@@ -389,7 +390,6 @@ static NSImage *symbol(NSString *name) {
 }
 @end
 static NSView *canvas;
-static CFTimeInterval duration;
 static CGFloat canvasShift;
 
 bool ply_reduce_motion(void) {
