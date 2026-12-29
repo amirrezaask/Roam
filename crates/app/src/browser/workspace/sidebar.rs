@@ -21,7 +21,7 @@ impl Favicon {
     pub(super) fn new(w: u32, h: u32, bytes: std::sync::Arc<[u8]>) -> Self {
         // Ignore transparent pixels and classify once when Chromium supplies the icon.
         let (mut weight, mut light) = (0_u64, 0_u64);
-        for pixel in bytes.chunks_exact(4) {
+        for pixel in bytes.as_chunks::<4>().0 {
             let alpha = u64::from(pixel[3]);
             weight += alpha;
             light +=
