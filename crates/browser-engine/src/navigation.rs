@@ -267,7 +267,7 @@ pub enum Placement {
     Tab,
 }
 
-fn site(url: &url::Url) -> Option<&str> {
+pub fn site(url: &url::Url) -> Option<&str> {
     let host = url.host_str()?;
     Some(psl::domain_str(host).unwrap_or(host))
 }

@@ -57,7 +57,32 @@ fn main() {
     println!("cargo:rerun-if-changed=src/permissions.m");
     println!("cargo:rerun-if-changed=src/shield.m");
     println!("cargo:rerun-if-changed=src/git.m");
+    println!("cargo:rerun-if-changed=src/topics.swift");
+    let object = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("topics.o");
+    let sdk = std::process::Command::new("xcrun")
+        .arg("--show-sdk-path")
+        .output()
+        .unwrap();
+    let sdk = std::str::from_utf8(&sdk.stdout).unwrap().trim();
+    println!("cargo:rustc-link-search=native={sdk}/usr/lib/swift");
+    assert!(
+        std::process::Command::new("swiftc")
+            .args([
+                "-parse-as-library",
+                "-O",
+                "-emit-object",
+                "-target",
+                "arm64-apple-macosx26.0",
+                "src/topics.swift",
+                "-o"
+            ])
+            .arg(&object)
+            .status()
+            .unwrap()
+            .success()
+    );
     cc::Build::new()
+        .object(object)
         .include(kit.join("Headers"))
         .file("src/macos.m")
         .flag("-fobjc-arc")

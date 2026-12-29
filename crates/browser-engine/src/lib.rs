@@ -12,7 +12,9 @@ mod extension_actions;
 mod extensions;
 pub use extensions::ExtensionPage;
 mod navigation;
+mod topics;
 use cef::{args::Args, library_loader::LibraryLoader, *};
+pub use navigation::site;
 pub use navigation::{Action, Input, Navigation, Placement, Tile};
 use std::{
     ffi::c_void,
@@ -22,6 +24,7 @@ use std::{
     },
     time::{Duration, Instant},
 };
+pub use topics::organize_tabs;
 
 unsafe extern "C" {
     fn ply_bootstrap();
