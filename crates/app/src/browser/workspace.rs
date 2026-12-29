@@ -325,6 +325,9 @@ impl Window {
                 now.saturating_duration_since(since) >= Duration::from_secs(900)
             };
             for id in tab.ids() {
+                if ws.side.pending.contains_key(&id) {
+                    continue;
+                }
                 let Some(nav) = ws.panes[&id].navigation() else {
                     continue;
                 };
@@ -352,7 +355,18 @@ impl Window {
     }
     fn select(&mut self, tx: &mut Tx) {
         self.ws.side.session_dirty = true;
-        self.materialize_restored(self.ws.id());
+        // A transfer can reveal a dormant sibling without focusing it.
+        if !self.ws.side.pending.is_empty() {
+            let pending: Vec<_> = self
+                .ws
+                .tab()
+                .ids()
+                .filter(|id| self.ws.side.pending.contains_key(id))
+                .collect();
+            for id in pending {
+                self.materialize_restored(id);
+            }
+        }
         self.lifecycle(Instant::now());
         let id = self.ws.id();
         self.nav = self.ws.panes[&id].navigation().cloned().unwrap_or_default();

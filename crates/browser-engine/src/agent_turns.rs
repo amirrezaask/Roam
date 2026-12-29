@@ -67,19 +67,6 @@ impl Turns {
     /// Apply a notification already routed to this thread. Unknown or malformed
     /// notifications leave the timeline unchanged.
     pub(crate) fn update(&mut self, method: &str, params: &Value) -> bool {
-        let changed = self.update_inner(method, params);
-        if changed {
-            let id = string(params, "turnId").or_else(|| string(&params["turn"], "id"));
-            if let Some(index) =
-                id.and_then(|id| self.turns.iter().position(|t| string(t, "id") == Some(id)))
-            {
-                self.changed.insert(index);
-            }
-        }
-        changed
-    }
-
-    fn update_inner(&mut self, method: &str, params: &Value) -> bool {
         match method {
             "turn/started" | "turn/completed" => self.update_turn(method, &params["turn"]),
             "item/started" | "item/completed" => self.update_item(method, params),
@@ -169,7 +156,7 @@ impl Turns {
         let index = self
             .turns
             .iter()
-            .position(|turn| string(turn, "id") == Some(id));
+            .rposition(|turn| string(turn, "id") == Some(id));
         let index = index.unwrap_or_else(|| {
             self.turns.push(json!({
                 "id": id, "clientTurnId": null, "rootTurnId": null,
@@ -178,6 +165,7 @@ impl Turns {
             }));
             self.turns.len() - 1
         });
+        self.changed.insert(index);
         &mut self.turns[index]
     }
 
@@ -339,6 +327,7 @@ impl Turns {
         let exists = self
             .turns
             .iter()
+            .rev()
             .find(|turn| string(turn, "id") == Some(turn_id))
             .and_then(|turn| item_position(turn, item_id))
             .is_some();
@@ -363,6 +352,7 @@ impl Turns {
             &mut self
                 .turns
                 .iter_mut()
+                .rev()
                 .find(|turn| string(turn, "id") == Some(turn_id))?["items"][index],
         )
     }

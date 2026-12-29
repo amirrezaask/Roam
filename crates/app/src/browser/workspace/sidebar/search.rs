@@ -48,6 +48,10 @@ impl Search {
             .join("\n")
     }
 
+    pub(super) fn is_current(&self, value: &str) -> bool {
+        value.trim() == self.query
+    }
+
     pub(super) fn take(&mut self, query: &str, selected: usize) -> Option<Choice> {
         if self.query != query.trim() || selected >= self.displayed.len() {
             return None;
@@ -149,29 +153,29 @@ impl Search {
 
 // SQLite's built-in lower() folds ASCII. Check cancellation while walking the time index,
 // including when no row matches.
-fn history_search(
+pub(super) fn history_search(
     db: &Connection,
     query: &str,
     cancelled: impl Fn() -> bool,
 ) -> rusqlite::Result<Vec<(String, String)>> {
-    let query = query.to_ascii_lowercase();
-    let mut stmt = db.prepare("SELECT title,url FROM visits ORDER BY visited_at DESC,id DESC")?;
-    let mut rows = stmt.query([])?;
+    // Project the match instead of filtering in WHERE so even a miss yields
+    // cancellation points without copying nonmatching strings into Rust.
+    let mut stmt = db.prepare(
+        "SELECT title,url,instr(lower(title || '   ·   ' || url),lower(?1)) > 0
+        FROM visits ORDER BY visited_at DESC,id DESC",
+    )?;
+    let mut rows = stmt.query([query])?;
     let mut matches: Vec<(String, String)> = Vec::new();
     while let Some(row) = rows.next()? {
         if cancelled() {
             break;
         }
-        let title = row.get_ref(0)?.as_str()?;
+        if !row.get::<_, bool>(2)? {
+            continue;
+        }
         let url = row.get_ref(1)?.as_str()?;
-        let found = title.to_ascii_lowercase().contains(&query)
-            || url.to_ascii_lowercase().contains(&query)
-            || (query.contains([' ', '·'])
-                && format!("{title}   ·   {url}")
-                    .to_ascii_lowercase()
-                    .contains(&query));
-        if found && !matches.iter().any(|(_, seen)| seen == url) {
-            matches.push((title.to_owned(), url.to_owned()));
+        if !matches.iter().any(|(_, seen)| seen == url) {
+            matches.push((row.get(0)?, url.to_owned()));
             if matches.len() == 7 {
                 break;
             }
@@ -183,6 +187,31 @@ fn history_search(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn private_bookmarks_and_stale_results() {
+        let mut library = super::super::bookmarks::Bookmarks::new();
+        library.pending = Some(("https://private.example/".into(), "Example".into()));
+        library.save("reading").unwrap();
+        let mut search = Search::default();
+        search.begin("*absent");
+        let source = Source::Bookmarks(library.location().unwrap());
+        search.request(source.clone(), "absent");
+        search.begin("*example");
+        search.request(source, "example");
+        let worker = search.worker.as_ref().unwrap();
+        let rows = loop {
+            let (generation, rows) = worker.results.recv_timeout(Duration::from_secs(3)).unwrap();
+            if generation == search.generation.load(Ordering::Relaxed) {
+                break rows;
+            }
+        };
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].1, "https://private.example/");
+        search.display(vec![(rows[0].0.clone(), Choice::Link(rows[0].1.clone()))]);
+        assert!(search.take("*absent", 0).is_none());
+        assert!(matches!(search.take("*example",0),Some(Choice::Link(url)) if url == rows[0].1));
+    }
 
     #[test]
     fn history_is_distinct_newest_first_and_cancellable() {

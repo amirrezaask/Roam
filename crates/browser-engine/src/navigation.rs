@@ -1140,12 +1140,7 @@ pub(super) fn undock(handle: *mut c_void) {
 // Use Chromium's document lifecycle so a suspended tab keeps its DOM and history.
 impl Engine {
     pub fn set_frozen(&self, id: usize, frozen: bool) -> bool {
-        let Some(host) = self
-            .pages
-            .iter()
-            .find(|p| p.id == id)
-            .and_then(|p| p.browser.host())
-        else {
+        let Some(host) = self.page(id).and_then(|p| p.browser.host()) else {
             return false;
         };
         let Some(mut params) = dictionary_value_create() else {

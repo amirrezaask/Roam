@@ -81,7 +81,7 @@ fn is_web(url: &str) -> bool {
     url.starts_with("https://") || url.starts_with("http://")
 }
 
-fn make_page(url: &str, title: String, latest: i64, count: i64) -> Page {
+fn make_page(url: &str, title: &str, latest: i64, count: i64) -> Page {
     let title = title.replace(['\n', '\r', '\t'], " ");
     let site = bare(url);
     let host = site
@@ -107,19 +107,25 @@ impl Index {
         }
         // Read the journal and the visit rows from the same SQLite snapshot.
         let tx = db.unchecked_transaction()?;
-        let (first, last): (Option<i64>, Option<i64>) =
-            tx.query_row("SELECT min(seq),max(seq) FROM visit_changes", [], |row| {
-                Ok((row.get(0)?, row.get(1)?))
-            })?;
+        let (first, last): (Option<i64>, Option<i64>) = tx.query_row(
+            "SELECT (SELECT min(seq) FROM visit_changes),(SELECT max(seq) FROM visit_changes)",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )?;
         let cursor = last.unwrap_or(0);
         let incremental = self.version.is_some()
             && cursor > self.cursor
-            && first.is_some_and(|first| first <= self.cursor.saturating_add(1));
+            && first.is_some_and(|first| first <= self.cursor.saturating_add(1))
+            && !tx.query_row(
+                "SELECT EXISTS(SELECT 1 FROM visit_changes WHERE seq > ?1 AND visit_id IS NULL)",
+                [self.cursor],
+                |row| row.get::<_, bool>(0),
+            )?;
         if incremental {
             let mut changes = Vec::new();
             {
                 let mut urls =
-                    tx.prepare("SELECT DISTINCT url FROM visit_changes WHERE seq > ?1")?;
+                    tx.prepare("SELECT DISTINCT url FROM visit_changes JOIN visits ON visits.id = visit_id WHERE seq > ?1")?;
                 let mut summary = tx.prepare(
                     "SELECT title,visited_at,(SELECT count(*) FROM visits WHERE url = ?1)
                      FROM visits WHERE url = ?1 ORDER BY visited_at DESC,id DESC LIMIT 1",
@@ -132,7 +138,7 @@ impl Index {
                             .query_row([&url], |row| {
                                 Ok(make_page(
                                     &url,
-                                    row.get(0)?,
+                                    &row.get::<_, String>(0)?,
                                     row.get(1)?,
                                     row.get::<_, i64>(2)?,
                                 ))
@@ -175,7 +181,7 @@ impl Index {
                     if let Some(page) = pages.get_mut(&url) {
                         page.count = page.count.saturating_add(1);
                     } else if is_web(&url) {
-                        let page = make_page(&url, row.get(1)?, row.get(2)?, 1);
+                        let page = make_page(&url, &row.get::<_, String>(1)?, row.get(2)?, 1);
                         pages.insert(url, page);
                     }
                 }
@@ -424,7 +430,9 @@ mod tests {
              INSERT INTO visits(url,title,visited_at) VALUES ('https://import.example/','Import',3000);",
         ).unwrap();
         index.refresh(&reader).unwrap();
-        assert_eq!(index.rebuilds, 1);
+        // The journal never stores the old destination, so deletes and URL
+        // rewrites invalidate the full index.
+        assert_eq!(index.rebuilds, 2);
         assert_eq!(index.pages[url].count, 1);
         assert_eq!(index.pages[url].title, "Original");
         assert!(!index.pages.contains_key("https://example.org/2"));

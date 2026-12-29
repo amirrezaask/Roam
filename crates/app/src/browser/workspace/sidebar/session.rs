@@ -65,7 +65,8 @@ fn valid_link(value: &str) -> bool {
     value == HOME || web_url(value).is_some()
 }
 
-// Keep a bounded record of changed URLs for readers in other windows and imports.
+// Track row IDs only. Deleted or renamed URLs must not survive in the journal.
+// A null ID tells readers that an old URL may have disappeared from the index.
 pub(super) fn initialize_history(db: &Connection) -> rusqlite::Result<()> {
     db.execute_batch(
         "CREATE TABLE IF NOT EXISTS visits (
@@ -75,24 +76,22 @@ pub(super) fn initialize_history(db: &Connection) -> rusqlite::Result<()> {
             visited_at INTEGER NOT NULL DEFAULT (unixepoch())
         );
         CREATE INDEX IF NOT EXISTS visits_by_time ON visits(visited_at DESC,id DESC);
-        CREATE INDEX IF NOT EXISTS visits_by_url_time ON visits(url,visited_at DESC,id DESC);
         CREATE TABLE IF NOT EXISTS visit_changes (
             seq INTEGER PRIMARY KEY AUTOINCREMENT,
-            url TEXT NOT NULL
+            visit_id INTEGER
         );
         CREATE TRIGGER IF NOT EXISTS visit_changes_trim AFTER INSERT ON visit_changes BEGIN
             DELETE FROM visit_changes WHERE seq <= NEW.seq - 4096;
         END;
         CREATE TRIGGER IF NOT EXISTS visits_changed_insert AFTER INSERT ON visits BEGIN
-            INSERT INTO visit_changes(url) VALUES (NEW.url);
+            INSERT INTO visit_changes(visit_id) VALUES (NEW.id);
         END;
         CREATE TRIGGER IF NOT EXISTS visits_changed_delete AFTER DELETE ON visits BEGIN
-            INSERT INTO visit_changes(url) VALUES (OLD.url);
+            INSERT INTO visit_changes(visit_id) VALUES (NULL);
         END;
         CREATE TRIGGER IF NOT EXISTS visits_changed_update
-        AFTER UPDATE OF url,title,visited_at ON visits BEGIN
-            INSERT INTO visit_changes(url) VALUES (OLD.url);
-            INSERT INTO visit_changes(url) SELECT NEW.url WHERE NEW.url != OLD.url;
+        AFTER UPDATE OF id,url,title,visited_at ON visits BEGIN
+            INSERT INTO visit_changes(visit_id) VALUES (CASE WHEN NEW.url = OLD.url THEN NEW.id END);
         END;",
     )
 }
@@ -108,12 +107,26 @@ impl From<&Navigation> for Observation {
     }
 }
 
+impl Observation {
+    fn matches(&self, nav: &Navigation) -> bool {
+        self.url == nav.url
+            && self.title == nav.title
+            && self.loading == nav.loading
+            && self.failed == nav.error.is_some()
+    }
+}
+
 impl HistoryWriter {
     fn start(mut db: Connection) -> std::io::Result<Self> {
         let (send, receive) = mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("history-writer".into())
             .spawn(move || {
+                // Building the URL index on an existing large profile can take
+                // longer than a frame. Queries are correct even if this fails.
+                if let Err(error) = db.execute_batch("CREATE INDEX IF NOT EXISTS visits_by_url_time ON visits(url,visited_at DESC,id DESC)") {
+                    eprintln!("Ply history index: {error}");
+                }
                 let mut seen = Seen::new();
                 let mut pending = VecDeque::new();
                 while let Some(stop) = Self::receive(&receive, &mut pending) {
@@ -159,7 +172,8 @@ impl HistoryWriter {
         let tx = db.transaction()?;
         let mut next = seen.clone();
         for tick in ticks {
-            next.retain(|pane, _| tick.iter().any(|(id, _)| id == pane));
+            // Ticks follow the pane map's ID order.
+            next.retain(|pane, _| tick.binary_search_by_key(pane, |(id, _)| *id).is_ok());
             for (pane, nav) in tick {
                 if let Some(nav) = nav {
                     Self::observe(&tx, &mut next, *pane, nav)?;
@@ -232,13 +246,15 @@ impl History {
             let db = Connection::open(&path).map_err(|e| e.to_string())?;
             db.busy_timeout(std::time::Duration::from_secs(1))
                 .map_err(|e| e.to_string())?;
-            let mut history = Self::load(db).map_err(|e| e.to_string())?;
-            let writer = Connection::open(path).map_err(|e| e.to_string())?;
-            writer
-                .busy_timeout(std::time::Duration::from_secs(1))
-                .map_err(|e| e.to_string())?;
-            history.writer = Some(HistoryWriter::start(writer).map_err(|e| e.to_string())?);
-            Ok(history)
+            initialize_history(&db).map_err(|e| e.to_string())?;
+            Ok(Self {
+                #[cfg(test)]
+                db: Connection::open(path).map_err(|e| e.to_string())?,
+                #[cfg(test)]
+                seen: BTreeMap::new(),
+                writer: Some(HistoryWriter::start(db).map_err(|e| e.to_string())?),
+                last_sent: Vec::new(),
+            })
         })();
         match result {
             Ok(history) => Some(history),
@@ -249,6 +265,7 @@ impl History {
         }
     }
 
+    #[cfg(test)]
     fn load(db: Connection) -> rusqlite::Result<Self> {
         initialize_history(&db)?;
         Ok(Self {
@@ -261,8 +278,32 @@ impl History {
         })
     }
 
-    fn tick(&mut self, tick: Tick, quitting: bool) {
-        if tick != self.last_sent {
+    fn tick(&mut self, panes: &BTreeMap<Id, Pane>, skip: impl Fn(Id) -> bool, quitting: bool) {
+        let unchanged = panes.len() == self.last_sent.len()
+            && panes
+                .iter()
+                .zip(&self.last_sent)
+                .all(|((&id, pane), (old_id, old))| {
+                    let nav = if skip(id) { None } else { pane.navigation() };
+                    id == *old_id
+                        && match (old, nav) {
+                            (Some(old), Some(nav)) => old.matches(nav),
+                            (None, None) => true,
+                            _ => false,
+                        }
+                });
+        if !unchanged {
+            let tick: Tick = panes
+                .iter()
+                .map(|(&id, pane)| {
+                    let nav = if skip(id) {
+                        None
+                    } else {
+                        pane.navigation().map(Observation::from)
+                    };
+                    (id, nav)
+                })
+                .collect();
             if let Some(writer) = &self.writer
                 && writer.send.send(Write::Tick(tick.clone())).is_ok()
             {
@@ -274,31 +315,10 @@ impl History {
         }
     }
     #[cfg(test)]
-    // Query only the visible page, including visits committed by other windows.
-    pub(super) fn search(&self, query: &str) -> rusqlite::Result<Vec<(String, String)>> {
-        let mut stmt = self.db.prepare(
-            "SELECT title, url FROM visits
-            WHERE instr(lower(title || '   ·   ' || url),lower(?1)) > 0
-            ORDER BY visited_at DESC, id DESC",
-        )?;
-        // Walk the time index until seven distinct matching destinations are visible.
-        // Leave the visit log intact for ranking and frequency-based completion.
-        let mut rows = stmt.query([query])?;
-        let mut matches = Vec::new();
-        while let Some(row) = rows.next()? {
-            let url = row.get_ref(1)?.as_str()?;
-            if !matches
-                .iter()
-                .any(|(_, seen): &(String, String)| seen == url)
-            {
-                matches.push((row.get(0)?, url.to_owned()));
-                if matches.len() == 7 {
-                    break;
-                }
-            }
-        }
-        Ok(matches)
+    fn search(&self, query: &str) -> rusqlite::Result<Vec<(String, String)>> {
+        super::search::history_search(&self.db, query, || false)
     }
+
     #[cfg(test)]
     fn observe(&mut self, pane: Id, nav: &Navigation) -> rusqlite::Result<()> {
         let tx = self.db.transaction()?;
@@ -323,6 +343,7 @@ impl Workspace {
             id
         };
         let current = self.tabs.last_mut().unwrap();
+        current.dial_pane = (!first && tab.link.url == HOME).then_some(id);
         current.name = tab.link.name;
         current.group = group;
         current.pinned = tab.pinned;
@@ -373,23 +394,14 @@ impl Window {
         if self.initial.is_some() {
             return;
         }
+        let restoring = &self.ws.side.restoring;
+        let pending = &self.ws.side.pending;
         if let Some(history) = &mut self.ws.side.history {
-            let tick = self
-                .ws
-                .panes
-                .iter()
-                .map(|(&pane, state)| {
-                    let nav = if self.ws.side.restoring.contains(&pane)
-                        || self.ws.side.pending.contains_key(&pane)
-                    {
-                        None
-                    } else {
-                        state.navigation().map(Observation::from)
-                    };
-                    (pane, nav)
-                })
-                .collect();
-            history.tick(tick, quitting);
+            history.tick(
+                &self.ws.panes,
+                |pane| restoring.contains(&pane) || pending.contains_key(&pane),
+                quitting,
+            );
         }
         let Some(path) = self.ws.side.path.as_ref() else {
             return;
@@ -437,7 +449,10 @@ impl Window {
             self.engine.open_web_page(id);
         }
         self.engine.label(id, "New pane", &[]);
-        self.nav = self.ws.panes[&id].navigation().cloned().unwrap_or_default();
+        self.nav = self.ws.panes[&self.ws.id()]
+            .navigation()
+            .cloned()
+            .unwrap_or_default();
         if url != HOME {
             self.ws.side.restoring.insert(id);
         }
@@ -463,13 +478,13 @@ impl Window {
                 for mut group in session.groups {
                     let old = group.id;
                     group.id = self.ws.side.key();
-                    groups.insert(old, (group.id, group.collapsed));
+                    groups.insert(old, group.id);
                     self.ws.side.groups.push(group);
                 }
                 let mut selected = 0;
                 let mut topics = BTreeMap::<Id, topics::Topic>::new();
                 for (index, (original, tab)) in tabs.into_iter().enumerate() {
-                    let group = tab.group.and_then(|id| groups.get(&id).map(|g| g.0));
+                    let group = tab.group.and_then(|id| groups.get(&id).copied());
                     let topic = tab.topic.clone();
                     let pinned = tab.pinned;
                     let key = self.ws.stage_session_tab(tab, group, index == 0);
@@ -490,11 +505,6 @@ impl Window {
                     }
                     if original == session.active {
                         selected = index;
-                    }
-                }
-                for group in &mut self.ws.side.groups {
-                    if let Some((_, collapsed)) = groups.values().find(|(id, _)| *id == group.id) {
-                        group.collapsed = *collapsed;
                     }
                 }
                 self.ws.active = selected;
@@ -552,6 +562,59 @@ mod tests {
             title: title.into(),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn history_retries_a_contended_batch_and_flushes_in_order() {
+        let path = std::env::temp_dir().join(format!(
+            "ply-history-writer-{}-{:?}.sqlite3",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let other = Connection::open(&path).unwrap();
+        initialize_history(&other).unwrap();
+        let mut db = Connection::open(&path).unwrap();
+        db.busy_timeout(std::time::Duration::from_millis(20))
+            .unwrap();
+        let tick = |url: &str, title: &str| vec![(1, Some(Observation::from(&page(url, title))))];
+        let ticks = VecDeque::from([
+            tick("https://first.example/", "First"),
+            tick("https://first.example/", "Updated"),
+            tick("https://second.example/", "Second"),
+        ]);
+        let mut seen = Seen::new();
+        other.execute_batch("BEGIN IMMEDIATE").unwrap();
+        assert!(HistoryWriter::write(&mut db, &mut seen, &ticks).is_err());
+        assert!(seen.is_empty());
+        other.execute_batch("ROLLBACK").unwrap();
+        HistoryWriter::write(&mut db, &mut seen, &ticks).unwrap();
+        let mut writer = HistoryWriter::start(db).unwrap();
+        // A new pane and a title update are queued before shutdown.
+        writer
+            .send
+            .send(Write::Tick(vec![(
+                2,
+                Some(Observation::from(&page("https://third.example/", "Third"))),
+            )]))
+            .unwrap();
+        writer.stop();
+        let rows: Vec<(String, String)> = other
+            .prepare("SELECT url,title FROM visits ORDER BY id")
+            .unwrap()
+            .query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                ("https://first.example/".into(), "Updated".into()),
+                ("https://second.example/".into(), "Second".into()),
+                ("https://third.example/".into(), "Third".into()),
+            ]
+        );
+        drop(other);
+        std::fs::remove_file(path).unwrap();
     }
 
     #[test]

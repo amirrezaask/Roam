@@ -82,6 +82,10 @@ impl Window {
         if let Some(choices) = self.ws.side.search.ready()
             && self.editing
             && matches!(self.ws.side.editor, Editor::Address | Editor::New(_))
+            && self
+                .engine
+                .address_text()
+                .is_some_and(|text| self.ws.side.search.is_current(&text))
         {
             let labels = self.ws.side.search.display(choices);
             self.engine.results(&labels);
@@ -283,6 +287,7 @@ impl Window {
                         }
                     }
                 }
+                return list;
             }
             '@' => {
                 for t in &self.ws.tabs {

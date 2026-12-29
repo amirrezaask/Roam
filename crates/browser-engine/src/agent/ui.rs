@@ -178,6 +178,7 @@ impl Hub {
                 for s in self.sessions.values_mut() {
                     self.counter += 1;
                     s.token = self.counter;
+                    s.delivery_version = 0;
                     s.requests.clear();
                     s.loaded = false;
                     s.resuming = false;
@@ -383,7 +384,7 @@ impl crate::Engine {
                         model["turns"] = json!(s.turns.as_slice());
                     } else {
                         model["transcriptBase"] = json!(base);
-                        model["turnChanges"] = json!(s.turns.delivery_changes());
+                        model["turnChanges"] = Value::Array(s.turns.delivery_changes());
                     }
                     if let Ok(data) = serde_json::to_vec(&model) {
                         // SAFETY: the registered surface is retained and the bridge decodes synchronously.

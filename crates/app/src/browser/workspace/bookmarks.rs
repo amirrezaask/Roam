@@ -99,9 +99,7 @@ struct Bookmark {
     title: String,
     url: String,
     tags: String,
-    lower_title: String,
-    lower_url: String,
-    lower_tags: String,
+    searchable: String,
 }
 
 #[derive(Default)]
@@ -132,9 +130,7 @@ impl BookmarkIndex {
                 let url: String = row.get(1)?;
                 let tags: String = row.get(2)?;
                 entries.push(Bookmark {
-                    lower_title: title.to_lowercase(),
-                    lower_url: url.to_lowercase(),
-                    lower_tags: tags.to_lowercase(),
+                    searchable: label(&title, &tags, &url).to_lowercase(),
                     title,
                     url,
                     tags,
@@ -144,37 +140,16 @@ impl BookmarkIndex {
             self.version = Some(version);
         }
         let query = query.to_lowercase();
-        let pattern = Pattern::new(&query);
         let mut results = Vec::new();
         for entry in &self.entries {
             if cancelled() {
                 return Ok(Vec::new());
             }
-            let label = || {
-                if entry.tags.is_empty() {
-                    format!("{}   ·   {}", entry.title, entry.url)
-                } else {
-                    format!("{}   ·   {}   ·   {}", entry.title, entry.tags, entry.url)
-                }
-            };
-            let matches = entry.lower_title.contains(&query)
-                || entry.lower_url.contains(&query)
-                || (!entry.tags.is_empty() && entry.lower_tags.contains(&query))
-                || (query.contains([' ', '·']) && {
-                    if entry.tags.is_empty() {
-                        pattern.matches(&[&entry.lower_title, "   ·   ", &entry.lower_url])
-                    } else {
-                        pattern.matches(&[
-                            &entry.lower_title,
-                            "   ·   ",
-                            &entry.lower_tags,
-                            "   ·   ",
-                            &entry.lower_url,
-                        ])
-                    }
-                });
-            if matches {
-                results.push((label(), entry.url.clone()));
+            if entry.searchable.contains(&query) {
+                results.push((
+                    label(&entry.title, &entry.tags, &entry.url),
+                    entry.url.clone(),
+                ));
                 if results.len() == 7 {
                     break;
                 }
@@ -183,46 +158,11 @@ impl BookmarkIndex {
         Ok(results)
     }
 }
-// Match across field separators without constructing a label for each candidate.
-struct Pattern<'a> {
-    bytes: &'a [u8],
-    fallback: Vec<usize>,
-}
-
-impl<'a> Pattern<'a> {
-    fn new(query: &'a str) -> Self {
-        let bytes = query.as_bytes();
-        let mut fallback = vec![0; bytes.len()];
-        let mut matched = 0;
-        for i in 1..bytes.len() {
-            while matched > 0 && bytes[i] != bytes[matched] {
-                matched = fallback[matched - 1];
-            }
-            if bytes[i] == bytes[matched] {
-                matched += 1;
-            }
-            fallback[i] = matched;
-        }
-        Self { bytes, fallback }
-    }
-
-    fn matches(&self, parts: &[&str]) -> bool {
-        if self.bytes.is_empty() {
-            return true;
-        }
-        let mut matched = 0;
-        for byte in parts.iter().flat_map(|part| part.bytes()) {
-            while matched > 0 && byte != self.bytes[matched] {
-                matched = self.fallback[matched - 1];
-            }
-            if byte == self.bytes[matched] {
-                matched += 1;
-                if matched == self.bytes.len() {
-                    return true;
-                }
-            }
-        }
-        false
+fn label(title: &str, tags: &str, url: &str) -> String {
+    if tags.is_empty() {
+        format!("{title}   ·   {url}")
+    } else {
+        format!("{title}   ·   {tags}   ·   {url}")
     }
 }
 
