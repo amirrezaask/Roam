@@ -1,6 +1,13 @@
 use super::*;
 use std::ffi::{CStr, c_char, c_void};
 
+// Include serialization and synchronous AppKit layout in the budget. Aim for
+// one batch per 60 Hz frame, with room for input and paint on costly threads.
+fn render_interval(cost: Duration) -> Duration {
+    cost.saturating_mul(3)
+        .clamp(Duration::from_millis(16), Duration::from_millis(32))
+}
+
 unsafe extern "C" {
     fn ply_agent_create(pane: i32) -> *mut c_void;
     fn ply_agent_model(p: *mut c_void, bytes: *const u8, n: usize);
@@ -317,11 +324,10 @@ impl crate::Engine {
         {
             hub.flush();
         }
-        if hub
-            .rendered
-            .is_none_or(|t| t.elapsed() > Duration::from_millis(32))
+        let now = Instant::now();
+        if hub.next_render.is_none_or(|deadline| now >= deadline)
+            && hub.sessions.values().any(|session| session.dirty)
         {
-            hub.rendered = Some(Instant::now());
             for session in hub.sessions.values_mut().filter(|s| s.dirty) {
                 session.reconcile_preview();
             }
@@ -329,9 +335,8 @@ impl crate::Engine {
                 if !s.dirty {
                     continue;
                 }
-                let model = hub.model(id);
                 if let Some(view) = self.surfaces.get(&id)
-                    && let Ok(data) = serde_json::to_vec(&model)
+                    && let Ok(data) = serde_json::to_vec(&hub.model(id))
                 {
                     // SAFETY: the registered surface is retained; the native bridge decodes synchronously.
                     unsafe { ply_agent_model(view.as_ptr(), data.as_ptr(), data.len()) };
@@ -360,6 +365,7 @@ impl crate::Engine {
                 );
                 s.dirty = false;
             }
+            hub.next_render = Some(now + render_interval(now.elapsed()));
         }
         hub.changes.pop_front()
     }
@@ -372,5 +378,20 @@ impl crate::Engine {
         }
         // SAFETY: identifiers only. The native probe requires the isolated test environment.
         unsafe { ply_agent_probe(id as i32, code) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn streaming_interval_reserves_time_for_input_and_bounds_latency() {
+        for (cost, interval) in [(0, 16), (4, 16), (8, 24), (12, 32), (100, 32)] {
+            assert_eq!(
+                render_interval(Duration::from_millis(cost)),
+                Duration::from_millis(interval)
+            );
+        }
     }
 }

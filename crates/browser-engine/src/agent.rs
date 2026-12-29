@@ -56,7 +56,7 @@ pub(crate) struct Hub {
     limit_details: Value,
     changes: VecDeque<(usize, Value)>,
     saved_at: Option<Instant>,
-    rendered: Option<Instant>,
+    next_render: Option<Instant>,
 }
 impl Hub {
     pub(crate) fn has(&self, id: usize) -> bool {
