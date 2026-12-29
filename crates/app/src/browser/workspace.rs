@@ -68,6 +68,7 @@ pub(super) struct Workspace {
     git: git::Client,
     frozen: std::collections::BTreeSet<Id>,
     area: Cell<Rect>,
+    arranged: Cell<Vec<Id>>,
     drag: Option<Drag>,
     hint: Option<(Id, i32)>,
     lift: Option<(f32, f32)>,
@@ -91,6 +92,9 @@ fn domain(nav: &Navigation) -> String {
         .unwrap_or_else(|| "New pane".into())
 }
 impl Workspace {
+    pub(super) fn mark_session_changed(&mut self, changed: bool) {
+        self.side.session_dirty |= changed;
+    }
     pub(super) fn new() -> Self {
         Self {
             prefs: preferences::Preferences::new(),
@@ -109,6 +113,7 @@ impl Workspace {
             git: git::Client::new(),
             frozen: Default::default(),
             area: Cell::new(Rect::default()),
+            arranged: Cell::default(),
             drag: None,
             hint: None,
             lift: None,
@@ -149,6 +154,7 @@ impl Workspace {
             return false;
         }
         let removed = self.tabs.remove(self.active);
+        self.side.forget_tab(removed.key());
         if removed.pinned {
             self.persist();
         }
@@ -205,12 +211,38 @@ impl Window {
         if dirty {
             self.ws.badge_until = None;
         }
-        for (&id, pane) in &mut self.ws.panes {
-            let Pane::Browser(old) = pane else { continue };
-            if let Some(nav) = self
-                .engine
-                .navigation(id, self.initial.is_none().then_some(old.as_ref()))
-            {
+        let focused = self.ws.id();
+        let area = self.ws.area.get();
+        if self.ws.side.pending.contains_key(&focused) && area.w > 0. && area.h > 0. {
+            self.select(tx);
+            dirty = true;
+        }
+        for id in self.engine.changed_pages() {
+            if self.ws.side.pending.contains_key(&id) {
+                continue;
+            }
+            let Some(Pane::Browser(old)) = self.ws.panes.get_mut(&id) else {
+                continue;
+            };
+            if let Some(nav) = self.engine.navigation(
+                id,
+                (self.initial.is_none() && !self.ws.side.restoring.contains(&id))
+                    .then_some(old.as_ref()),
+            ) {
+                if self.ws.side.restoring.contains(&id) {
+                    if nav.error.is_none() && (nav.url.is_empty() || nav.url == HOME) {
+                        continue;
+                    }
+                    self.ws.side.restoring.remove(&id);
+                }
+                self.ws.side.session_dirty |= nav.url != old.url;
+                // Only the focused toolbar displays load progress and navigation controls.
+                dirty |= id == focused
+                    || nav.url != old.url
+                    || nav.title != old.title
+                    || nav.icon != old.icon
+                    || nav.error != old.error
+                    || self.initial.is_some();
                 if nav.url != old.url || nav.icon != old.icon || self.initial.is_some() {
                     self.engine.label(id, &domain(&nav), &nav.icon);
                     self.ws.side.icons.remove(&id);
@@ -222,7 +254,6 @@ impl Window {
                     }
                 }
                 **old = nav;
-                dirty = true;
             }
         }
         let id = self.ws.id();
@@ -252,7 +283,7 @@ impl Window {
             }
             if !first.is_empty() {
                 if self.ws.prefs.startup.restore
-                    && !self.ws.side.restoring.is_empty()
+                    && (!self.ws.side.restoring.is_empty() || !self.ws.side.pending.is_empty())
                     && let Ok(url) = destination(&first)
                 {
                     self.create_tab(&url, None, String::new(), tx);
@@ -320,6 +351,8 @@ impl Window {
         }
     }
     fn select(&mut self, tx: &mut Tx) {
+        self.ws.side.session_dirty = true;
+        self.materialize_restored(self.ws.id());
         self.lifecycle(Instant::now());
         let id = self.ws.id();
         self.nav = self.ws.panes[&id].navigation().cloned().unwrap_or_default();
@@ -375,7 +408,8 @@ impl Window {
             .position(|tab| tab.ids().any(|v| v == id))
             && !self.ws.tabs[i].remove(id)
         {
-            self.ws.tabs.remove(i);
+            let removed = self.ws.tabs.remove(i);
+            self.ws.side.forget_tab(removed.key());
             if self.ws.active >= i {
                 self.ws.active = self.ws.active.saturating_sub(1);
             }
@@ -416,6 +450,8 @@ impl Window {
             return false;
         }
         self.ws.side.icons.remove(&id);
+        self.ws.side.pending.remove(&id);
+        self.ws.side.restoring.remove(&id);
         if let Some(Pane::Browser(nav)) = self.ws.panes.remove(&id) {
             self.ws
                 .closed
@@ -906,9 +942,25 @@ impl Window {
         let ws = &self.ws;
         let tab = ws.tab();
         let header = ws.has_headers(rects.len());
-        for (&id, pane) in &ws.panes {
-            let pos = rects.iter().find(|(i, _)| *i == id);
-            let mut r = pos.map(|p| p.1).unwrap_or_default();
+        let mut layout = BTreeMap::new();
+        let mut previous = ws.arranged.take();
+        for id in previous.drain(..) {
+            layout.insert(id, None);
+        }
+        for &(id, rect) in rects {
+            layout.insert(id, Some(rect));
+            previous.push(id);
+        }
+        for &id in &ws.floating {
+            layout.entry(id).or_default();
+            previous.push(id);
+        }
+        ws.arranged.set(previous);
+        for (id, pos) in layout {
+            let Some(pane) = ws.panes.get(&id) else {
+                continue;
+            };
+            let mut r = pos.unwrap_or_default();
             let grip = if id == tab.focused()
                 && let (Some(Drag::Header(px, py)), Some((dx, dy))) = (ws.drag, ws.lift)
             {

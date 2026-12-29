@@ -60,7 +60,14 @@ struct Shared {
     renderer_crashed: AtomicBool,
     title: Mutex<String>,
     navigation: Mutex<Navigation>,
-    links: Mutex<std::collections::VecDeque<(Placement, String)>>,
+    pane: usize,
+    events: Arc<Mutex<PageEvents>>,
+}
+
+#[derive(Default)]
+struct PageEvents {
+    changed: std::collections::BTreeSet<usize>,
+    links: std::collections::VecDeque<(usize, Placement, String)>,
 }
 wrap_life_span_handler! {
     struct Life {
@@ -229,6 +236,8 @@ pub struct Engine {
     extension_toolbar: extension_actions::Toolbar,
     extension_windows: extensions::Windows,
     pages: Vec<Page>,
+    page_index: std::collections::HashMap<usize, usize>,
+    events: Arc<Mutex<PageEvents>>,
     retiring: Vec<Arc<Shared>>,
     offscreen: bool,
     runtime: std::rc::Rc<Runtime>,
@@ -308,6 +317,8 @@ impl Engine {
             extension_toolbar: Default::default(),
             extension_windows: Default::default(),
             pages: Vec::new(),
+            page_index: Default::default(),
+            events: Default::default(),
             retiring: Vec::new(),
             offscreen,
             runtime: std::rc::Rc::new(Runtime {
@@ -397,7 +408,7 @@ impl Engine {
                 None,
             )
             .expect("create CEF browser");
-            self.pages.push(Page {
+            self.add_page(Page {
                 dock: None,
                 id: index,
                 browser,
@@ -608,6 +619,7 @@ impl Engine {
             std::thread::sleep(Duration::from_millis(2));
         }
         self.pages.clear();
+        self.page_index.clear();
         self.context = None;
     }
 }

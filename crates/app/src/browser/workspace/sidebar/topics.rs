@@ -1,5 +1,7 @@
 use super::*;
-use std::collections::BTreeSet;
+use std::cell::{OnceCell, Ref, RefCell};
+use std::collections::{BTreeSet, HashMap};
+use std::ops::{Deref, DerefMut};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::Duration;
 
@@ -18,9 +20,76 @@ pub(super) struct Topic {
     pub suggested: bool,
 }
 
+// Mutating the public list or any of its topics invalidates both lookup tables.
+#[derive(Default)]
+pub(super) struct Groups {
+    topics: Vec<Topic>,
+    index: OnceCell<GroupIndex>,
+}
+
+#[derive(Default)]
+struct GroupIndex {
+    members: HashMap<Id, usize>,
+    headers: HashMap<Id, usize>,
+}
+
+impl Groups {
+    fn index(&self) -> &GroupIndex {
+        self.index.get_or_init(|| {
+            let mut index = GroupIndex::default();
+            for (position, topic) in self.topics.iter().enumerate() {
+                if let Some(&key) = topic.keys.first() {
+                    index.headers.entry(key).or_insert(position);
+                }
+                for &key in &topic.keys {
+                    index.members.entry(key).or_insert(position);
+                }
+            }
+            index
+        })
+    }
+
+    pub fn replace(&mut self, topics: Vec<Topic>) {
+        self.index.take();
+        self.topics = topics;
+    }
+}
+
+impl Deref for Groups {
+    type Target = Vec<Topic>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.topics
+    }
+}
+
+impl DerefMut for Groups {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        self.index.take();
+        &mut self.topics
+    }
+}
+
+#[derive(PartialEq, Eq)]
+struct Source {
+    key: Id,
+    url: String,
+    title: String,
+    page: Option<Page>,
+}
+
+#[derive(Default)]
+struct TabPositions {
+    keys: Vec<Id>,
+    indices: HashMap<Id, usize>,
+}
+
 #[derive(Default)]
 pub(super) struct Topics {
-    pub groups: Vec<Topic>,
+    pub groups: Groups,
+    sources: Vec<Source>,
+    refresh_needed: bool,
+    positions: RefCell<TabPositions>,
     pages: Vec<Page>,
     mode: String,
     due: Option<Instant>,
@@ -42,11 +111,38 @@ struct Suggestion {
 
 impl Topics {
     pub fn containing(&self, key: Id) -> Option<&Topic> {
-        self.groups.iter().find(|g| g.keys.contains(&key))
+        self.groups
+            .index()
+            .members
+            .get(&key)
+            .map(|&i| &self.groups[i])
     }
 
     pub fn header(&self, key: Id) -> Option<&Topic> {
-        self.groups.iter().find(|g| g.keys.first() == Some(&key))
+        self.groups
+            .index()
+            .headers
+            .get(&key)
+            .map(|&i| &self.groups[i])
+    }
+
+    fn positions(&self, tabs: &[Tab]) -> Ref<'_, HashMap<Id, usize>> {
+        {
+            let mut positions = self.positions.borrow_mut();
+            if !positions
+                .keys
+                .iter()
+                .copied()
+                .eq(tabs.iter().map(|t| t.key))
+            {
+                positions.keys = tabs.iter().map(|t| t.key).collect();
+                positions.indices.clear();
+                for (i, tab) in tabs.iter().enumerate() {
+                    positions.indices.entry(tab.key).or_insert(i);
+                }
+            }
+        }
+        Ref::map(self.positions.borrow(), |positions| &positions.indices)
     }
 
     pub fn toggle(&mut self, key: Id) {
@@ -79,6 +175,7 @@ impl Topics {
             }
             self.groups.retain(|g| g.keys != keys);
             self.stale = true;
+            self.refresh_needed = true;
         }
     }
 
@@ -120,7 +217,7 @@ impl Topics {
         }
         let classified = !used.is_empty();
         // Keep previously identified cross-site subjects while the next request runs.
-        for old in &self.groups {
+        for old in self.groups.iter() {
             let keys: Vec<_> = self
                 .pages
                 .iter()
@@ -189,7 +286,7 @@ impl Topics {
         for (site, keys) in sites {
             add(site.clone(), keys);
         }
-        self.groups = groups;
+        self.groups.replace(groups);
     }
 
     fn update(&mut self, mut pages: Vec<Page>, mode: &str, now: Instant) -> bool {
@@ -200,11 +297,11 @@ impl Topics {
             pages.clear();
         }
         if self.pages != pages || self.mode != mode {
-            let old = self.groups.clone();
+            let old = self.groups.topics.clone();
             self.stale = true;
             mode.clone_into(&mut self.mode);
             // A navigation to an unrelated site invalidates previous membership.
-            for g in &mut self.groups {
+            for g in self.groups.iter_mut() {
                 g.keys.retain(|k| {
                     self.pages
                         .iter()
@@ -219,8 +316,12 @@ impl Topics {
                 .first()
                 .filter(|p| self.pages.iter().any(|other| other.site != p.site))
                 .map(|_| now + Duration::from_secs(2));
-            return self.groups != old;
+            return self.groups.topics != old;
         }
+        self.poll(now)
+    }
+
+    fn poll(&mut self, now: Instant) -> bool {
         if let Some(rx) = &self.pending {
             let json = match rx.try_recv() {
                 Ok(json) => json,
@@ -250,6 +351,67 @@ impl Topics {
         }
         false
     }
+
+    fn page((key, url, title): (Id, &str, &str)) -> Option<Page> {
+        let url = session::web_url(url)?;
+        let site = if url.domain().is_some() {
+            browser_engine::site(&url)?
+        } else {
+            url.host_str()?
+        }
+        .to_owned();
+        // Never send a URL fallback (which could contain credentials or a query).
+        let title = if title.is_empty() || title.contains("://") {
+            site.clone()
+        } else {
+            title.chars().filter(|c| !c.is_control()).take(96).collect()
+        };
+        Some(Page { key, site, title })
+    }
+
+    fn refresh<'a>(
+        &mut self,
+        sources: impl Iterator<Item = (Id, &'a str, &'a str)> + Clone,
+        mode: &str,
+        now: Instant,
+        mut extract: impl FnMut((Id, &'a str, &'a str)) -> Option<Page>,
+    ) -> bool {
+        let mut current = sources.clone();
+        if !self.refresh_needed
+            && self.mode == mode
+            && self.sources.iter().all(|s| {
+                current.next().is_some_and(|(key, url, title)| {
+                    key == s.key && url == s.url && title == s.title
+                })
+            })
+            && current.next().is_none()
+        {
+            return self.poll(now);
+        }
+        self.refresh_needed = false;
+        let mut previous: HashMap<_, _> = std::mem::take(&mut self.sources)
+            .into_iter()
+            .map(|source| (source.key, source))
+            .collect();
+        self.sources = sources
+            .map(|(key, url, title)| {
+                if let Some(source) = previous.remove(&key)
+                    && source.url == url
+                    && source.title == title
+                {
+                    return source;
+                }
+                Source {
+                    key,
+                    url: url.to_owned(),
+                    title: title.to_owned(),
+                    page: extract((key, url, title)),
+                }
+            })
+            .collect();
+        let pages = self.sources.iter().filter_map(|s| s.page.clone()).collect();
+        self.update(pages, mode, now)
+    }
 }
 
 impl Workspace {
@@ -257,43 +419,16 @@ impl Workspace {
         if self.side.drag.is_some() || self.side.menu.is_some() || !self.side.restoring.is_empty() {
             return false;
         }
-        let pages = self
-            .tabs
-            .iter()
-            .filter_map(|t| {
-                if self.prefs.look.topics == "Never"
-                    || t.pinned
-                    || t.favorite
-                    || t.ids().nth(1).is_some()
-                {
-                    return None;
-                }
-                let n = self.panes.get(&t.focused())?.navigation()?;
-                let url = session::web_url(&n.url)?;
-                let site = if url.domain().is_some() {
-                    browser_engine::site(&url)?
-                } else {
-                    url.host_str()?
-                }
-                .to_owned();
-                // Never send a URL fallback (which could contain credentials or a query).
-                let title = if n.title.is_empty() || n.title.contains("://") {
-                    site.clone()
-                } else {
-                    n.title
-                        .chars()
-                        .filter(|c| !c.is_control())
-                        .take(96)
-                        .collect()
-                };
-                Some(Page {
-                    key: t.key,
-                    site,
-                    title,
-                })
-            })
-            .collect();
-        let changed = self.side.topics.update(pages, &self.prefs.look.topics, now);
+        let mode = &self.prefs.look.topics;
+        let panes = &self.panes;
+        let sources = self.tabs.iter().filter_map(|t| {
+            if mode == "Never" || t.pinned || t.favorite || t.ids().nth(1).is_some() {
+                return None;
+            }
+            let n = panes.get(&t.focused())?.navigation()?;
+            Some((t.key, n.url.as_str(), n.title.as_str()))
+        });
+        let changed = self.side.topics.refresh(sources, mode, now, Topics::page);
         if changed {
             self.reveal();
         }
@@ -302,10 +437,11 @@ impl Workspace {
 
     pub(super) fn topic_rows(&self, order: &[usize]) -> Vec<Row> {
         let mut rows = Vec::new();
+        let positions = self.side.topics.positions(&self.tabs);
         for &i in order {
             let t = &self.tabs[i];
             if let Some(g) = self.side.topics.containing(t.key)
-                && self.index(g.keys[0]).is_some()
+                && positions.contains_key(&g.keys[0])
             {
                 if g.keys[0] == t.key {
                     rows.push(Row::Topic(t.key));
@@ -401,5 +537,110 @@ mod tests {
         input[1].title = "Kyoto travel".into();
         t.update(input, AUTO, Instant::now());
         assert_eq!(t.header(1).unwrap().keys, [1, 2]);
+    }
+
+    #[test]
+    fn idle_refresh_reuses_pages_and_delivers_pending_results() {
+        let mut t = Topics::default();
+        let now = Instant::now();
+        let mut sources = [
+            (1, "https://a.org/", "First"),
+            (2, "https://b.org/", "Second"),
+            (3, "https://user:pass@invalid.org/", "Invalid"),
+        ];
+        let mut parses = 0;
+        let mut refresh = |t: &mut Topics, sources: &[(Id, &str, &str)]| {
+            t.refresh(sources.iter().copied(), AUTO, now, |source| {
+                parses += 1;
+                Topics::page(source)
+            })
+        };
+        refresh(&mut t, &sources);
+        let (tx, rx) = std::sync::mpsc::channel();
+        t.pending = Some(rx);
+        t.stale = false;
+        tx.send(r#"{"topics":[{"name":"Travel","pages":[1,2]}]}"#.into())
+            .unwrap();
+        assert!(refresh(&mut t, &sources));
+        assert_eq!(t.header(1).unwrap().keys, [1, 2]);
+        sources[0].2 = "Updated title";
+        refresh(&mut t, &sources);
+        sources[1].1 = "https://c.org/";
+        refresh(&mut t, &sources);
+        assert_eq!(parses, 5);
+        assert!(t.containing(3).is_none());
+    }
+
+    #[test]
+    fn public_group_mutations_invalidate_both_indices() {
+        let mut t = Topics::default();
+        t.groups.push(Topic {
+            name: "One".into(),
+            keys: vec![1, 2],
+            collapsed: false,
+            suggested: false,
+        });
+        assert!(t.containing(2).is_some());
+        assert!(t.header(1).is_some());
+        t.groups[0].keys = vec![3, 4];
+        assert!(t.containing(2).is_none());
+        assert!(t.header(1).is_none());
+        assert!(t.containing(4).is_some());
+        assert!(t.header(3).is_some());
+        t.groups.replace(Vec::new());
+        assert!(t.containing(4).is_none());
+    }
+
+    #[test]
+    fn dismissed_sites_stay_ignored_until_navigation_changes() {
+        let mut t = Topics::default();
+        let now = Instant::now();
+        let mut sources = [
+            (1, "https://a.org/", "First"),
+            (2, "https://a.org/next", "Second"),
+        ];
+        t.refresh(sources.iter().copied(), AUTO, now, Topics::page);
+        assert!(t.header(1).is_some());
+        t.dismiss(1);
+        t.refresh(sources.iter().copied(), AUTO, now, |_| {
+            panic!("cached page")
+        });
+        assert!(t.pages.is_empty());
+        sources[0].1 = "https://b.org/";
+        t.refresh(sources.iter().copied(), AUTO, now, Topics::page);
+        assert_eq!(t.pages.len(), 1);
+        assert_eq!(t.pages[0].key, 1);
+    }
+
+    #[test]
+    fn tab_positions_follow_direct_reordering_and_removal() {
+        let t = Topics::default();
+        let mut tabs = vec![Tab::new(1, 10), Tab::new(2, 20), Tab::new(3, 30)];
+        assert_eq!(t.positions(&tabs).get(&1), Some(&0));
+        tabs.swap(0, 2);
+        assert_eq!(t.positions(&tabs).get(&1), Some(&2));
+        tabs.pop();
+        assert!(!t.positions(&tabs).contains_key(&1));
+    }
+
+    #[test]
+    fn grouped_members_share_one_index_for_large_tab_sets() {
+        let mut t = Topics::default();
+        t.groups.replace(
+            (0..100)
+                .map(|i| Topic {
+                    name: format!("Topic {i}"),
+                    keys: vec![i * 2 + 1, i * 2 + 2],
+                    collapsed: i % 2 == 0,
+                    suggested: false,
+                })
+                .collect(),
+        );
+        let index = t.groups.index() as *const GroupIndex;
+        for key in 1..=200 {
+            assert!(t.containing(key).is_some());
+            assert_eq!(t.header(key).is_some(), key % 2 == 1);
+            assert_eq!(t.groups.index() as *const GroupIndex, index);
+        }
     }
 }

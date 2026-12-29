@@ -238,7 +238,39 @@ static NSButton *agentButton(NSString *name,NSString *tip,id target, SEL action)
     _timeline.bottomOverlap=overlap;
     _timeline.frame=NSMakeRect(0,top,w,MAX(0,y-top)+overlap);
 }
-- (void)apply:(NSDictionary *)model {
+- (void)apply:(NSDictionary *)incoming {
+    // Merge versioned turn replacements before presenting the model. A missing
+    // base or an unexpected index requires a full snapshot from Rust.
+    NSMutableDictionary *merged=[incoming mutableCopy];
+    BOOL sameKey=[_model[@"key"] isEqual:incoming[@"key"]];
+    BOOL resync=NO;
+    if (incoming[@"turnChanges"]) {
+        NSMutableArray *turns=sameKey && [_model[@"turns"] isKindOfClass:NSArray.class]
+            ? [_model[@"turns"] mutableCopy] : [NSMutableArray new];
+        if (!sameKey || ![_model[@"transcriptVersion"] isEqual:incoming[@"transcriptBase"]] ||
+            [incoming[@"transcriptVersion"] unsignedLongLongValue] != [incoming[@"transcriptBase"] unsignedLongLongValue]+1)
+            resync=YES;
+        for (NSDictionary *change in incoming[@"turnChanges"]) {
+            NSUInteger index=[change[@"index"] unsignedIntegerValue];
+            NSDictionary *turn=change[@"turn"];
+            if (index>turns.count || ![turn isKindOfClass:NSDictionary.class] ||
+                (index<turns.count && ![turns[index][@"id"] isEqual:turn[@"id"]])) {
+                resync=YES; break;
+            }
+            if (index==turns.count) [turns addObject:turn];
+            else turns[index]=turn;
+        }
+        merged[@"turns"]=resync ? (sameKey ? _model[@"turns"]?:@[] : @[]) : turns;
+        if (resync) {
+            if (sameKey && _model[@"transcriptVersion"]) merged[@"transcriptVersion"]=_model[@"transcriptVersion"];
+            else [merged removeObjectForKey:@"transcriptVersion"];
+        }
+    } else if (!incoming[@"turns"]) {
+        merged[@"turns"]=sameKey ? _model[@"turns"]?:@[] : @[];
+        if (sameKey && _model[@"transcriptVersion"]) merged[@"transcriptVersion"]=_model[@"transcriptVersion"];
+    }
+    [merged removeObjectForKey:@"turnChanges"];
+    NSDictionary *model=merged;
     _model=model;
     _titleField.stringValue=[model[@"title"] length]?model[@"title"]:@"New conversation";
     _titleField.toolTip=_titleField.stringValue;
@@ -264,8 +296,9 @@ static NSButton *agentButton(NSString *name,NSString *tip,id target, SEL action)
     [_approval apply:model];
     [_composer apply:model];
     NSMutableDictionary *display=[model mutableCopy];display[@"fontScale"]=@(_fontScale);
-    [_timeline apply:display];
+    if (![model[@"deferTranscript"] boolValue]) [_timeline apply:display];
     self.needsLayout=YES;
+    if (resync) [self route:@{@"action":@"transcriptResync"}];
 }
 - (void)resolve:(NSButton *)sender { if(sender.identifier)[self route:@{@"action":sender.identifier}]; }
 - (void)dismiss:(id)sender { [self route:@{@"action":[_model[@"uncertain"] boolValue]?@"discard":@"dismiss"}]; }
@@ -379,6 +412,14 @@ const char *ply_agent_event(void) {
     [agentEvents removeObjectAtIndex:0];
     last=[[NSString alloc]initWithData:[NSJSONSerialization dataWithJSONObject:event options:0 error:nil] encoding:NSUTF8StringEncoding];
     return last.UTF8String;
+}
+bool ply_agent_visible(void *handle) {
+    NSView *view=(__bridge NSView *)handle;
+    NSView *tile=view.superview;
+    // Tiles conceal immediately while their hide animation is still running.
+    BOOL concealed=[tile respondsToSelector:NSSelectorFromString(@"concealed")] &&
+        [[tile valueForKey:@"concealed"] boolValue];
+    return view.window.isVisible && !view.hiddenOrHasHiddenAncestor && !concealed;
 }
 void ply_agent_model(void *handle,const unsigned char *bytes,size_t n) {
     NSData *data=[NSData dataWithBytesNoCopy:(void *)bytes length:n freeWhenDone:NO];

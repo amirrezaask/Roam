@@ -136,6 +136,7 @@ struct Update {
 }
 pub struct Guard {
     state: RwLock<State>,
+    config_write: Mutex<()>,
     dir: Option<PathBuf>,
     update: Mutex<Update>,
 }
@@ -181,6 +182,7 @@ impl Guard {
         Self {
             dir,
             state: RwLock::new(state),
+            config_write: Mutex::new(()),
             update: Mutex::new(Update {
                 last: None,
                 busy: false,
@@ -298,35 +300,62 @@ impl Guard {
     }
 
     fn update_config(&self, force: bool, update: impl FnOnce(&mut Config)) -> Result<(), String> {
-        let mut state = self.state.write().unwrap();
-        let mut config = state.config.clone();
+        self.update_config_with(force, update, |config| {
+            let Some(dir) = &self.dir else { return Ok(()) };
+            let save = || -> std::io::Result<()> {
+                std::fs::create_dir_all(dir)?;
+                let tmp = dir.join(format!("privacy.{}.tmp", std::process::id()));
+                std::fs::write(&tmp, serde_json::to_vec(config)?)?;
+                std::fs::rename(tmp, dir.join("privacy.json"))
+            };
+            save().map_err(|e| e.to_string())
+        })
+    }
+
+    fn update_config_with(
+        &self,
+        force: bool,
+        update: impl FnOnce(&mut Config),
+        save: impl FnOnce(&Config) -> Result<(), String>,
+    ) -> Result<(), String> {
+        // Writers must derive their candidate from the last successful save.
+        // Request callbacks can continue reading the published state throughout I/O.
+        let _writer = self.config_write.lock().unwrap();
+        let mut config = self.state.read().unwrap().config.clone();
         update(&mut config);
         if !valid_sources(&config.lists) {
             return Err("Use up to eight HTTPS URLs or absolute file paths".into());
         }
-        let changed = config.lists != state.config.lists;
-        if let Some(dir) = &self.dir {
-            let save = || -> std::io::Result<()> {
-                std::fs::create_dir_all(dir)?;
-                let tmp = dir.join(format!("privacy.{}.tmp", std::process::id()));
-                std::fs::write(&tmp, serde_json::to_vec(&config)?)?;
-                std::fs::rename(tmp, dir.join("privacy.json"))
-            };
-            save().map_err(|e| e.to_string())?;
-        }
-        state.config = config;
+        let changed = config.lists != self.state.read().unwrap().config.lists;
+        let builtin = (changed && config.lists.is_empty()).then(|| Rules::build(vec![]));
+        save(&config)?;
+        let mut state = self.state.write().unwrap();
+        let old_config = std::mem::replace(&mut state.config, config);
+        let mut retired = None;
         if changed {
             state.generation += 1;
-            if state.config.lists.is_empty() {
-                state.rules = Rules::build(vec![]);
+            if let Some(rules) = builtin {
+                retired = Some(std::mem::replace(&mut state.rules, rules));
                 state.status = "Built-in rules active".into();
             }
         }
         drop(state);
+        drop(old_config);
+        drop(retired);
         if changed || force {
             self.update.lock().unwrap().force = true;
         }
         Ok(())
+    }
+
+    fn publish_rules(&self, generation: u64, rules: Rules, status: String) {
+        let mut state = self.state.write().unwrap();
+        if state.generation == generation {
+            let retired = std::mem::replace(&mut state.rules, rules);
+            state.status = status;
+            drop(state);
+            drop(retired);
+        }
     }
     pub fn tick(&'static self) {
         let Some(dir) = &self.dir else { return };
@@ -352,11 +381,7 @@ impl Guard {
         std::thread::spawn(move || {
             let publish = |extra, status: String| {
                 let rules = Rules::build(extra);
-                let mut s = self.state.write().unwrap();
-                if s.generation == generation {
-                    s.rules = rules;
-                    s.status = status;
-                }
+                self.publish_rules(generation, rules, status);
             };
             let cached = lists::cached(dir, &urls);
             if !cached.is_empty() {
@@ -376,6 +401,83 @@ impl Guard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slow_save_keeps_requests_live_and_serializes_writers() {
+        use std::{sync::mpsc, thread};
+
+        let g = Guard::new(None);
+        let (saving_tx, saving_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let (read_tx, read_rx) = mpsc::channel();
+        thread::scope(|scope| {
+            let guard = &g;
+            let first = scope.spawn(move || {
+                guard.update_config_with(
+                    false,
+                    |config| {
+                        config.sites.entry("first.example".into()).or_default().ads = true;
+                    },
+                    |_| {
+                        saving_tx.send(()).unwrap();
+                        release_rx.recv().unwrap();
+                        Ok(())
+                    },
+                )
+            });
+            saving_rx.recv().unwrap();
+            let reader = scope.spawn(move || {
+                let blocked = guard.blocks(
+                    "https://first.example",
+                    "https://ads.doubleclick.net/banner",
+                    "script",
+                    "GET",
+                );
+                read_tx.send(blocked).unwrap();
+            });
+            let second = scope.spawn(move || {
+                guard.update_config_with(
+                    false,
+                    |config| {
+                        config.sites.entry("second.example".into()).or_default().ads = true;
+                    },
+                    |_| Ok(()),
+                )
+            });
+            let read = read_rx.recv_timeout(Duration::from_secs(2));
+            release_tx.send(()).unwrap();
+            first.join().unwrap().unwrap();
+            second.join().unwrap().unwrap();
+            reader.join().unwrap();
+            assert!(
+                read.unwrap(),
+                "unpublished exceptions must not affect requests"
+            );
+        });
+        assert!(g.exceptions("first.example").ads);
+        assert!(g.exceptions("second.example").ads);
+    }
+
+    #[test]
+    fn failed_save_and_stale_list_results_leave_active_state_unchanged() {
+        let g = Guard::new(None);
+        let generation = g.filter_revision();
+        let failure = g.update_config_with(
+            true,
+            |config| {
+                config.lists.push(PORTABLE_LISTS[0].into());
+                config.sites.entry("example.org".into()).or_default().ads = true;
+            },
+            |_| Err("disk full".into()),
+        );
+        assert!(failure.is_err());
+        assert_eq!(g.filter_revision(), generation);
+        assert!(!g.exceptions("example.org").ads);
+        assert!(!g.update.lock().unwrap().force);
+        set_filters(&g, &[PORTABLE_LISTS[0]]);
+        g.publish_rules(generation, Rules::build(vec![]), "stale".into());
+        assert_ne!(g.state.read().unwrap().status, "stale");
+    }
 
     fn set_filters(g: &Guard, sources: &[&str]) {
         g.apply(

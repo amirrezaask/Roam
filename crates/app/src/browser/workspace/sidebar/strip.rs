@@ -1,4 +1,50 @@
 use super::*;
+
+type TabItem = (
+    Id,
+    String,
+    bool,
+    &'static str,
+    Option<Id>,
+    bool,
+    Option<Id>,
+    usize,
+);
+type RailItem = (Id, String, bool, f32, f32, f32, f32);
+
+#[derive(Serialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct Toolbar {
+    single_tab: bool,
+    chrome_height: f32,
+    #[serde(rename = "paneID")]
+    pane_id: Id,
+    can_reopen: bool,
+    multiple: bool,
+    can_detach: bool,
+    pane_right: f32,
+    pane_top: f32,
+    width: f32,
+    rail: Vec<RailItem>,
+    tabs: Vec<TabItem>,
+    private: bool,
+    agent: bool,
+    working: usize,
+    terminal: bool,
+    directory: String,
+    shell: String,
+    metal: bool,
+    browser: bool,
+    zoom: bool,
+    address: String,
+    sidebar: f32,
+    right_sidebar: bool,
+    back: bool,
+    forward: bool,
+    loading: bool,
+    progress: u8,
+}
+
 // Keep the origin legible at rest. The native editor receives the full URL.
 fn address_label(value: &str) -> String {
     if value.is_empty() || value == HOME {
@@ -235,16 +281,43 @@ impl Window {
                 }
             }
         }
-        let model = serde_json::json!({
-            "singleTab":ws.tabs.len() == 1, "chromeHeight":ws.chrome_height(),"paneID":ws.id(),"canReopen":!ws.closed.is_empty(),"multiple":ws.tab().ids().nth(1).is_some(),"canDetach":ws.tabs.len()>1 || ws.tab().ids().nth(1).is_some(),
-            "paneRight":ws.area.get().x+ws.area.get().w,"paneTop":ws.area.get().y,"width":w,"rail":rail,"tabs":tabs,"private":browser_engine::private_window(),
-            "agent":self.focused_kind()==PaneKind::Agent,"working":self.engine.agent_count(),
-            "terminal":self.focused_kind()==PaneKind::Terminal,"directory":self.engine.terminal_value(self.ws.id(),3),"shell":self.engine.terminal_value(self.ws.id(),8),
-            "metal":self.focused_kind()==PaneKind::Metal,"browser":self.focused_kind()==PaneKind::Browser,"zoom":self.zoomed(),
-            "address":address_label(&self.nav.url),"sidebar":ws.sidebar_width(w),"rightSidebar":ws.side.right(),
-            "back":self.nav.back,"forward":self.nav.forward,"loading":self.nav.loading,"progress":self.nav.progress,
-        });
-        self.engine.toolbar(&model.to_string());
+        let kind = self.focused_kind();
+        let multiple = ws.tab().ids().nth(1).is_some();
+        let model = Toolbar {
+            single_tab: ws.tabs.len() == 1,
+            chrome_height: ws.chrome_height(),
+            pane_id: ws.id(),
+            can_reopen: !ws.closed.is_empty(),
+            multiple,
+            can_detach: ws.tabs.len() > 1 || multiple,
+            pane_right: ws.area.get().x + ws.area.get().w,
+            pane_top: ws.area.get().y,
+            width: w,
+            rail,
+            tabs,
+            private: browser_engine::private_window(),
+            agent: kind == PaneKind::Agent,
+            working: self.engine.agent_count(),
+            terminal: kind == PaneKind::Terminal,
+            directory: self.engine.terminal_value(ws.id(), 3),
+            shell: self.engine.terminal_value(ws.id(), 8),
+            metal: kind == PaneKind::Metal,
+            browser: kind == PaneKind::Browser,
+            zoom: self.zoomed(),
+            address: address_label(&self.nav.url),
+            sidebar: ws.sidebar_width(w),
+            right_sidebar: ws.side.right(),
+            back: self.nav.back,
+            forward: self.nav.forward,
+            loading: self.nav.loading,
+            progress: self.nav.progress,
+        };
+        if ws.side.toolbar.borrow().as_ref() == Some(&model) && self.engine.toolbar_current() {
+            return;
+        }
+        self.engine
+            .toolbar(&serde_json::to_string(&model).expect("finite toolbar geometry"));
+        ws.side.toolbar.replace(Some(model));
     }
     pub(super) fn tab_action(&mut self, code: i32, key: Id, tx: &mut Tx) {
         if let Some(i) = self.ws.index(key) {
@@ -262,6 +335,7 @@ impl Window {
 #[cfg(test)]
 mod tests {
     use super::*;
+
     #[test]
     fn resting_address_distinguishes_origins_and_omits_credentials() {
         assert_eq!(address_label(HOME), "");

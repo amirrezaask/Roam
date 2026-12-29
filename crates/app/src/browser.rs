@@ -82,6 +82,7 @@ struct Window {
 impl Window {
     fn stop(&mut self) {
         self.local_tick(self.ws.prefs.startup.restore, true);
+        self.flush_session();
         self.engine.stop();
     }
     fn perform(&mut self, action: Action, tx: &mut Tx) {
@@ -175,7 +176,7 @@ fn poll(s: &mut Window, _: f64, tx: &mut Tx) -> bool {
         dirty |= check.run(s, tx);
         s.check = Some(check);
     } else if s.check_url.as_ref() == Some(&s.nav.url) && !s.nav.loading {
-        let title = s.engine.title(0);
+        let title = s.engine.page_title(s.ws.id());
         if title.starts_with("Ply scroll ") || title == "Ply local fixture" {
             println!("{title}");
             tx.quit();
@@ -186,6 +187,7 @@ fn poll(s: &mut Window, _: f64, tx: &mut Tx) -> bool {
             dirty |= s.input(input, tx);
         }
     }
+    s.ws.mark_session_changed(dirty);
     s.poll_completion();
     dirty
 }

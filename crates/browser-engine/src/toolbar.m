@@ -350,6 +350,12 @@ static void updateProgress(NSView *context, NSDictionary *model) {
 void ply_toolbar(const unsigned char *bytes, size_t n);
 #include "extension_toolbar.m"
 
+bool ply_toolbar_current(void) {
+    if (!lastToolbar || snapshot != lastSnapshot) return false;
+    if (pageFind) positionFind();
+    return true;
+}
+
 void ply_toolbar(const unsigned char *bytes, size_t n) {
     NSData *data = [NSData dataWithBytesNoCopy:(void *)bytes length:n freeWhenDone:NO];
     if (snapshot == lastSnapshot && [lastToolbar isEqualToData:data]) {

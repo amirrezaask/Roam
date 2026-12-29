@@ -39,12 +39,75 @@ struct State {
     active: HashMap<u64, DownloadItemCallback>,
     loaded: HashSet<PathBuf>,
     dirty: bool,
+    progress: HashSet<u64>,
     last_scope: Option<Option<PathBuf>>,
 }
+
+enum SyncData {
+    Snapshot(Vec<u8>),
+    Progress(Vec<u8>),
+}
+
+#[derive(Serialize)]
+struct Progress {
+    id: u64,
+    received: i64,
+    total: i64,
+}
+
 impl State {
     fn allocate(&mut self) -> u64 {
         self.next += 1;
         self.next
+    }
+    fn snapshot_changed(&mut self) {
+        self.dirty = true;
+        self.progress.clear();
+    }
+    fn progress_changed(&mut self, id: u64) {
+        if !self.dirty {
+            self.progress.insert(id);
+        }
+    }
+    fn prepare_sync(&mut self, scope: &Option<PathBuf>, snapshot: bool) -> Option<SyncData> {
+        if snapshot || self.last_scope.as_ref() != Some(scope) {
+            self.snapshot_changed();
+        }
+        self.load(scope);
+        if self.dirty {
+            let records: Vec<_> = self
+                .records
+                .values()
+                .rev()
+                .filter(|r| &r.scope == scope)
+                .collect();
+            let bytes = serde_json::to_vec(&records).ok()?;
+            self.dirty = false;
+            self.progress.clear();
+            self.last_scope = Some(scope.clone());
+            Some(SyncData::Snapshot(bytes))
+        } else if !self.progress.is_empty() {
+            let progress: Vec<_> = self
+                .progress
+                .iter()
+                .filter_map(|id| self.records.get(id))
+                .filter(|r| &r.scope == scope && r.status == Status::Active)
+                .map(|r| Progress {
+                    id: r.id,
+                    received: r.received,
+                    total: r.total,
+                })
+                .collect();
+            let bytes = serde_json::to_vec(&progress).ok()?;
+            self.progress.clear();
+            if progress.is_empty() {
+                None
+            } else {
+                Some(SyncData::Progress(bytes))
+            }
+        } else {
+            None
+        }
     }
     fn load(&mut self, scope: &Option<PathBuf>) {
         let Some(dir) = scope else { return };
@@ -66,7 +129,7 @@ impl State {
             record.scope = Some(dir.clone());
             self.records.insert(record.id, record);
         }
-        self.dirty = true;
+        self.snapshot_changed();
     }
     fn persist(&self, scope: &Option<PathBuf>) {
         let Some(dir) = scope else { return };
@@ -105,6 +168,8 @@ unsafe extern "C" {
     fn ply_download_result(result: *mut PromptResult) -> bool;
     fn ply_download_command(command: *mut Command) -> bool;
     fn ply_download_sync(bytes: *const u8, len: usize);
+    fn ply_download_progress(bytes: *const u8, len: usize);
+    fn ply_download_view_state() -> i32;
     fn ply_download_show(manager: bool);
     fn ply_download_reveal(bytes: *const u8, len: usize);
 }
@@ -137,7 +202,7 @@ wrap_download_handler! {
 
                     received: 0, total: item.total_bytes(), status: Status::Choosing, scope,
                 });
-                state.dirty = true;
+                state.snapshot_changed();
                 id
             });
             // SAFETY: AppKit copies the suggested filename synchronously on the UI thread.
@@ -155,12 +220,16 @@ wrap_download_handler! {
                 let mut state = state.borrow_mut();
                 let Some(&id) = state.ids.get(&item.id()) else { return };
                 let Some(record) = state.records.get_mut(&id) else { return };
-                let old = record.clone();
+                let old_status = record.status.clone();
+                let old_received = record.received;
+                let old_total = record.total;
+                let mut path_changed = false;
                 record.received = item.received_bytes();
                 record.total = item.total_bytes();
                 let path = CefString::from(&item.full_path()).to_string();
-                if !path.is_empty() {
+                if !path.is_empty() && path != record.path {
                     record.path = path;
+                    path_changed = true;
                 }
                 record.status = if item.is_complete() != 0 {
                     Status::Complete
@@ -173,7 +242,8 @@ wrap_download_handler! {
                 } else {
                     record.status.clone()
                 };
-                let changed = *record != old;
+                let structure_changed = path_changed || record.status != old_status;
+                let changed = structure_changed || record.received != old_received || record.total != old_total;
                 let terminal = matches!(record.status, Status::Complete | Status::Failed | Status::Canceled);
                 let scope = record.scope.clone();
                 let persist = changed && matches!(record.status, Status::Complete | Status::Failed);
@@ -185,7 +255,11 @@ wrap_download_handler! {
                     state.choosing.remove(&id);
                     state.ids.remove(&item.id());
                 }
-                state.dirty |= changed;
+                if structure_changed {
+                    state.snapshot_changed();
+                } else if changed {
+                    state.progress_changed(id);
+                }
                 if persist {
                     state.persist(&scope);
                 }
@@ -222,7 +296,7 @@ pub(super) fn pump() {
                 record.path.clone_from(&path);
                 record.status = Status::Active;
             }
-            state.dirty = true;
+            state.snapshot_changed();
             callback
         });
         if let Some(callback) = callback
@@ -263,34 +337,34 @@ pub(super) fn pump() {
 }
 
 fn sync() {
-    let bytes = STATE.with(|state| {
+    // SAFETY: AppKit reports visibility and whether a newly shown view needs a snapshot.
+    let view = unsafe { ply_download_view_state() };
+    if view & 1 == 0 {
+        return;
+    }
+    let data = STATE.with(|state| {
         let mut state = state.borrow_mut();
-        if !state.dirty && state.last_scope.is_some() {
-            return None;
-        }
         let scope = crate::data_dir();
-        state.load(&scope);
-        state.last_scope = Some(scope.clone());
-        state.dirty = false;
-        let records: Vec<_> = state
-            .records
-            .values()
-            .rev()
-            .filter(|r| r.scope == scope)
-            .collect();
-        serde_json::to_vec(&records).ok()
+        state.prepare_sync(&scope, view & 2 != 0)
     });
-    if let Some(bytes) = bytes {
+    match data {
         // SAFETY: AppKit parses and copies this JSON synchronously.
-        unsafe { ply_download_sync(bytes.as_ptr(), bytes.len()) };
+        Some(SyncData::Snapshot(bytes)) => unsafe {
+            ply_download_sync(bytes.as_ptr(), bytes.len())
+        },
+        // SAFETY: AppKit applies these progress updates synchronously.
+        Some(SyncData::Progress(bytes)) => unsafe {
+            ply_download_progress(bytes.as_ptr(), bytes.len())
+        },
+        None => {}
     }
 }
 
 impl Engine {
     pub fn downloads(&self, manager: bool) {
-        sync();
         // SAFETY: native UI is owned by AppKit on this thread.
         unsafe { ply_download_show(manager) };
+        sync();
     }
 
     pub fn save_page(&self, id: usize, url: &str) {
@@ -324,6 +398,94 @@ pub(super) fn shutdown() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn progress_only_sends_changed_active_rows_and_reopening_refreshes() {
+        let scope = Some(PathBuf::from("/normal-profile"));
+        let mut state = State::default();
+        for n in 0..20_002 {
+            let id = state.allocate();
+            state.records.insert(
+                id,
+                Record {
+                    id,
+                    name: format!("file-{n}"),
+                    path: format!("/downloads/file-{n}"),
+                    received: 0,
+                    total: 100,
+                    status: if n < 20_000 {
+                        Status::Complete
+                    } else {
+                        Status::Active
+                    },
+                    scope: scope.clone(),
+                },
+            );
+        }
+        let Some(SyncData::Snapshot(full)) = state.prepare_sync(&scope, true) else {
+            panic!("expected snapshot")
+        };
+        state.records.get_mut(&20_001).unwrap().received = 42;
+        state.progress_changed(20_001);
+        state.progress_changed(20_001);
+        let Some(SyncData::Progress(bytes)) = state.prepare_sync(&scope, false) else {
+            panic!("expected progress")
+        };
+        assert!(bytes.len() < 100 && full.len() > bytes.len() * 1_000);
+        let rows: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            rows,
+            serde_json::json!([{"id": 20_001, "received": 42, "total": 100}])
+        );
+        assert!(state.prepare_sync(&scope, false).is_none());
+        assert!(matches!(
+            state.prepare_sync(&scope, true),
+            Some(SyncData::Snapshot(_))
+        ));
+        state.records.get_mut(&20_001).unwrap().status = Status::Canceled;
+        state.snapshot_changed();
+        assert!(matches!(
+            state.prepare_sync(&scope, false),
+            Some(SyncData::Snapshot(_))
+        ));
+    }
+
+    #[test]
+    fn switching_scopes_always_replaces_the_snapshot() {
+        let normal = Some(PathBuf::from("/normal-profile"));
+        let mut state = State::default();
+        for (scope, name) in [(normal.clone(), "normal-file"), (None, "private-file")] {
+            let id = state.allocate();
+            state.records.insert(
+                id,
+                Record {
+                    id,
+                    name: name.into(),
+                    path: String::new(),
+                    received: 0,
+                    total: 1,
+                    status: Status::Active,
+                    scope,
+                },
+            );
+        }
+        let Some(SyncData::Snapshot(normal_bytes)) = state.prepare_sync(&normal, false) else {
+            panic!("expected normal snapshot")
+        };
+        assert!(String::from_utf8_lossy(&normal_bytes).contains("normal-file"));
+        assert!(!String::from_utf8_lossy(&normal_bytes).contains("private-file"));
+        let Some(SyncData::Snapshot(private_bytes)) = state.prepare_sync(&None, false) else {
+            panic!("expected private snapshot")
+        };
+        assert!(String::from_utf8_lossy(&private_bytes).contains("private-file"));
+        assert!(!String::from_utf8_lossy(&private_bytes).contains("normal-file"));
+        state.progress_changed(2);
+        let Some(SyncData::Snapshot(returned)) = state.prepare_sync(&normal, false) else {
+            panic!("expected normal snapshot")
+        };
+        assert!(!String::from_utf8_lossy(&returned).contains("private-file"));
+    }
+
     #[test]
     fn persist_only_normal_finished_downloads() {
         let dir = std::env::temp_dir().join(format!("ply-download-check-{}", std::process::id()));

@@ -1,7 +1,9 @@
 use super::*;
 use serde::Serialize;
 use std::{
+    collections::VecDeque,
     path::Path,
+    sync::Arc,
     sync::mpsc::{self, Receiver, Sender},
 };
 use sync::{Outcome, Repo, Snapshot};
@@ -17,7 +19,12 @@ struct Panel {
 }
 struct Job {
     action: String,
-    data: Snapshot,
+    data: Arc<Snapshot>,
+}
+enum Pending {
+    // Export only when this reaches the worker or an explicit action ends the edit run.
+    Edit,
+    Job(Job),
 }
 struct Reply {
     panel: Panel,
@@ -28,7 +35,7 @@ pub(super) struct Client {
     worker: Option<(Sender<Job>, Receiver<Reply>)>,
     revision: ((u64, u64), u64),
     start: bool,
-    queue: std::collections::VecDeque<Job>,
+    queue: VecDeque<Pending>,
     busy: bool,
     available: bool,
 }
@@ -56,10 +63,23 @@ impl Client {
             engine.address_error("Git Sync is unavailable in private windows")
         }
     }
-    fn send(&mut self, engine: &Engine) {
-        if self.busy || self.queue.is_empty() {
-            return;
+    fn queue_edit(&mut self) {
+        if !matches!(self.queue.back(), Some(Pending::Edit)) {
+            self.queue.push_back(Pending::Edit);
         }
+    }
+    fn queue_action(&mut self, action: String, data: Snapshot) {
+        let data = Arc::new(data);
+        if matches!(self.queue.back(), Some(Pending::Edit)) {
+            self.queue.pop_back();
+            self.queue.push_back(Pending::Job(Job {
+                action: "edit".into(),
+                data: Arc::clone(&data),
+            }));
+        }
+        self.queue.push_back(Pending::Job(Job { action, data }));
+    }
+    fn send(&mut self, engine: &Engine, job: Job) {
         let Some(root) = browser_engine::data_dir() else {
             return;
         };
@@ -69,7 +89,6 @@ impl Client {
             std::thread::spawn(move || worker(&root, &jobs, &replies));
             (send, recv)
         });
-        let job = self.queue.pop_front().unwrap();
         self.busy = send.send(job).is_ok();
         self.panel.busy = self.busy;
         self.panel.status = if self.busy {
@@ -183,7 +202,7 @@ impl Workspace {
         }
         Ok(Job {
             action: format!("accept {tip}"),
-            data: self.git_snapshot()?,
+            data: Arc::new(self.git_snapshot()?),
         })
     }
     pub(super) fn poll_git(&mut self, engine: &Engine, changed: bool) {
@@ -207,11 +226,15 @@ impl Workspace {
         };
         self.git.revision = rev;
         if let Some(action) = action {
-            match self.git_snapshot() {
-                Ok(data) => self.git.queue.push_back(Job { action, data }),
-                Err(e) => {
-                    self.git.panel.status = e;
-                    self.git.render(engine, false)
+            if action == "edit" {
+                self.git.queue_edit();
+            } else {
+                match self.git_snapshot() {
+                    Ok(data) => self.git.queue_action(action, data),
+                    Err(e) => {
+                        self.git.panel.status = e;
+                        self.git.render(engine, false)
+                    }
                 }
             }
         }
@@ -225,13 +248,72 @@ impl Workspace {
             self.git.panel = reply.panel;
             if let Some((data, tip)) = reply.incoming {
                 match self.receive(&data, &tip) {
-                    Ok(job) => self.git.queue.push_front(job),
+                    Ok(job) => self.git.queue.push_front(Pending::Job(job)),
                     Err(e) => self.git.panel.status = e,
                 }
                 self.git.revision = (self.portable_revision(), privacy::guard().filter_revision());
             }
             self.git.render(engine, self.git.panel.conflict);
         }
-        self.git.send(engine);
+        if !self.git.busy && !self.git.queue.is_empty() {
+            let job = match self.git.queue.pop_front().unwrap() {
+                Pending::Job(job) => Ok(job),
+                Pending::Edit => self.git_snapshot().map(|data| Job {
+                    action: "edit".into(),
+                    data: Arc::new(data),
+                }),
+            };
+            match job {
+                Ok(job) => self.git.send(engine, job),
+                Err(error) => {
+                    self.git.panel.status = error;
+                    self.git.render(engine, false);
+                }
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn client() -> Client {
+        Client {
+            panel: Panel::default(),
+            worker: None,
+            revision: ((0, 0), 0),
+            start: false,
+            queue: VecDeque::new(),
+            busy: true,
+            available: true,
+        }
+    }
+
+    fn snapshot(value: u8) -> Snapshot {
+        [vec![value], vec![], vec![], vec![]]
+    }
+
+    #[test]
+    fn pending_edits_coalesce_until_an_explicit_action() {
+        let mut client = client();
+        for _ in 0..100 {
+            client.queue_edit();
+        }
+        assert_eq!(client.queue.len(), 1);
+        assert!(matches!(client.queue.front(), Some(Pending::Edit)));
+        client.queue_action("push".into(), snapshot(1));
+        for _ in 0..100 {
+            client.queue_edit();
+        }
+        client.queue_action("pull".into(), snapshot(2));
+        assert_eq!(client.queue.len(), 4);
+        for (action, value) in [("edit", 1), ("push", 1), ("edit", 2), ("pull", 2)] {
+            let Some(Pending::Job(job)) = client.queue.pop_front() else {
+                panic!("expected captured job")
+            };
+            assert_eq!(job.action, action);
+            assert_eq!(job.data[0], vec![value]);
+        }
     }
 }

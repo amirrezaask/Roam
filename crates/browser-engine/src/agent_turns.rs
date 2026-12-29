@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 
 use serde_json::{Value, json};
 
@@ -9,11 +9,15 @@ pub(crate) struct Turns {
     completed_items: HashSet<(String, String)>,
     synthetic_items: HashSet<(String, String)>,
     started_turns: HashSet<String>,
+    changed: BTreeSet<usize>,
+    reset_delivery: bool,
 }
 
 impl Turns {
     pub(crate) fn load(&mut self, turns: Vec<Value>) {
         self.turns.clear();
+        self.changed.clear();
+        self.reset_delivery = true;
         self.completed_items.clear();
         self.synthetic_items.clear();
         self.started_turns.clear();
@@ -44,9 +48,38 @@ impl Turns {
         &self.turns
     }
 
+    pub(crate) fn delivery_needs_full(&self) -> bool {
+        self.reset_delivery
+    }
+
+    pub(crate) fn delivery_changes(&self) -> Vec<Value> {
+        self.changed
+            .iter()
+            .map(|&index| json!({"index":index,"turn":self.turns[index]}))
+            .collect()
+    }
+
+    pub(crate) fn delivered(&mut self) {
+        self.changed.clear();
+        self.reset_delivery = false;
+    }
+
     /// Apply a notification already routed to this thread. Unknown or malformed
     /// notifications leave the timeline unchanged.
     pub(crate) fn update(&mut self, method: &str, params: &Value) -> bool {
+        let changed = self.update_inner(method, params);
+        if changed {
+            let id = string(params, "turnId").or_else(|| string(&params["turn"], "id"));
+            if let Some(index) =
+                id.and_then(|id| self.turns.iter().position(|t| string(t, "id") == Some(id)))
+            {
+                self.changed.insert(index);
+            }
+        }
+        changed
+    }
+
+    fn update_inner(&mut self, method: &str, params: &Value) -> bool {
         match method {
             "turn/started" | "turn/completed" => self.update_turn(method, &params["turn"]),
             "item/started" | "item/completed" => self.update_item(method, params),
@@ -460,6 +493,34 @@ mod tests {
 
     fn delta(id: &str, item: &str, text: &str) -> Value {
         json!({"turnId": id, "itemId": item, "delta": text})
+    }
+
+    #[test]
+    fn delivery_batches_only_changed_turns_and_resets_on_load() {
+        let mut turns = Turns::default();
+        turns.load(vec![
+            json!({"id":"old","status":"completed","items":[]}),
+            json!({"id":"live","status":"inProgress","items":[]}),
+        ]);
+        assert!(turns.delivery_needs_full());
+        turns.delivered();
+        assert!(!turns.delivery_needs_full());
+        assert!(turns.update("item/agentMessage/delta", &delta("live", "m", "Hel")));
+        assert!(turns.update("item/agentMessage/delta", &delta("live", "m", "lo")));
+        assert!(turns.update(
+            "turn/started",
+            &json!({"turn":{"id":"next","status":"inProgress","items":[]}})
+        ));
+        let changes = turns.delivery_changes();
+        assert_eq!(changes.len(), 2);
+        assert_eq!(changes[0]["index"], 1);
+        assert_eq!(changes[0]["turn"]["items"][0]["text"], "Hello");
+        assert_eq!(changes[1]["index"], 2);
+        turns.delivered();
+        assert!(turns.delivery_changes().is_empty());
+        turns.load(vec![]);
+        assert!(turns.delivery_needs_full());
+        assert!(turns.delivery_changes().is_empty());
     }
 
     #[test]

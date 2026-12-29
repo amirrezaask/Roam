@@ -11,6 +11,8 @@ typedef struct {
 static NSMutableArray<NSDictionary *> *downloadPrompts, *downloadResults;
 static NSMutableArray<NSValue *> *downloadCommands;
 static NSArray<NSDictionary *> *downloadRecords;
+static NSMutableDictionary<NSNumber *, NSMutableDictionary *> *downloadActiveRecords;
+static BOOL downloadNeedsSnapshot;
 static NSString *downloadResultPath;
 static BOOL downloadPromptOpen;
 
@@ -104,7 +106,10 @@ void ply_download_show(bool manager);
 @property(nonatomic) BOOL manager;
 @property(nonatomic, strong) NSScrollView *scroll;
 @property(nonatomic, strong) NSTextField *heading;
+@property(nonatomic, strong) NSMutableDictionary<NSNumber *, NSTextField *> *progressLabels;
+@property(nonatomic, strong) NSMutableDictionary<NSNumber *, NSProgressIndicator *> *progressBars;
 - (void)render;
+- (void)updateProgress:(NSDictionary *)record;
 @end
 static NSPopover *downloadPopover;
 static NSWindow *downloadWindow;
@@ -152,12 +157,31 @@ static NSButton *downloadButton(NSView *parent, NSRect frame, NSString *title, i
 - (void)performDownload:(NSButton *)sender {
     downloadEnqueue((uint64_t)sender.tag, [sender.identifier isEqual:@"cancel"] ? 1 : 2);
 }
+- (void)updateProgress:(NSDictionary *)record {
+    NSNumber *identifier = record[@"id"];
+    NSTextField *label = self.progressLabels[identifier];
+    NSProgressIndicator *bar = self.progressBars[identifier];
+    if (!label || !bar)
+        return;
+    long long total = [record[@"total"] longLongValue];
+    long long received = [record[@"received"] longLongValue];
+    bar.hidden = total <= 0;
+    if (total > 0) {
+        double progress = MIN(1, MAX(0, (double)received / (double)total));
+        label.stringValue = [NSString stringWithFormat:@"%.0f%%", progress * 100];
+        bar.doubleValue = progress;
+    } else {
+        label.stringValue = @"Downloading";
+    }
+}
 - (void)render {
     CGFloat width = self.bounds.size.width;
     CGFloat height = self.bounds.size.height;
     if (width < 200 || height < 100)
         return;
     NSPoint origin = self.scroll.contentView.bounds.origin;
+    self.progressLabels = [NSMutableDictionary dictionary];
+    self.progressBars = [NSMutableDictionary dictionary];
     for (NSView *child in self.subviews.copy) {
         if (child != self.scroll)
             [child removeFromSuperview];
@@ -191,19 +215,28 @@ static NSButton *downloadButton(NSView *parent, NSRect frame, NSString *title, i
             complete ? @"Completed"
                      : (failed ? @"Failed"
                                : ([status isEqual:@"canceled"] ? @"Canceled" : @"Downloading"));
-        if (active && total > 0) {
-            double progress = MIN(1, MAX(0, (double)received / (double)total));
-            detail = [NSString stringWithFormat:@"%.0f%%", progress * 100];
-            NSProgressIndicator *bar =
+        NSProgressIndicator *bar = nil;
+        if (active) {
+            bar =
                 [[NSProgressIndicator alloc] initWithFrame:NSMakeRect(18, y + 54, width - 36, 5)];
             bar.style = NSProgressIndicatorStyleBar;
             bar.indeterminate = NO;
             bar.minValue = 0;
             bar.maxValue = 1;
-            bar.doubleValue = progress;
+            bar.hidden = total <= 0;
             [doc addSubview:bar];
         }
-        downloadLabel(doc, NSMakeRect(18, y + 31, width - right - 22, 19), detail, YES);
+        if (active && total > 0) {
+            double progress = MIN(1, MAX(0, (double)received / (double)total));
+            detail = [NSString stringWithFormat:@"%.0f%%", progress * 100];
+            bar.doubleValue = progress;
+        }
+        NSTextField *detailLabel =
+            downloadLabel(doc, NSMakeRect(18, y + 31, width - right - 22, 19), detail, YES);
+        if (active) {
+            self.progressLabels[record[@"id"]] = detailLabel;
+            self.progressBars[record[@"id"]] = bar;
+        }
         if (active || complete) {
             NSButton *button =
                 downloadButton(doc, NSMakeRect(width - 81, y + 13, 65, 26),
@@ -243,13 +276,53 @@ void ply_download_sync(const unsigned char *bytes, size_t len) {
                                                   error:nil];
     if (![parsed isKindOfClass:NSArray.class])
         return;
-    downloadRecords = parsed;
+    NSMutableArray *records = [NSMutableArray arrayWithCapacity:[parsed count]];
+    downloadActiveRecords = [NSMutableDictionary dictionary];
+    for (NSDictionary *record in parsed) {
+        if ([record[@"status"] isEqual:@"active"]) {
+            NSMutableDictionary *active = [record mutableCopy];
+            downloadActiveRecords[record[@"id"]] = active;
+            [records addObject:active];
+        } else {
+            [records addObject:record];
+        }
+    }
+    downloadRecords = records;
+    downloadNeedsSnapshot = NO;
     if (downloadPopover.isShown)
         [downloadPopoverView render];
     if (downloadWindow.isVisible)
         [downloadManagerView render];
 }
+void ply_download_progress(const unsigned char *bytes, size_t len) {
+    id parsed = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:bytes length:len]
+                                                options:0
+                                                  error:nil];
+    if (![parsed isKindOfClass:NSArray.class])
+        return;
+    for (NSDictionary *progress in parsed) {
+        NSMutableDictionary *record = downloadActiveRecords[progress[@"id"]];
+        if (!record)
+            continue;
+        record[@"received"] = progress[@"received"];
+        record[@"total"] = progress[@"total"];
+        if (downloadPopover.isShown)
+            [downloadPopoverView updateProgress:record];
+        if (downloadWindow.isVisible)
+            [downloadManagerView updateProgress:record];
+    }
+}
+int ply_download_view_state(void) {
+    return (downloadPopover.isShown || downloadWindow.isVisible ? 1 : 0) |
+           (downloadNeedsSnapshot ? 2 : 0);
+}
 void ply_download_show(bool manager) {
+    downloadNeedsSnapshot = YES;
+    if (!downloadPopover.isShown && !downloadWindow.isVisible) {
+        // A closed view may belong to a different private scope on reopening.
+        downloadRecords = nil;
+        downloadActiveRecords = nil;
+    }
     if (manager) {
         [downloadPopover close];
         if (!downloadWindow) {

@@ -77,6 +77,9 @@ pub(super) struct Session {
     pub usage_details: Value,
     pub error: String,
     pub dirty: bool,
+    pub delivery_version: u64,
+    pub deferred: bool,
+    pub hidden_control: Value,
     pub base: Value,
 }
 impl Session {

@@ -17,6 +17,8 @@ class Page(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.end_headers()
+        if self.path == "/background":
+            visits.append(self.path)
         if self.path == "/recovery":
             self.wfile.write(b"<title>Ply local fixture</title>")
             visits.append(self.path)
@@ -50,8 +52,18 @@ with tempfile.TemporaryDirectory() as temp, HTTPServer(("127.0.0.1", 0), Page) a
             if proc.poll() is None:
                 os.killpg(proc.pid, signal.SIGKILL)
                 proc.wait()
+    # The initial native pane must stay dormant when another tab was active.
+    data = json.loads(sidebar.read_text())
+    session = data["session"]
+    background = url.replace("/recovery", "/background")
+    session["tabs"].insert(0, dict(session["tabs"][0], link={"name": "Later", "url": background}))
+    session["active"] = 1
+    sidebar.write_text(json.dumps(data))
     visits.clear()
     launch(exe, root, url)
     assert visits == ["/recovery"], visits
+    restored = json.loads(sidebar.read_text())["session"]
+    assert [t["link"]["url"] for t in restored["tabs"]] == [background, url], restored
+    assert restored["active"] == 1
     server.shutdown()
 print("M8 restored the last checkpoint after an abrupt exit")

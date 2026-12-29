@@ -1,9 +1,8 @@
 //! Local address suggestions. SQLite reads and matching stay off the AppKit thread.
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use std::collections::HashMap;
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::time::Duration;
 
 #[derive(Default)]
 pub(super) struct Completion {
@@ -29,7 +28,8 @@ impl Completion {
                     return;
                 };
                 let mut index = Index::default();
-                while let Ok(mut text) = requests.recv_timeout(Duration::from_secs(60)) {
+                // Keep the index warm until the window drops its sender.
+                while let Ok(mut text) = requests.recv() {
                     if index.refresh(&db).is_err() {
                         continue;
                     }
@@ -64,12 +64,39 @@ struct Page {
 #[derive(Default)]
 struct Index {
     version: Option<i64>,
+    cursor: i64,
     pages: HashMap<String, Page>,
+    #[cfg(test)]
+    rows_read: usize,
+    #[cfg(test)]
+    rebuilds: usize,
 }
 
 fn bare(url: &str) -> &str {
     let site = url.split_once("://").map_or(url, |(_, site)| site);
     site.strip_prefix("www.").unwrap_or(site)
+}
+
+fn is_web(url: &str) -> bool {
+    url.starts_with("https://") || url.starts_with("http://")
+}
+
+fn make_page(url: &str, title: String, latest: i64, count: i64) -> Page {
+    let title = title.replace(['\n', '\r', '\t'], " ");
+    let site = bare(url);
+    let host = site
+        .split(['/', '?', '#'])
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let text = format!("{site} {title}").to_lowercase();
+    Page {
+        title,
+        host,
+        text,
+        latest,
+        count: u32::try_from(count).unwrap_or(u32::MAX),
+    }
 }
 
 impl Index {
@@ -78,40 +105,90 @@ impl Index {
         if self.version == Some(version) {
             return Ok(());
         }
-        self.version = None;
-        self.pages.clear();
-        let mut stmt =
-            db.prepare("SELECT url,title,visited_at FROM visits ORDER BY visited_at DESC,id DESC")?;
-        let mut rows = stmt.query([])?;
-        while let Some(row) = rows.next()? {
-            let url: String = row.get(0)?;
-            if let Some(page) = self.pages.get_mut(&url) {
-                page.count += 1;
-                continue;
+        // Read the journal and the visit rows from the same SQLite snapshot.
+        let tx = db.unchecked_transaction()?;
+        let (first, last): (Option<i64>, Option<i64>) =
+            tx.query_row("SELECT min(seq),max(seq) FROM visit_changes", [], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })?;
+        let cursor = last.unwrap_or(0);
+        let incremental = self.version.is_some()
+            && cursor > self.cursor
+            && first.is_some_and(|first| first <= self.cursor.saturating_add(1));
+        if incremental {
+            let mut changes = Vec::new();
+            {
+                let mut urls =
+                    tx.prepare("SELECT DISTINCT url FROM visit_changes WHERE seq > ?1")?;
+                let mut summary = tx.prepare(
+                    "SELECT title,visited_at,(SELECT count(*) FROM visits WHERE url = ?1)
+                     FROM visits WHERE url = ?1 ORDER BY visited_at DESC,id DESC LIMIT 1",
+                )?;
+                let mut rows = urls.query([self.cursor])?;
+                while let Some(row) = rows.next()? {
+                    let url: String = row.get(0)?;
+                    let page = if is_web(&url) {
+                        summary
+                            .query_row([&url], |row| {
+                                Ok(make_page(
+                                    &url,
+                                    row.get(0)?,
+                                    row.get(1)?,
+                                    row.get::<_, i64>(2)?,
+                                ))
+                            })
+                            .optional()?
+                    } else {
+                        None
+                    };
+                    changes.push((url, page));
+                }
             }
-            if !url.starts_with("https://") && !url.starts_with("http://") {
-                continue;
+            tx.commit()?;
+            #[cfg(test)]
+            {
+                self.rows_read += changes.len();
             }
-            let title: String = row.get(1)?;
-            let title = title.replace(['\n', '\r', '\t'], " ");
-            let site = bare(&url);
-            let host = site
-                .split(['/', '?', '#'])
-                .next()
-                .unwrap_or_default()
-                .to_ascii_lowercase();
-            let text = format!("{site} {title}").to_lowercase();
-            self.pages.insert(
-                url,
-                Page {
-                    title,
-                    host,
-                    text,
-                    latest: row.get(2)?,
-                    count: 1,
-                },
-            );
+            for (url, page) in changes {
+                if let Some(page) = page {
+                    self.pages.insert(url, page);
+                } else {
+                    self.pages.remove(&url);
+                }
+            }
+        } else {
+            // A missing journal segment or an untracked database change needs a full refresh.
+            let mut pages: HashMap<String, Page> = HashMap::new();
+            #[cfg(test)]
+            let mut rows_read = 0;
+            {
+                let mut stmt = tx.prepare(
+                    "SELECT url,title,visited_at FROM visits ORDER BY visited_at DESC,id DESC",
+                )?;
+                let mut rows = stmt.query([])?;
+                while let Some(row) = rows.next()? {
+                    #[cfg(test)]
+                    {
+                        rows_read += 1;
+                    }
+                    let url: String = row.get(0)?;
+                    if let Some(page) = pages.get_mut(&url) {
+                        page.count = page.count.saturating_add(1);
+                    } else if is_web(&url) {
+                        let page = make_page(&url, row.get(1)?, row.get(2)?, 1);
+                        pages.insert(url, page);
+                    }
+                }
+            }
+            tx.commit()?;
+            self.pages = pages;
+            #[cfg(test)]
+            {
+                self.rows_read += rows_read;
+                self.rebuilds += 1;
+            }
         }
+        self.cursor = cursor;
         self.version = Some(version);
         Ok(())
     }
@@ -219,6 +296,7 @@ mod tests {
           ('https://docs.example.org/guide','Résumé Guide',7);",
         )
         .unwrap();
+        super::super::session::initialize_history(&db).unwrap();
         let mut index = Index::default();
         index.refresh(&db).unwrap();
         index
@@ -275,6 +353,7 @@ mod tests {
             "CREATE TABLE visits(id INTEGER PRIMARY KEY,url TEXT,title TEXT,visited_at INTEGER);",
         )
         .unwrap();
+        super::super::session::initialize_history(&db).unwrap();
         let mut service = Completion::default();
         let mut query = || {
             service.request(&path, "gthb");
@@ -283,7 +362,7 @@ mod tests {
                 .as_ref()
                 .unwrap()
                 .1
-                .recv_timeout(Duration::from_secs(3))
+                .recv_timeout(std::time::Duration::from_secs(3))
                 .unwrap();
             serde_json::from_str::<Value>(&reply).unwrap()
         };
@@ -295,6 +374,92 @@ mod tests {
         assert_eq!(query()["rows"][0][1], "https://github.com/");
         drop(service);
         drop(db);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn refresh_reads_only_changed_urls_and_preserves_latest_and_frequency() {
+        let path = std::env::temp_dir().join(format!(
+            "ply-history-journal-{}-{:?}.sqlite3",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let writer = Connection::open(&path).unwrap();
+        super::super::session::initialize_history(&writer).unwrap();
+        writer
+            .execute_batch(
+                "WITH RECURSIVE n(i) AS (
+                VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<1000
+            ) INSERT INTO visits(url,title,visited_at)
+              SELECT 'https://example.org/' || i,'Original',i FROM n;
+             INSERT INTO visits(url,title,visited_at)
+             VALUES ('https://example.org/1','Latest',2000);",
+            )
+            .unwrap();
+        let reader = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let mut index = Index::default();
+        index.refresh(&reader).unwrap();
+        assert_eq!(index.rows_read, 1001);
+        assert_eq!(index.rebuilds, 1);
+        let url = "https://example.org/1";
+        assert_eq!(index.pages[url].count, 2);
+        assert_eq!(index.pages[url].title, "Latest");
+
+        writer
+            .execute(
+                "UPDATE visits SET title='Edited' WHERE url=?1 AND visited_at=2000",
+                [url],
+            )
+            .unwrap();
+        index.refresh(&reader).unwrap();
+        assert_eq!(index.rows_read, 1002);
+        assert_eq!(index.rebuilds, 1);
+        assert_eq!(index.pages[url].title, "Edited");
+        assert_eq!(index.pages[url].latest, 2000);
+
+        // Imports and edits from another window use the same journal.
+        writer.execute_batch(
+            "DELETE FROM visits WHERE visited_at=2000;
+             UPDATE visits SET url='https://other.example/' WHERE url='https://example.org/2';
+             INSERT INTO visits(url,title,visited_at) VALUES ('https://import.example/','Import',3000);",
+        ).unwrap();
+        index.refresh(&reader).unwrap();
+        assert_eq!(index.rebuilds, 1);
+        assert_eq!(index.pages[url].count, 1);
+        assert_eq!(index.pages[url].title, "Original");
+        assert!(!index.pages.contains_key("https://example.org/2"));
+        assert!(index.pages.contains_key("https://other.example/"));
+        assert!(index.pages.contains_key("https://import.example/"));
+        drop(reader);
+        drop(writer);
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn a_missed_journal_segment_rebuilds_the_index() {
+        let path = std::env::temp_dir().join(format!(
+            "ply-history-gap-{}-{:?}.sqlite3",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let writer = Connection::open(&path).unwrap();
+        super::super::session::initialize_history(&writer).unwrap();
+        let reader = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+        let mut index = Index::default();
+        index.refresh(&reader).unwrap();
+        writer
+            .execute_batch(
+                "WITH RECURSIVE n(i) AS (
+                VALUES(1) UNION ALL SELECT i+1 FROM n WHERE i<4100
+            ) INSERT INTO visits(url,title,visited_at)
+              SELECT 'https://example.org/' || i,'Page',i FROM n;",
+            )
+            .unwrap();
+        index.refresh(&reader).unwrap();
+        assert_eq!(index.rebuilds, 2);
+        assert_eq!(index.pages.len(), 4100);
+        drop(reader);
+        drop(writer);
         std::fs::remove_file(path).unwrap();
     }
 }

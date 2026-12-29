@@ -11,6 +11,7 @@ fn render_interval(cost: Duration) -> Duration {
 unsafe extern "C" {
     fn ply_agent_create(pane: i32) -> *mut c_void;
     fn ply_agent_model(p: *mut c_void, bytes: *const u8, n: usize);
+    fn ply_agent_visible(p: *mut c_void) -> bool;
     fn ply_agent_event() -> *const c_char;
     fn ply_agent_executable() -> *const c_char;
     fn ply_agent_login(bytes: *const u8, n: usize);
@@ -185,6 +186,10 @@ impl Hub {
                 }
                 self.server.start(&executable());
             }
+            "transcriptResync" => {
+                s.delivery_version = 0;
+                s.dirty = true;
+            }
             "dismiss" => {
                 s.error.clear();
                 self.error.clear();
@@ -256,7 +261,7 @@ impl Hub {
             "usageDetails":s.usage_details,
             "limitDetails":self.limit_details,"skills":s.skills,
             "submission":s.submission,"preview":s.preview.as_ref().map(|(_,msg)|msg),
-            "turns":s.turns.as_slice(),"requests":s.requests,
+            "requests":s.requests,
             "more":!self.cursor.is_empty(),"activity":self.records(true),"history":self.records(false)
         })
     }
@@ -325,22 +330,73 @@ impl crate::Engine {
             hub.flush();
         }
         let now = Instant::now();
-        if hub.next_render.is_none_or(|deadline| now >= deadline)
-            && hub.sessions.values().any(|session| session.dirty)
-        {
-            for session in hub.sessions.values_mut().filter(|s| s.dirty) {
-                session.reconcile_preview();
-            }
-            for (&id, s) in &hub.sessions {
-                if !s.dirty {
+        if hub.next_render.is_none_or(|deadline| now >= deadline) {
+            // A concealed pane may become visible without any further server events.
+            let ids: Vec<_> = hub
+                .sessions
+                .iter()
+                .filter(|(_, s)| s.dirty || s.deferred)
+                .map(|(&id, _)| id)
+                .collect();
+            for id in ids {
+                let Some(view) = self.surfaces.get(&id) else {
                     continue;
+                };
+                // SAFETY: the registered surface is retained and queried on the main thread.
+                let visible = unsafe { ply_agent_visible(view.as_ptr()) };
+                let s = hub.sessions.get_mut(&id).unwrap();
+                if !visible {
+                    if !s.dirty && s.deferred {
+                        continue;
+                    }
+                    s.reconcile_preview();
+                    // Send control changes promptly even while transcript rendering is deferred.
+                    let control = json!({"key":s.token.to_string(),"state":s.state(),"title":s.title,
+                        "requests":s.requests,"error":s.error,"hubError":hub.error,"ready":hub.ready,
+                        "loaded":s.loaded,"resuming":s.resuming,"thread":s.thread,
+                        "signedOut":hub.signed_out,"paused":s.paused,"queue":s.draft.queue,
+                        "running":s.busy(),"uncertain":!s.pending && !s.draft.uncertain.is_empty()});
+                    let send = s.hidden_control != control;
+                    s.hidden_control = control;
+                    s.deferred = true;
+                    s.dirty = false;
+                    if send {
+                        let mut model = hub.model(id);
+                        model["deferTranscript"] = json!(true);
+                        let data = serde_json::to_vec(&model).unwrap_or_default();
+                        // SAFETY: AppKit copies the borrowed JSON synchronously.
+                        unsafe { ply_agent_model(view.as_ptr(), data.as_ptr(), data.len()) };
+                    }
+                } else {
+                    if !s.dirty && !s.deferred {
+                        continue;
+                    }
+                    s.reconcile_preview();
+                    let full =
+                        s.delivery_version == 0 || s.deferred || s.turns.delivery_needs_full();
+                    let base = s.delivery_version;
+                    let version = base + 1;
+                    let mut model = hub.model(id);
+                    let s = &hub.sessions[&id];
+                    model["transcriptVersion"] = json!(version);
+                    if full {
+                        model["turns"] = json!(s.turns.as_slice());
+                    } else {
+                        model["transcriptBase"] = json!(base);
+                        model["turnChanges"] = json!(s.turns.delivery_changes());
+                    }
+                    if let Ok(data) = serde_json::to_vec(&model) {
+                        // SAFETY: the registered surface is retained and the bridge decodes synchronously.
+                        unsafe { ply_agent_model(view.as_ptr(), data.as_ptr(), data.len()) };
+                        let s = hub.sessions.get_mut(&id).unwrap();
+                        s.delivery_version = version;
+                        s.turns.delivered();
+                        s.deferred = false;
+                        s.hidden_control = Value::Null;
+                        s.dirty = false;
+                    }
                 }
-                if let Some(view) = self.surfaces.get(&id)
-                    && let Ok(data) = serde_json::to_vec(&hub.model(id))
-                {
-                    // SAFETY: the registered surface is retained; the native bridge decodes synchronously.
-                    unsafe { ply_agent_model(view.as_ptr(), data.as_ptr(), data.len()) };
-                }
+                let s = &hub.sessions[&id];
                 let title = if s.title.is_empty() {
                     "Agent"
                 } else {
@@ -352,18 +408,8 @@ impl crate::Engine {
                         id,
                         json!({"action":"status","title":title,"state":s.state()}),
                     ));
+                    hub.sessions.get_mut(&id).unwrap().display = state;
                 }
-            }
-            for s in hub.sessions.values_mut().filter(|s| s.dirty) {
-                s.display = (
-                    if s.title.is_empty() {
-                        "Agent".into()
-                    } else {
-                        s.title.clone()
-                    },
-                    s.state(),
-                );
-                s.dirty = false;
             }
             hub.next_render = Some(now + render_interval(now.elapsed()));
         }

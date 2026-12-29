@@ -72,28 +72,48 @@ impl Window {
         }
     }
 
-    pub(in crate::browser) fn poll_completion(&self) {
+    pub(in crate::browser) fn poll_completion(&mut self) {
         if let Some(model) = self.ws.side.completion.ready()
             && self.editing
             && self.ws.side.editor == Editor::Address
         {
             self.engine.suggestions(&model);
         }
+        if let Some(choices) = self.ws.side.search.ready()
+            && self.editing
+            && matches!(self.ws.side.editor, Editor::Address | Editor::New(_))
+        {
+            let labels = self.ws.side.search.display(choices);
+            self.engine.results(&labels);
+        }
     }
 
     pub(in crate::browser::workspace) fn results(&mut self, value: &str) {
+        self.ws.side.search.begin(value);
         if !matches!(self.ws.side.editor, Editor::Address | Editor::New(_)) {
             return;
         }
         if let Some((kind, query)) = prefix(value.trim()) {
-            let labels = self
-                .matches(kind, query)
-                .into_iter()
-                .take(7)
-                .map(|(s, _)| s.replace(['\r', '\n'], " "))
-                .collect::<Vec<_>>()
-                .join("\n");
-            self.engine.results(&labels);
+            let source = match kind {
+                '*' => self
+                    .ws
+                    .bookmarks
+                    .location()
+                    .map(super::search::Source::Bookmarks),
+                '~' if self.ws.side.history.is_some() => browser_engine::data_dir()
+                    .map(|dir| super::search::Source::History(dir.join("history.sqlite3"))),
+                _ => None,
+            };
+            if matches!(kind, '*' | '~') {
+                self.engine.results("");
+                if let Some(source) = source {
+                    self.ws.side.search.request(source, query);
+                }
+            } else {
+                let choices = self.matches(kind, query);
+                let labels = self.ws.side.search.display(choices);
+                self.engine.results(&labels);
+            }
         } else {
             self.request_completion(value);
         }
@@ -121,8 +141,8 @@ impl Window {
             return;
         }
         if matches!(editor, Editor::Address | Editor::New(_)) {
-            if let Some((kind, query)) = prefix(input) {
-                let Some((_, action)) = self.matches(kind, query).into_iter().nth(selected) else {
+            if let Some((_, query)) = prefix(input) {
+                let Some(action) = self.ws.side.search.take(input, selected) else {
                     self.engine.address_error("No matches");
                     return;
                 };
@@ -155,7 +175,11 @@ impl Window {
                             self.engine.terminal_action(id, 111, query);
                         }
                     }
-                    Choice::Tab(i) => self.activate(i, tx),
+                    Choice::Tab(key) => {
+                        if let Some(i) = self.ws.index(key) {
+                            self.activate(i, tx);
+                        }
+                    }
                     Choice::Group(k) => {
                         self.ws.side.visible = true;
                         if let Some(g) = self.ws.side.groups.iter_mut().find(|g| g.id == k) {
@@ -235,10 +259,10 @@ impl Window {
         let mut list = Vec::new();
         match kind {
             '$' => {
-                for tab in &self.ws.tabs {
+                let q = query.to_lowercase();
+                'terminals: for tab in &self.ws.tabs {
                     for id in tab.ids() {
                         if let Pane::Terminal(title) = &self.ws.panes[&id] {
-                            let q = query.to_lowercase();
                             if q.is_empty() {
                                 list.push((title.clone(), Choice::Terminal(id)));
                             } else if let Some(line) = self
@@ -253,29 +277,16 @@ impl Window {
                                     Choice::Terminal(id),
                                 ));
                             }
+                            if list.len() == 7 {
+                                break 'terminals;
+                            }
                         }
                     }
                 }
             }
-            '*' => {
-                if let Ok(rows) = self.ws.bookmarks.search(query) {
-                    for (label, url) in rows {
-                        list.push((label, Choice::Link(url)));
-                    }
-                }
-            }
-            '~' => {
-                if let Some(history) = &self.ws.side.history
-                    && let Ok(rows) = history.search(query)
-                {
-                    for (title, url) in rows {
-                        list.push((format!("{title}   ·   {url}"), Choice::Link(url)));
-                    }
-                }
-            }
             '@' => {
-                for (i, t) in self.ws.tabs.iter().enumerate() {
-                    list.push((self.ws.label(t), Choice::Tab(i)))
+                for t in &self.ws.tabs {
+                    list.push((self.ws.label(t), Choice::Tab(t.key)))
                 }
             }
             '#' => {
@@ -299,11 +310,11 @@ impl Window {
         list
     }
 }
-enum Choice {
+pub(super) enum Choice {
     Terminal(Id),
     Command(i32),
     Link(String),
-    Tab(usize),
+    Tab(Id),
     Group(Id),
 }
 fn prefix(input: &str) -> Option<(char, &str)> {

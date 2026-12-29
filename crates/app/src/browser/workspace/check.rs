@@ -151,6 +151,7 @@ impl Check {
                     },
                     tx,
                 );
+                s.results("$ PlyDone");
                 s.finish_editor("$ PlyDone", false, 0, tx);
             }
             13 => {
@@ -620,6 +621,7 @@ impl Check {
                     s.command(26, tx);
                     assert_eq!(s.ws.active, 0);
                     s.command(36, tx);
+                    s.results("@atlas");
                     s.finish_editor("@atlas", false, 0, tx);
                     assert_eq!(s.ws.active, 1);
                     s.command(38, tx);

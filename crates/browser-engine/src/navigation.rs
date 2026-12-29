@@ -14,8 +14,16 @@ pub struct Navigation {
 }
 
 impl Shared {
+    // Publish while holding the state lock. The consumer drains the set before
+    // locking any individual page, so it always sees the completed edit.
+    fn edit_navigation(&self) -> std::sync::MutexGuard<'_, Navigation> {
+        let nav = self.navigation.lock().unwrap();
+        self.events.lock().unwrap().changed.insert(self.pane);
+        nav
+    }
+
     fn renderer_terminated(&self) {
-        let mut nav = self.navigation.lock().unwrap();
+        let mut nav = self.edit_navigation();
         self.renderer_crashed.store(true, Ordering::Release);
         nav.loading = false;
         nav.progress = 0;
@@ -30,7 +38,7 @@ impl Shared {
     }
 
     fn loading_changed(&self, loading: i32, back: i32, forward: i32) {
-        let mut nav = self.navigation.lock().unwrap();
+        let mut nav = self.edit_navigation();
         nav.loading = loading != 0 && !self.renderer_crashed.load(Ordering::Acquire);
         nav.back = back != 0;
         nav.forward = forward != 0;
@@ -133,6 +141,7 @@ unsafe extern "C" {
     fn ply_suggestions(bytes: *const u8, n: usize);
     fn ply_results(bytes: *const u8, n: usize);
     fn ply_prompt(bytes: *const u8, n: usize);
+    fn ply_toolbar_current() -> bool;
     fn ply_toolbar(bytes: *const u8, n: usize);
     fn ply_menu(bytes: *const u8, n: usize);
     fn ply_presentation_width(handle: *mut c_void) -> f32;
@@ -155,7 +164,7 @@ wrap_download_image_callback! {
                                                Some(&mut width), Some(&mut height)) else { return };
             if !(1..=128).contains(&width) || !(1..=128).contains(&height)
                 || bitmap.size() != (width * height * 4) as usize { return; }
-            let mut nav = self.shared.navigation.lock().unwrap();
+            let mut nav = self.shared.edit_navigation();
             if nav.url != self.page { return; }
             let mut data = vec![0; png.size()];
             png.data(Some(&mut data), 0);
@@ -181,7 +190,7 @@ wrap_display_handler! {
             if frame.is_some_and(|f| f.is_main() != 0)
                 && let Some(url) = url
             {
-                let mut nav = self.shared.navigation.lock().unwrap();
+                let mut nav = self.shared.edit_navigation();
                 nav.url = url.to_string();
                 nav.icon = Arc::default();nav.favicon=None;nav.title.clear();
             }
@@ -197,14 +206,14 @@ wrap_display_handler! {
             }
         }
         fn on_loading_progress_change(&self, _browser: Option<&mut Browser>, progress: f64) {
-            let mut nav = self.shared.navigation.lock().unwrap();
+            let mut nav = self.shared.edit_navigation();
             if !self.shared.renderer_crashed.load(Ordering::Acquire) {
                 nav.progress = (progress.clamp(0.,1.)*100.).round() as u8;
             }
         }
         fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
             if let Some(title) = title {
-                self.shared.navigation.lock().unwrap().title=title.to_string();
+                self.shared.edit_navigation().title=title.to_string();
                 *self.shared.title.lock().unwrap() = title.to_string();
             }
         }
@@ -245,7 +254,7 @@ wrap_load_handler! {
             failed: Option<&CefString>,
         ) {
             if code != Errorcode::ABORTED && frame.is_some_and(|f| f.is_main() != 0) {
-                let mut state = self.shared.navigation.lock().unwrap();
+                let mut state = self.shared.edit_navigation();
                 if self.shared.renderer_crashed.load(Ordering::Acquire) {
                     return;
                 }
@@ -311,7 +320,12 @@ fn route(shared: &Shared, to: String, disposition: WindowOpenDisposition, popup:
     if !popup && where_to == Placement::Current {
         return 0;
     }
-    shared.links.lock().unwrap().push_back((where_to, to));
+    shared
+        .events
+        .lock()
+        .unwrap()
+        .links
+        .push_back((shared.pane, where_to, to));
     1
 }
 wrap_request_handler! {
@@ -532,7 +546,7 @@ impl Engine {
     }
 
     pub fn click_id(&self, id: usize, x: i32, y: i32) {
-        if let Some(i) = self.pages.iter().position(|p| p.id == id) {
+        if let Some(i) = self.page_index.get(&id).copied() {
             self.click(i, x, y);
         }
     }
@@ -612,7 +626,7 @@ impl Engine {
         // SAFETY: main thread, freshly created DevTools view.
         let dock =
             Some(unsafe { ply_dock(browser.host().unwrap().window_handle(), id as i32, false) });
-        self.pages.push(Page {
+        self.add_page(Page {
             dock,
             id,
             browser,
@@ -622,7 +636,12 @@ impl Engine {
     }
 
     pub fn open_web_page(&mut self, id: usize) {
-        let shared = Arc::new(Shared::default());
+        let shared = Arc::new(Shared {
+            pane: id,
+            events: self.events.clone(),
+            ..Default::default()
+        });
+        self.events.lock().unwrap().changed.insert(id);
         let mut client = WebClient::new(
             id as i32,
             self.tab_backed && !self.runtime.profile.temporary(),
@@ -659,7 +678,7 @@ impl Engine {
             .expect("create Chromium view");
             (browser, None)
         };
-        self.pages.push(Page {
+        self.add_page(Page {
             dock,
             id,
             browser,
@@ -672,8 +691,12 @@ impl Engine {
         unsafe { ply_monitor(!self.runtime.profile.temporary()) };
     }
 
+    pub(super) fn add_page(&mut self, page: Page) {
+        self.page_index.insert(page.id, self.pages.len());
+        self.pages.push(page);
+    }
     fn page(&self, id: usize) -> Option<&Page> {
-        self.pages.iter().find(|p| p.id == id)
+        self.pages.get(*self.page_index.get(&id)?)
     }
     pub fn open_terminal(&mut self, id: usize, source: usize) -> bool {
         if self.handle(id).is_some() {
@@ -802,8 +825,12 @@ impl Engine {
             unsafe { ply_remove(view.as_ptr()) }
             return;
         }
-        if let Some(i) = self.pages.iter().position(|p| p.id == id) {
+        if let Some(i) = self.page_index.get(&id).copied() {
             let p = self.pages.swap_remove(i);
+            self.page_index.remove(&id);
+            if let Some(moved) = self.pages.get(i) {
+                self.page_index.insert(moved.id, i);
+            }
             if let Some(dock) = p.dock {
                 undock(dock);
                 if let Some(h) = p.browser.host() {
@@ -898,8 +925,12 @@ impl Engine {
         (previous != Some(&*state)).then(|| state.clone())
     }
 
-    pub fn take_link(&self, id: usize) -> Option<(Placement, String)> {
-        self.page(id)?.shared.links.lock().unwrap().pop_front()
+    pub fn changed_pages(&self) -> std::collections::BTreeSet<usize> {
+        std::mem::take(&mut self.events.lock().unwrap().changed)
+    }
+
+    pub fn take_link(&self) -> Option<(usize, Placement, String)> {
+        self.events.lock().unwrap().links.pop_front()
     }
     pub fn navigate(&self, id: usize, url: &str) {
         if let Some(page) = self.page(id)
@@ -944,6 +975,10 @@ impl Engine {
     pub fn prompt(&self, label: &str) {
         // SAFETY: the main thread copies the string before returning.
         unsafe { ply_prompt(label.as_ptr(), label.len()) }
+    }
+    pub fn toolbar_current(&self) -> bool {
+        // SAFETY: the toolbar and find panel are owned by this main thread.
+        unsafe { ply_toolbar_current() }
     }
     pub fn toolbar(&self, model: &str) {
         // SAFETY: the main-thread bridge copies the serialized controls synchronously.
@@ -1132,6 +1167,20 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn changes_coalesce_until_drained() {
+        let shared = Shared {
+            pane: 17,
+            ..Default::default()
+        };
+        shared.loading_changed(1, 0, 0);
+        shared.edit_navigation().progress = 42;
+        assert_eq!(shared.events.lock().unwrap().changed.pop_first(), Some(17));
+        assert!(shared.events.lock().unwrap().changed.is_empty());
+        shared.renderer_terminated();
+        assert_eq!(shared.events.lock().unwrap().changed.pop_first(), Some(17));
+    }
+
     #[test]
     fn renderer_crash_waits_for_explicit_navigation() {
         let shared = Shared::default();

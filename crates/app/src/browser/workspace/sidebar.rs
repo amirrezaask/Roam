@@ -3,7 +3,9 @@ mod completion;
 mod input;
 mod menu;
 mod palette;
+mod search;
 mod session;
+mod storage;
 mod strip;
 mod terminal;
 mod topics;
@@ -55,6 +57,9 @@ pub(super) struct Tab {
     pub(super) inactive_since: Option<Instant>,
 }
 impl Tab {
+    pub(super) fn key(&self) -> Id {
+        self.key
+    }
     fn visible_group(&self) -> Option<Id> {
         self.group.filter(|_| TAB_GROUPS)
     }
@@ -154,6 +159,11 @@ pub(super) struct Sidebar {
     path: Option<PathBuf>,
     history: Option<session::History>,
     completion: completion::Completion,
+    search: search::Search,
+    pub(super) pending: BTreeMap<Id, String>,
+    pub(super) session_dirty: bool,
+    storage: storage::Writer,
+    toolbar: std::cell::RefCell<Option<strip::Toolbar>>,
     session_synced: Option<Instant>,
     secondary: bool,
     pub(super) restoring: std::collections::BTreeSet<Id>,
@@ -173,6 +183,9 @@ pub(super) struct Sidebar {
     pub(super) hide_at: Option<Instant>,
 }
 impl Sidebar {
+    pub(super) fn forget_tab(&mut self, key: Id) {
+        self.recent.retain(|v| *v != key);
+    }
     pub(super) fn new() -> Self {
         let dir = if cfg!(test) {
             None
@@ -197,6 +210,11 @@ impl Sidebar {
             history,
             completion: completion::Completion::default(),
             session_synced: None,
+            pending: BTreeMap::new(),
+            session_dirty: true,
+            storage: Default::default(),
+            toolbar: Default::default(),
+            search: Default::default(),
             secondary: std::env::args().nth(1).as_deref() == Some("--open-group"),
             restoring: std::collections::BTreeSet::new(),
             offset: Cell::new(0),
@@ -244,10 +262,9 @@ impl Sidebar {
     pub(super) fn revision(&self) -> u64 {
         self.revision.get()
     }
-    pub(super) fn save(&self) -> std::io::Result<()> {
+    pub(super) fn save(&mut self) -> std::io::Result<()> {
+        self.storage.flush();
         if let Some(p) = &self.path {
-            std::fs::create_dir_all(p.parent().unwrap())?;
-            let tmp = p.with_extension(format!("{}.tmp", std::process::id()));
             let mut library = self.library.clone();
             if self.secondary {
                 library.session = std::fs::read(p)
@@ -255,8 +272,7 @@ impl Sidebar {
                     .and_then(|data| serde_json::from_slice::<Library>(&data).ok())
                     .and_then(|library| library.session);
             }
-            std::fs::write(&tmp, serde_json::to_vec(&library)?)?;
-            std::fs::rename(tmp, p)?;
+            storage::write(p, &library)?;
         }
         Ok(())
     }
@@ -567,19 +583,26 @@ impl Workspace {
             url: url.clone(),
         })
     }
-    pub(super) fn persist(&mut self) {
+    fn update_pins(&mut self) {
         self.side.library.pinned = self
             .tabs
             .iter()
             .filter(|t| t.pinned)
             .filter_map(|t| Some((t.favorite, self.link(t)?)))
             .collect();
+    }
+    pub(super) fn persist(&mut self) {
+        self.side.session_dirty = true;
+        self.update_pins();
         if let Err(e) = self.side.save() {
             eprintln!("Ply sidebar save failed: {e}");
         }
     }
 }
 impl Window {
+    pub(in crate::browser) fn flush_session(&mut self) {
+        self.ws.side.storage.flush();
+    }
     pub(super) fn reopen(&mut self, tx: &mut Tx) {
         match self.ws.closed.pop() {
             Some(Closed::Pane(url)) => self.split(false, &url, tx),
@@ -606,10 +629,7 @@ impl Window {
         }
         let key = self.ws.tabs[i].key;
         let old = self.ws.tabs[self.ws.active].key;
-        self.ws
-            .side
-            .recent
-            .retain(|v| *v != key && *v != old && self.ws.tabs.iter().any(|t| t.key == *v));
+        self.ws.side.recent.retain(|v| *v != key && *v != old);
         if old != key {
             self.ws.side.recent.insert(0, old)
         }
@@ -621,13 +641,13 @@ impl Window {
     }
     pub(super) fn links(&mut self, tx: &mut Tx) -> bool {
         use browser_engine::Placement;
-        let Some((id, (target, url))) = self
-            .ws
-            .panes
-            .keys()
-            .find_map(|&id| Some((id, self.engine.take_link(id)?)))
-        else {
-            return false;
+        let (id, target, url) = loop {
+            let Some(event) = self.engine.take_link() else {
+                return false;
+            };
+            if self.ws.panes.contains_key(&event.0) {
+                break event;
+            }
         };
         if target == Placement::Current {
             self.engine.navigate(id, &url);
