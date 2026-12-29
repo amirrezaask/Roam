@@ -1676,8 +1676,10 @@ bool ply_check_address(void) {
     NSRect field = address.field.frame;
     if (NSWidth(field) < 90 || !NSContainsRect(target, field) ||
         NSMinY(field) < 0 || NSMaxY(field) > 52) return false;
+    NSDictionary *model = [NSJSONSerialization JSONObjectWithData:lastToolbar options:0 error:nil];
+    if ([model[@"singleTab"] boolValue] && (!tabStrip.hidden || !tabRow.hidden || closers.count ||
+        [model[@"sidebar"] doubleValue] != 0 || [model[@"chromeHeight"] doubleValue] != 52)) return false;
     if (!tabStrip.hidden) {
-        NSDictionary *model = [NSJSONSerialization JSONObjectWithData:lastToolbar options:0 error:nil];
         NSRect row = [tabStrip convertRect:tabStrip.bounds toView:shell];
         CGFloat top = shell.isFlipped ? NSMinY(row) : NSHeight(shell.bounds) - NSMaxY(row);
         if (top != 52 || NSHeight(row) != 32 || NSMinX(row) != 8 ||

@@ -24,13 +24,16 @@ impl Workspace {
         BAR + if self.horizontal() { 36. } else { 0. }
     }
     pub(in crate::browser) fn horizontal(&self) -> bool {
-        self.prefs.look.tabs == "Horizontal"
+        self.tabs.len() > 1 && self.prefs.look.tabs == "Horizontal"
+    }
+    pub(in crate::browser::workspace) fn vertical_tabs(&self) -> bool {
+        self.tabs.len() > 1 && self.prefs.look.tabs == "Vertical"
     }
     pub(in crate::browser::workspace) fn sidebar_width(&self, w: f32) -> f32 {
-        if self.horizontal() {
-            0.
-        } else {
+        if self.vertical_tabs() {
             self.side.width(w)
+        } else {
+            0.
         }
     }
     pub(super) fn members(&self) -> Vec<usize> {
@@ -207,7 +210,7 @@ impl Window {
                     _ => {}
                 }
             }
-        } else if ws.side.visible && !ws.side.busy() {
+        } else if ws.vertical_tabs() && ws.side.visible && !ws.side.busy() {
             let width = ws.side.width(w);
             let x = if ws.side.right() { w - width } else { 0. };
             for (i, &row) in ws
@@ -233,7 +236,7 @@ impl Window {
             }
         }
         let model = serde_json::json!({
-            "chromeHeight":ws.chrome_height(),"paneID":ws.id(),"canReopen":!ws.closed.is_empty(),"multiple":ws.tab().ids().nth(1).is_some(),"canDetach":ws.tabs.len()>1 || ws.tab().ids().nth(1).is_some(),
+            "singleTab":ws.tabs.len() == 1, "chromeHeight":ws.chrome_height(),"paneID":ws.id(),"canReopen":!ws.closed.is_empty(),"multiple":ws.tab().ids().nth(1).is_some(),"canDetach":ws.tabs.len()>1 || ws.tab().ids().nth(1).is_some(),
             "paneRight":ws.area.get().x+ws.area.get().w,"paneTop":ws.area.get().y,"width":w,"rail":rail,"tabs":tabs,"private":browser_engine::private_window(),
             "agent":self.focused_kind()==PaneKind::Agent,"working":self.engine.agent_count(),
             "terminal":self.focused_kind()==PaneKind::Terminal,"directory":self.engine.terminal_value(self.ws.id(),3),"shell":self.engine.terminal_value(self.ws.id(),8),

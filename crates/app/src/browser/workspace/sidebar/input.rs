@@ -40,6 +40,9 @@ impl Window {
         tx: &mut Tx,
     ) -> Option<bool> {
         if matches!(code, 93 | 94) {
+            if self.ws.tabs.len() == 1 {
+                return Some(false);
+            }
             self.preview_tab(code == 93, tx);
             return Some(true);
         }
@@ -91,7 +94,11 @@ impl Window {
             return Some(true);
         }
         if code == 85 || code == 86 {
-            if !self.ws.side.hover() || self.editing || self.ws.side.preview.is_some() {
+            if !self.ws.vertical_tabs()
+                || !self.ws.side.hover()
+                || self.editing
+                || self.ws.side.preview.is_some()
+            {
                 return Some(false);
             }
             if code == 85 {

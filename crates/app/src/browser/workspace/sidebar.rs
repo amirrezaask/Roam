@@ -405,7 +405,12 @@ impl Workspace {
     }
     fn hit_row(&self, x: f32, y: f32) -> Option<Row> {
         let a = self.area.get();
-        if !self.side.visible || y < a.y || y > a.y + a.h || (x >= a.x && x < a.x + a.w) {
+        if !self.vertical_tabs()
+            || !self.side.visible
+            || y < a.y
+            || y > a.y + a.h
+            || (x >= a.x && x < a.x + a.w)
+        {
             return None;
         }
         let left = if self.side.right() { a.w } else { 0. };
@@ -850,6 +855,34 @@ mod tests {
         ws.reorder(Row::Tab(1), Row::Heading("Tabs"));
         assert_eq!(ws.tabs[ws.active].group, Some(10));
     }
+    #[test]
+    fn single_tab_reclaims_both_bars_even_with_split_panes() {
+        for layout in ["Vertical", "Horizontal"] {
+            let mut ws = workspace();
+            ws.prefs.look.tabs = layout.into();
+            ws.tabs.truncate(1);
+            ws.tab_mut().insert(1, Right);
+            assert_eq!(ws.chrome_height(), BAR);
+            assert_eq!(ws.sidebar_width(1180.), 0.);
+            assert_eq!(ws.hit_row(12., ws.row_y(0) + 10.), None);
+            ws.tabs.push(Tab::new(2, 2));
+            assert_eq!(
+                ws.chrome_height(),
+                if layout == "Horizontal" { 88. } else { BAR }
+            );
+            assert_eq!(
+                ws.sidebar_width(1180.),
+                if layout == "Vertical" { 246. } else { 0. }
+            );
+            ws.active = 1;
+            assert!(ws.remove(2));
+            assert_eq!(ws.chrome_height(), BAR);
+            assert_eq!(ws.sidebar_width(1180.), 0.);
+            assert_eq!(ws.prefs.look.tabs, layout);
+            assert!(ws.side.visible);
+        }
+    }
+
     #[test]
     fn single_browser_keeps_its_viewport_when_other_tabs_open() {
         let mut ws = workspace();

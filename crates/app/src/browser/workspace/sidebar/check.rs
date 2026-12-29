@@ -76,7 +76,12 @@ impl Window {
         self.side_input(98, background as f32, 0., tx);
         assert_eq!(self.ws.id(), focus);
         assert_eq!(self.ws.tabs.len(), 1);
-        assert_eq!(self.engine.address_text().unwrap(), draft);
+        for layout in ["Horizontal", "Vertical"] {
+            self.ws.prefs.look.tabs = layout.into();
+            self.toolbar(1050.);
+            self.engine.check_address();
+            assert_eq!(self.engine.address_text().unwrap(), draft);
+        }
         self.perform(Action::Page, tx);
         self.side_input(98, background as f32, 0., tx);
         assert_eq!(self.ws.id(), focus);

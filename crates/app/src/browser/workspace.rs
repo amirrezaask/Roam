@@ -134,8 +134,7 @@ impl Workspace {
     fn has_headers(&self, count: usize) -> bool {
         count > 1
             || (self.panes[&self.id()].kind() != PaneKind::Browser
-                && !self.horizontal()
-                && self.tabs.len() > 1
+                && self.vertical_tabs()
                 && !self.tab().zoom)
     }
     fn tab_mut(&mut self) -> &mut Canvas {
@@ -492,7 +491,7 @@ impl Window {
                 self.activate(self.ws.switch(code == 27), tx);
                 return;
             }
-            28 if self.ws.horizontal() => return self.tab_picker(),
+            28 if !self.ws.vertical_tabs() => return self.tab_picker(),
             28 => {
                 self.ws.side.visible = !self.ws.side.visible;
                 self.ws.side.hide_at = None;
@@ -796,7 +795,7 @@ impl Window {
             width,
             ws.chrome_height(),
             ws.side.right(),
-            ws.side.hover() && !ws.horizontal(),
+            ws.side.hover() && ws.vertical_tabs(),
             d,
         );
         if ws.badge_until.is_some() && w > 630. {
@@ -817,7 +816,7 @@ impl Window {
                     .child(text(name).font(tok::type_::BODY).color(theme.text)),
             );
         }
-        if !ws.horizontal() {
+        if ws.vertical_tabs() {
             root = ws.sidebar(root, w, h, d);
         }
         let rects = ws.page_layout(area);
@@ -870,12 +869,21 @@ impl Window {
         if area.w <= 0. || area.h <= 0. {
             return;
         }
-        let rail = self.ws.rail_width();
+        // The last measured bounds may still include the previous tab bar.
+        let width = area.w + self.ws.rail_width();
+        let rail = self.ws.sidebar_width(width);
+        let top = self.ws.chrome_height() + if self.nav.error.is_some() { 34. } else { 0. };
+        let area = Rect {
+            x: if self.ws.side.right() { 0. } else { rail },
+            y: top,
+            w: width - rail,
+            h: area.y + area.h - top,
+        };
         self.engine.canvas(
             rail,
             self.ws.chrome_height(),
             self.ws.side.right(),
-            self.ws.side.hover() && !self.ws.horizontal(),
+            self.ws.side.hover() && self.ws.vertical_tabs(),
             self.duration(),
         );
         self.arrange_native_tiles(&self.ws.page_layout(area));

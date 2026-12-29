@@ -446,7 +446,7 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
     CGFloat rail = [m[@"sidebar"] doubleValue];
     BOOL separate = browser && !compact && rail > 0 && ![m[@"rightSidebar"] boolValue];
     NSView *navigation = capsule(0, 84, browser && !separate ? 108 : 36);
-    tool(navigation, 28, horizontal ? @"rectangle.stack" :
+    tool(navigation, 28, (horizontal || [m[@"singleTab"] boolValue]) ? @"rectangle.stack" :
          [m[@"rightSidebar"] boolValue] ? @"sidebar.right" : @"sidebar.left", @"Tabs", 2, YES);
     NSView *history = capsule(4, rail + 8, separate ? 72 : 0);
     if (browser) {
