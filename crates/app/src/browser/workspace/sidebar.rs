@@ -595,7 +595,7 @@ impl Window {
     }
     fn prompt(&mut self, editor: Editor, value: &str) {
         self.ws.side.editor = editor;
-        self.edit(value);
+        self.edit(value, false);
         self.results(value);
         self.editing = true;
         self.engine.prompt(match editor {
@@ -623,7 +623,10 @@ impl Window {
     pub(super) fn sidebar_command(&mut self, code: i32, tx: &mut Tx) {
         let t = &self.ws.tabs[self.ws.active];
         match code {
-            33 => self.create_tab(HOME, t.visible_group(), String::new(), tx),
+            33 => {
+                self.create_tab(HOME, t.visible_group(), String::new(), tx);
+                self.perform(Action::Address, tx);
+            }
             34 | 38 if !TAB_GROUPS => {}
             34 => self.prompt(Editor::Group, ""),
             35 => self.prompt(Editor::Name(t.key), &self.ws.label(t)),

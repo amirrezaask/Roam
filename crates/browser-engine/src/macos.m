@@ -693,11 +693,14 @@ void ply_focus_shell(void) {
     [shell.window makeFirstResponder:shell];
 }
 // A sibling above the native CEF tiles keeps the editor visible over live pages.
+static NSButton *location;
+void ply_address_hide(void);
 @interface PlyAddress : NSView <NSTextFieldDelegate>
 @property(nonatomic, strong) NSView *panel;
 @property(nonatomic, strong) NSTextField *field;
 @property(nonatomic, strong) NSTextField *error;
 @property(nonatomic, strong) NSView *results;
+@property BOOL anchored;
 @property NSInteger chosen;
 @property(copy) NSArray<NSString *> *destinations;
 @property(copy) NSString *typed;
@@ -716,6 +719,24 @@ static __weak PlyAddress *address;
     [super layout];
     CGFloat w = MIN(600, self.bounds.size.width - 48);
     CGFloat extra = self.results.subviews.count * 32;
+    if (self.anchored) {
+        NSRect target = location && !location.hidden
+            ? [self convertRect:location.bounds fromView:location] : NSMakeRect(100, 10, self.bounds.size.width-200, 32);
+        self.field.frame = NSMakeRect(NSMinX(target)+3, 17, NSWidth(target)-6, 19);
+        w = MIN(self.bounds.size.width-20, MAX(390, NSWidth(target)+72));
+        CGFloat x = MAX(10, MIN(self.bounds.size.width-w-10, round(NSMidX(target)-w/2)));
+        CGFloat h = extra + (self.error.hidden ? 12 : 40);
+        BOOL opening = self.panel.hidden && (extra || !self.error.hidden);
+        self.panel.hidden = !extra && self.error.hidden;
+        self.panel.frame = NSMakeRect(x, 51, w, h);
+        self.results.frame = NSMakeRect(6, h-extra-6, w-12, extra);
+        NSInteger i = 0;
+        for (NSView *row in self.results.subviews)
+            row.frame = NSMakeRect(0, extra - 32 * (++i), w-12, 31);
+        self.error.frame = NSMakeRect(14, 8, w-28, 20);
+        if (opening) animate(self.panel.layer, @"opacity", @0, @1, duration * 0.55);
+        return;
+    }
     CGFloat h = (self.error.hidden ? 60 : 88) + extra;
     self.results.frame = NSMakeRect(10, self.error.hidden ? 6 : 34, w - 20, extra);
     NSInteger i = 0;
@@ -728,6 +749,10 @@ static __weak PlyAddress *address;
     self.error.frame = NSMakeRect(49, 12, w - 64, 20);
     self.panel.subviews.firstObject.frame = NSMakeRect(18, h - 40, 20, 20);
     self.panel.subviews.lastObject.frame = NSMakeRect(w - 34, h - 38, 16, 16);
+}
+- (NSView *)hitTest:(NSPoint)point {
+    NSView *hit = [super hitTest:point];
+    return self.anchored && hit == self ? nil : hit;
 }
 - (void)controlTextDidChange:(NSNotification *)note {
     self.error.hidden = YES;
@@ -810,7 +835,8 @@ static NSImageView *addressSymbol(NSString *name) {
     return v;
 }
 
-void ply_address_show(const uint8_t *bytes, size_t n) {
+void ply_address_show(const uint8_t *bytes, size_t n, bool anchored) {
+    ply_address_hide();
     NSView *parent = root();
     PlyAddress *overlay = [[PlyAddress alloc] initWithFrame:parent.bounds];
     overlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -818,7 +844,8 @@ void ply_address_show(const uint8_t *bytes, size_t n) {
         [NSAppearance appearanceNamed:darkUI ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
     overlay.wantsLayer = YES;
     overlay.layer.zPosition = 1000;
-    overlay.layer.backgroundColor = [NSColor colorWithWhite:0 alpha:0.22].CGColor;
+    overlay.anchored = anchored;
+    if (!anchored) overlay.layer.backgroundColor = [NSColor colorWithWhite:0 alpha:0.22].CGColor;
     NSView *panel = overlay.panel = [NSView new];
     panel.wantsLayer = YES;
     panel.layer.backgroundColor = (darkUI ? [NSColor colorWithSRGBRed:0.15
@@ -835,27 +862,33 @@ void ply_address_show(const uint8_t *bytes, size_t n) {
     panel.layer.shadowRadius = 26;
     panel.layer.shadowOffset = CGSizeMake(0, -8);
     [overlay addSubview:panel];
-    [panel addSubview:addressSymbol(@"magnifyingglass")];
+    if (!anchored) [panel addSubview:addressSymbol(@"magnifyingglass")];
     NSTextField *field = overlay.field = [NSTextField new];
     field.bordered = NO;
     field.drawsBackground = NO;
     field.focusRingType = NSFocusRingTypeNone;
     field.usesSingleLineMode = YES;
-    field.font = [NSFont systemFontOfSize:18];
-    field.placeholderString = @"Search Google or enter an address";
+    field.font = [NSFont systemFontOfSize:anchored ? 13 : 18];
+    field.placeholderString = anchored ? @"Search or enter website name" : @"Search Google or enter an address";
     field.accessibilityLabel = @"Address or search";
     field.stringValue = [[NSString alloc] initWithBytes:bytes
                                                  length:n
                                                encoding:NSUTF8StringEncoding];
     field.delegate = overlay;
-    [panel addSubview:field];
+    [(anchored ? overlay : panel) addSubview:field];
     overlay.results = [NSView new];
     [panel addSubview:overlay.results];
     overlay.error = [NSTextField labelWithString:@""];
     overlay.error.hidden = YES;
     overlay.error.textColor = NSColor.systemOrangeColor;
     [panel addSubview:overlay.error];
-    [panel addSubview:addressSymbol(@"return")];
+    if (!anchored) [panel addSubview:addressSymbol(@"return")];
+    else {
+        panel.hidden = YES;
+        panel.layer.shadowOpacity = 0.18;
+        panel.layer.shadowRadius = 14;
+        location.alphaValue = 0;
+    }
     address = overlay;
     editingAddress = YES;
     for (PlyTile *tile in canvas.subviews)
@@ -864,6 +897,10 @@ void ply_address_show(const uint8_t *bytes, size_t n) {
     overlay.needsLayout = YES;
     [overlay layoutSubtreeIfNeeded];
     [field selectText:nil];
+    if (anchored) {
+        animate(field.layer, @"opacity", @0, @1, duration * 0.35);
+        return;
+    }
     animate(panel.layer, @"transform.scale", @0.97, @1, duration * 0.68);
     animate(overlay.layer, @"opacity", @0, @1, duration * 0.55);
 }
@@ -970,6 +1007,7 @@ void ply_menu(const uint8_t *bytes, size_t n) {
 void ply_address_hide(void) {
     if (!address)
         return;
+    location.alphaValue = 1;
     [address removeFromSuperview];
     address = nil;
     editingAddress = NO;
@@ -1162,6 +1200,17 @@ void ply_monitor(void) {
           ply_open_settings();
           return nil;
       }
+      if (address.anchored && (event.type == NSEventTypeLeftMouseDown ||
+                               event.type == NSEventTypeRightMouseDown)) {
+          NSPoint point = [address.superview convertPoint:event.locationInWindow fromView:nil];
+          if ([address hitTest:point]) return event;
+          NSView *hit = [view hitTest:[view.superview convertPoint:event.locationInWindow fromView:nil]];
+          if ([hit isKindOfClass:PlyTabClose.class] && !((PlyTabClose *)hit).selectedTab)
+              return event;
+          // Dismiss without swallowing the original click on a tab, tool or page.
+          ply_address_hide();
+          emit(6, 0, 0);
+      }
       if (address) {
           if (event.type == NSEventTypeKeyDown && event.keyCode == 36 &&
               mods == NSEventModifierFlagCommand) {
@@ -1184,6 +1233,18 @@ void ply_monitor(void) {
               }[key];
               if (edit) {
                   [NSApp sendAction:NSSelectorFromString(edit) to:nil from:nil];
+                  return nil;
+              }
+          }
+          if (address.anchored && event.type == NSEventTypeKeyDown &&
+              (mods & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) &&
+              ![(NSTextView *)address.field.currentEditor hasMarkedText]) {
+              NSNumber *action = shortcuts[@"browser"][chord(event)];
+              if (event.keyCode == 48 && (mods & NSEventModifierFlagControl))
+                  action = mods & NSEventModifierFlagShift ? @94 : @93;
+              if (action) {
+                  emit(6, 0, 0);
+                  emit(action.intValue, 0, 0);
                   return nil;
               }
           }

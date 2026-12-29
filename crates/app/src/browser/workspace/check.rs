@@ -534,9 +534,9 @@ impl Check {
                 if std::env::var_os("PLY_CHECK_M3").is_some() {
                     s.command(33, tx);
                     assert_eq!(s.ws.active, 1);
-                    assert!(!s.editing);
+                    assert!(s.editing);
+                    assert_eq!(s.engine.address_text().as_deref(), Some(""));
                     assert!(s.nav.url.is_empty() || s.nav.url == HOME);
-                    s.perform(Action::Address, tx);
                     s.finish_editor(&self.url, false, 0, tx);
                     assert_eq!(s.ws.tabs.len(), 2);
                     s.command(34, tx);

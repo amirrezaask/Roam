@@ -90,7 +90,7 @@ impl Window {
                 } else {
                     &self.nav.url
                 };
-                self.edit(value);
+                self.edit(value, true);
                 self.editing = true;
             }
             Action::Back | Action::Forward | Action::Reload | Action::Stop | Action::Page => {
@@ -103,16 +103,16 @@ impl Window {
         }
     }
 
-    fn edit(&self, value: &str) {
+    fn edit(&self, value: &str, toolbar: bool) {
         self.engine.action(self.ws.id(), Action::Address);
-        self.engine.show_address(value);
+        self.engine.show_address(value, toolbar);
     }
 
     fn submit(&mut self, value: &str, tx: &mut Tx) {
         match destination(value) {
             Err(e) => {
                 if !self.editing {
-                    self.edit(value);
+                    self.edit(value, true);
                     self.editing = true;
                 }
                 self.engine.address_error(e);

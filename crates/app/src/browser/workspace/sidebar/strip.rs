@@ -1,4 +1,24 @@
 use super::*;
+// Keep the origin legible at rest. The native editor receives the full URL.
+fn address_label(value: &str) -> String {
+    if value.is_empty() || value == HOME {
+        return String::new();
+    }
+    Url::parse(value)
+        .ok()
+        .filter(|url| matches!(url.scheme(), "http" | "https"))
+        .map_or_else(
+            || value.to_owned(),
+            |url| {
+                let origin = url.origin().ascii_serialization();
+                origin
+                    .strip_prefix("https://")
+                    .unwrap_or(&origin)
+                    .to_owned()
+            },
+        )
+}
+
 impl Workspace {
     pub(in crate::browser) fn horizontal(&self) -> bool {
         self.prefs.look.tabs == "Horizontal"
@@ -110,13 +130,17 @@ impl Window {
                 .iter()
                 .position(|&i| ws.tabs[i].key == active.key)
                 .unwrap_or_default();
-            let available = w
-                - if w < 780. { 348. } else { 572. }
-                - if browser_engine::private_window() {
-                    72.
+            let available =
+                w - if self.focused_kind() == PaneKind::Browser {
+                    160.
                 } else {
                     0.
-                };
+                } - if w < 780. { 348. } else { 572. }
+                    - if browser_engine::private_window() {
+                        72.
+                    } else {
+                        0.
+                    };
             let count = members
                 .len()
                 .min((available / 116.).floor().max(1.) as usize);
@@ -156,6 +180,7 @@ impl Window {
             "agent":self.focused_kind()==PaneKind::Agent,"working":self.engine.agent_count(),
             "terminal":self.focused_kind()==PaneKind::Terminal,"directory":self.engine.terminal_value(self.ws.id(),3),"shell":self.engine.terminal_value(self.ws.id(),8),
             "metal":self.focused_kind()==PaneKind::Metal,"browser":self.focused_kind()==PaneKind::Browser,"zoom":self.zoomed(),
+            "address":address_label(&self.nav.url),"sidebar":ws.sidebar_width(w),"rightSidebar":ws.side.right(),
             "back":self.nav.back,"forward":self.nav.forward,"loading":self.nav.loading,
         });
         self.engine.toolbar(&model.to_string());
@@ -170,5 +195,20 @@ impl Window {
                 self.activate(i, tx);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn resting_address_distinguishes_origins_and_omits_credentials() {
+        assert_eq!(address_label(HOME), "");
+        assert_eq!(
+            address_label("https://user:pass@example.org:8443/path?q=1"),
+            "example.org:8443"
+        );
+        assert_eq!(address_label("http://[::1]:8000/test"), "http://[::1]:8000");
+        assert_eq!(address_label("https://example.org/"), "example.org");
     }
 }

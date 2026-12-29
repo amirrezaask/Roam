@@ -115,7 +115,7 @@ unsafe extern "C" {
     fn ply_check_aux_close() -> bool;
     fn ply_dock(handle: *mut c_void, id: i32) -> *mut c_void;
     fn ply_undock(handle: *mut c_void);
-    fn ply_address_show(bytes: *const u8, n: usize);
+    fn ply_address_show(bytes: *const u8, n: usize, toolbar: bool);
     fn ply_address_hide();
     fn ply_address_error(bytes: *const u8, n: usize);
     fn ply_address_text() -> *const std::ffi::c_char;
@@ -875,9 +875,9 @@ impl Engine {
         // SAFETY: AppKit copies all labels before scheduling presentation.
         unsafe { ply_menu(items.as_ptr(), items.len()) }
     }
-    pub fn show_address(&self, value: &str) {
+    pub fn show_address(&self, value: &str, toolbar: bool) {
         // SAFETY: AppKit copies the borrowed UTF-8 bytes synchronously on the UI thread.
-        unsafe { ply_address_show(value.as_ptr(), value.len()) }
+        unsafe { ply_address_show(value.as_ptr(), value.len(), toolbar) }
     }
     pub fn address_error(&self, message: &str) {
         // SAFETY: AppKit copies the borrowed UTF-8 bytes synchronously on the UI thread.

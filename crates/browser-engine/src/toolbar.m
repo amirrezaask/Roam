@@ -41,6 +41,7 @@ static void placeClose(NSView *parent, NSRect row, NSArray *tab) {
         button.bordered = NO;
         button.title = @"";
         button.imagePosition = NSImageOnly;
+        button.imageScaling = NSImageScaleProportionallyDown;
         button.image = [NSImage imageWithSystemSymbolName:@"xmark.circle.fill" accessibilityDescription:@"Close Tab"];
         button.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:15 weight:NSFontWeightRegular];
         button.contentTintColor = NSColor.secondaryLabelColor;
@@ -204,7 +205,7 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
     NSArray *tabs = m[@"tabs"];
     BOOL horizontal = tabs.count > 0, browser = [m[@"browser"] boolValue];
     CGFloat w = [m[@"width"] doubleValue];
-    BOOL compact = horizontal && w < 780;
+    BOOL compact = (horizontal || browser) && w < 780;
     BOOL zoom = [m[@"zoom"] boolValue];
     if (paneZoom != zoom) {
         paneZoom = zoom;
@@ -246,18 +247,41 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
     restoreGlass.hidden = !zoom;
     for (NSButton *button in tools.allValues)
         button.hidden = YES;
-    NSView *navigation = capsule(0, 84, browser && !compact ? 108 : 36);
-    tool(navigation, 28, horizontal ? @"rectangle.stack" : @"sidebar.left",
-         @"Tabs", 2, YES);
-    if (browser && !compact) {
-        tool(navigation, 2, @"chevron.left", @"Back", 38, [m[@"back"] boolValue]);
-        tool(navigation, 3, @"chevron.right", @"Forward", 74, [m[@"forward"] boolValue]);
+    CGFloat rail = [m[@"sidebar"] doubleValue];
+    BOOL separate = browser && !compact && rail > 0 && ![m[@"rightSidebar"] boolValue];
+    NSView *navigation = capsule(0, 84, browser && !separate ? 108 : 36);
+    tool(navigation, 28, horizontal ? @"rectangle.stack" :
+         [m[@"rightSidebar"] boolValue] ? @"sidebar.right" : @"sidebar.left", @"Tabs", 2, YES);
+    NSView *history = capsule(4, rail + 8, separate ? 72 : 0);
+    if (browser) {
+        CGFloat x = separate ? 2 : 38;
+        tool(separate ? history : navigation, 2, @"chevron.left", @"Back", x, [m[@"back"] boolValue]);
+        tool(separate ? history : navigation, 3, @"chevron.right", @"Forward", x+36, [m[@"forward"] boolValue]);
     }
-    CGFloat start = browser && !compact ? 200 : 128;
+    CGFloat start = browser ? (separate ? rail + 88 : 200) : 128;
     BOOL isTerminal=[m[@"terminal"] boolValue];
     BOOL agent=[m[@"agent"] boolValue];
-    CGFloat contextWidth = agent ? 108 : isTerminal ? (w>820 ? 268 : 108) : browser ? (compact ? 72 : 144) : 36;
+    BOOL activeAgents=!agent && [m[@"working"] intValue]>0;
+    CGFloat rightWidth = (activeAgents?36:0) + (compact ? 72 : 144) + (zoom ? 36 : 0);
+    BOOL devTools = browser && !compact && w >= 900;
+    if (devTools) rightWidth += 36;
+    CGFloat right = w - rightWidth - 18;
+    privateLabel.hidden = ![m[@"private"] boolValue];
+    privateLabel.frame = NSMakeRect(start, 17, 62, 18);
+    if (!privateLabel.hidden) start += 66;
+    CGFloat contextWidth = agent ? 108 : isTerminal ? (w>820 ? 268 : 108) : 36;
+    if (browser) {
+        CGFloat space = right - start;
+        if (horizontal && space >= 328) {
+            contextWidth = MIN(MAX(204, round(space * 0.42)), space - 124);
+        } else {
+            contextWidth = MIN(space, MAX(320, round((w - rail) * 0.46)));
+            CGFloat center = (w + ([m[@"rightSidebar"] boolValue] ? -rail : rail)) / 2;
+            start = MAX(start, MIN(right - contextWidth, round(center - contextWidth / 2)));
+        }
+    }
     NSView *context = capsule(1, start, contextWidth);
+    location.hidden = !browser;
     if (agent) {
         tool(context,134,@"square.and.pencil",@"New Conversation",2,YES);
         tool(context,135,@"clock",@"Conversation History",38,YES);
@@ -274,22 +298,33 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
         folder.title=[NSString stringWithFormat:@"  %@  ·  %@",[m[@"directory"] lastPathComponent],m[@"shell"]];
         folder.toolTip=m[@"directory"];
     } else if (browser) {
-        tool(context, 1, @"magnifyingglass", @"Search or enter an address", 2, YES);
-        tool(context, 65, @"shield.lefthalf.filled", @"Privacy", 38, YES);
-        if (!compact) {
-            if ([m[@"loading"] boolValue])
-                tool(context, 67, @"xmark", @"Stop", 74, YES);
-            else
-                tool(context, 4, @"arrow.clockwise", @"Reload", 74, YES);
-            tool(context, 5, @"chevron.left.forwardslash.chevron.right", @"Developer Tools", 110, YES);
+        if (!location) {
+            location = [NSButton buttonWithTitle:@"" target:NSApp action:@selector(sidebarAction:)];
+            location.bordered = NO;
+            location.tag = 1;
+            location.font = [NSFont systemFontOfSize:13];
+            location.cell.lineBreakMode = NSLineBreakByTruncatingMiddle;
+            location.accessibilityLabel = @"Search or enter an address";
         }
+        if (location.superview != context) [context addSubview:location];
+        NSString *host = m[@"address"];
+        BOOL empty = !host.length;
+        location.title = empty ? @"Search or enter website name" : host;
+        location.toolTip = empty ? location.title : host;
+        location.contentTintColor = empty ? NSColor.secondaryLabelColor : NSColor.labelColor;
+        location.frame = NSMakeRect(36, 2, contextWidth - 72, 32);
+        tool(context, 65, @"shield.lefthalf.filled", @"Privacy", 2, YES);
+        if ([m[@"loading"] boolValue])
+            tool(context, 67, @"xmark", @"Stop", contextWidth-34, YES);
+        else
+            tool(context, 4, @"arrow.clockwise", @"Reload", contextWidth-34, !empty);
+        location.alphaValue = address.anchored ? 0 : 1;
+        if (address.anchored) address.needsLayout = YES;
     } else if ([m[@"metal"] boolValue]) {
         tool(context, 74, @"eraser", @"Clear Test Text", 2, YES);
     } else {
         tool(context, 5, @"xmark", @"Close Developer Tools", 2, YES);
     }
-    BOOL activeAgents=!agent && [m[@"working"] intValue]>0;
-    CGFloat rightWidth = (activeAgents?36:0) + (compact ? 72 : 144) + (zoom ? 36 : 0);
     NSView *actions = capsule(2, w - rightWidth - 10, rightWidth);
     tool(actions, 33, @"plus", @"New Tab", rightWidth - 34, YES);
     tool(actions, 13, @"rectangle.split.2x1", @"Split Right", rightWidth - 70, YES);
@@ -297,17 +332,16 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
         tool(actions, 14, @"rectangle.split.1x2", @"Split Down", rightWidth - 106, YES);
         tool(actions, 61, @"arrow.down.circle", @"Downloads", rightWidth - 142, YES);
     }
+    if (devTools) tool(actions, 5, @"chevron.left.forwardslash.chevron.right", @"Developer Tools", rightWidth-178, YES);
     if (activeAgents) tool(actions,136,@"waveform.circle.fill",@"Agent Activity",zoom?38:2,YES);
     if (zoom)
         tool(actions, 16, @"arrow.down.right.and.arrow.up.left", @"Unzoom Pane (toolbar)", 2, YES);
-    privateLabel.hidden = ![m[@"private"] boolValue];
-    privateLabel.frame = NSMakeRect(start + contextWidth + 8, 17, 62, 18);
-    CGFloat left = start + contextWidth + 8 + (privateLabel.hidden ? 0 : 72);
-    CGFloat right = w - rightWidth - 18;
-    CGFloat width = MIN(right - left - 6, 212 * tabs.count);
+    CGFloat left = start + contextWidth + 8;
+    CGFloat width = MIN(MAX(0, right - left - 6), 212 * tabs.count);
+    BOOL showStrip = horizontal && width >= 90;
     CGFloat origin = left + (right - left - width - 6) / 2;
-    NSView *strip = capsule(3, origin, horizontal ? width + 6 : 0);
-    NSArray *rows = horizontal ? tabs : m[@"rail"];
+    NSView *strip = capsule(3, origin, showStrip ? width + 6 : 0);
+    NSArray *rows = horizontal ? (showStrip ? tabs : @[]) : m[@"rail"];
     NSMutableSet *unused = [NSMutableSet setWithArray:closers.allKeys];
     for (NSArray *tab in rows) [unused removeObject:tab[0]];
     for (NSNumber *key in unused) {
@@ -316,8 +350,8 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
         [button removeFromSuperview];
         [closers removeObjectForKey:key];
     }
-    tabStrip.hidden = !horizontal;
-    if (!horizontal) {
+    tabStrip.hidden = !showStrip;
+    if (!showStrip) {
         for (NSArray *tab in rows) {
             CGFloat y = [tab[4] doubleValue], h = [tab[6] doubleValue];
             if (!parent.isFlipped) y = NSHeight(parent.bounds) - y - h;

@@ -26,9 +26,9 @@ scripts/check-m9              # Mixed native panes and Chromium
 scripts/check-m10             # Embedded Ghostty, shell lifecycle and input
 ```
 
-Use ⌘T for an empty tab and ⌘L to enter an address. In Settings → Appearance choose vertical tabs (default) or horizontal tabs in the toolbar. ⌘S toggles the sidebar or lists all horizontal tabs. Right-click a tab to manage it. The bottom menu controls placement, hover reveal and Control-Tab previews. Tab groups are temporarily disabled. Existing group assignments stay in saved sessions.
+Use ⌘T for a new tab with the address field focused. In Settings → Appearance choose vertical tabs (default) or horizontal tabs in the toolbar. ⌘S toggles the sidebar or lists all horizontal tabs. Right-click a tab to manage it. The bottom menu controls placement, hover reveal and Control-Tab previews. Tab groups are temporarily disabled. Existing group assignments stay in saved sessions.
 
-Press ⌘L or click the magnifier to open a floating field for a web address or Google search. Return opens it and Escape cancels editing. Use ⌘[ and ⌘] for history, ⌘R to reload and ⌥⌘I to toggle Chromium DevTools in an adjacent pane. After building, launch again with `open target/debug/Ply.app`.
+With a browser pane focused, press ⌘L or click the toolbar address to edit the full URL or search Google. Return opens it and Escape cancels editing. Use ⌘[ and ⌘] for history, ⌘R to reload and ⌥⌘I to toggle Chromium DevTools in an adjacent pane. After building, launch again with `open target/debug/Ply.app`.
 
 Use ⌘B to bookmark a page, ⇧⌘B to search bookmarks, ⌘Y for history, ⇧⌘N for a private window and ⌘J for downloads. See [M5 local data](docs/m5.md).
 
