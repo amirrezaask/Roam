@@ -18,6 +18,8 @@
 // Send stable tab identifiers back to Rust, never transient segment indices.
 @interface PlyTabs : NSSegmentedControl
 @property(copy) NSArray *items;
+@property(copy) NSArray<NSValue *> *frames;
+- (void)sizeTopics;
 - (NSRect)tabRect:(NSInteger)i;
 @end
 static PlyTabs *tabStrip;
@@ -102,7 +104,40 @@ static PlyTabClose *closeAtPoint(NSPoint windowPoint) {
 @implementation PlyTabs
 // Keep AppKit's segmented tracking, keyboard navigation and accessibility.
 // Its stock bezel adds horizontal gutters and caps the visible height at 28.
+- (void)sizeTopics {
+    CGFloat width = NSWidth(self.bounds);
+    NSUInteger count = self.items.count, headers = 0;
+    if (!count) { self.frames = nil; return; }
+    CGFloat average = width / count, desired = 0;
+    NSDictionary *bold = @{NSFontAttributeName:[NSFont systemFontOfSize:13 weight:NSFontWeightSemibold]};
+    NSMutableArray *sizes = [NSMutableArray array];
+    for (NSArray *item in self.items) {
+        CGFloat size = 0;
+        if ([item[7] integerValue]) {
+            headers++;
+            size = MIN(202, ceil([item[1] sizeWithAttributes:bold].width) + 60);
+            desired += size;
+        }
+        [sizes addObject:@(size)];
+    }
+    // Reserve room for favicons and close targets even with several long headings.
+    CGFloat room = width - (count - headers) * MIN(84, average);
+    CGFloat scale = headers ? MIN(1, room / desired) : 1;
+    CGFloat regular = headers < count ? (width - desired * scale) / (count - headers) : 0;
+    NSMutableArray *frames = [NSMutableArray array];
+    CGFloat edge = 0;
+    for (NSUInteger i = 0; i < count; i++) {
+        CGFloat left = round(edge), size = [sizes[i] doubleValue];
+        edge += headers == count ? average : size ? size * scale : regular;
+        NSRect rect = NSMakeRect(left, 0, round(edge) - left, NSHeight(self.bounds));
+        [frames addObject:[NSValue valueWithRect:rect]];
+        [self setWidth:NSWidth(rect) forSegment:i];
+    }
+    self.frames = frames;
+}
 - (NSRect)tabRect:(NSInteger)i {
+    if (self.frames.count == (NSUInteger)self.segmentCount && i >= 0 && i < self.segmentCount)
+        return self.frames[i].rectValue;
     CGFloat step = NSWidth(self.bounds) / self.segmentCount;
     CGFloat x = round(i * step);
     return NSMakeRect(x, 0, round((i + 1) * step) - x, NSHeight(self.bounds));
@@ -204,7 +239,8 @@ static PlyTabClose *closeAtPoint(NSPoint windowPoint) {
 }
 - (void)rightMouseDown:(NSEvent *)event {
     CGFloat x = [self convertPoint:event.locationInWindow fromView:nil].x;
-    NSInteger i = floor(x * self.segmentCount / self.bounds.size.width);
+    NSInteger i = 0;
+    while (i < self.segmentCount && x >= NSMaxX([self tabRect:i])) i++;
     if (i >= 0 && (NSUInteger)i < self.items.count)
         emit([self.items[i][7] integerValue] ? 109 : 97, [self.items[i][0] floatValue], 0);
 }
@@ -349,7 +385,7 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
         tabStrip.target = tabStrip;
         tabStrip.action = @selector(selectTab:);
         tabStrip.trackingMode = NSSegmentSwitchTrackingSelectOne;
-        tabStrip.segmentDistribution = NSSegmentDistributionFillEqually;
+        tabStrip.segmentDistribution = NSSegmentDistributionFill;
         tabStrip.controlSize = NSControlSizeLarge;
         tabStrip.autoresizingMask = view.isFlipped ? NSViewMaxYMargin : NSViewMinYMargin;
         tabStrip.segmentStyle = NSSegmentStyleSeparated;
@@ -530,6 +566,7 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
     tabStrip.needsDisplay = YES;
     tabStrip.items = tabs;
     tabStrip.segmentCount = tabs.count;
+    [tabStrip sizeTopics];
     for (NSUInteger i = 0; i < tabs.count; i++) {
         NSArray *tab = tabs[i];
         if ([tab[7] integerValue]) {

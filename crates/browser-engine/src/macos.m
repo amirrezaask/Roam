@@ -1769,6 +1769,9 @@ static BOOL checkCrowdedStrip(void) {
     tabs[6] = @[@(-8), @"Research", @NO, @"chevron.down", NSNull.null, @NO, @(-8), @2];
     tabs[7] = @[@(-8), @"Example", @NO, @"globe", NSNull.null, @NO, @(-8), @0];
     strip.items = tabs;
+    [strip sizeTopics];
+    if (NSMaxX([strip tabRect:7]) != NSWidth(strip.bounds) ||
+        NSWidth([strip tabRect:6]) == NSWidth([strip tabRect:7])) return NO;
     strip.selectedSegment = 4;
     NSBitmapImageRep *image = [strip bitmapImageRepForCachingDisplayInRect:strip.bounds];
     [strip cacheDisplayInRect:strip.bounds toBitmapImageRep:image];

@@ -15,7 +15,7 @@ An open-source, keyboard-first macOS workspace with Browser, Terminal and Agent 
 - Use conventional, extensively customizable macOS shortcuts. Provide a polished shortcut editor in Settings. Assign alternative bindings for Bookmark and Save Page.
 
 ## Tabs and sessions
-- Use tab groups without Spaces. Offer smart grouping suggestions.
+- Group related browser tabs into collapsible topics automatically in both layouts. Offer suggestion-only and off modes. Preserve the active pane when a topic collapses.
 - Start fresh by default. Browser tab and group restoration is opt-in. Never restore split layouts or Terminal sessions at launch. Preserve Agent conversations independently of panes.
 - Keep tabs until explicitly closed during a session. No automatic archival.
 - Keep searchable, tag-based bookmarks separate from pinned tabs.

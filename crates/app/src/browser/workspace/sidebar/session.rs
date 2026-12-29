@@ -12,7 +12,7 @@ pub(super) struct Session {
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 struct SessionTab {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    topic: Option<(String, bool)>,
+    topic: Option<(Id, String, bool)>,
     link: Link,
     group: Option<Id>,
     pinned: bool,
@@ -146,7 +146,7 @@ impl Workspace {
                         .topics
                         .containing(tab.key)
                         .filter(|g| !g.suggested)
-                        .map(|g| (g.name.clone(), g.collapsed)),
+                        .map(|g| (g.keys[0], g.name.clone(), g.collapsed)),
                     link,
                     group: tab.group,
                     pinned: tab.pinned,
@@ -231,7 +231,7 @@ impl Window {
                     self.ws.side.groups.push(group);
                 }
                 let mut selected = 0;
-                let mut topics = BTreeMap::<String, topics::Topic>::new();
+                let mut topics = BTreeMap::<Id, topics::Topic>::new();
                 for (index, (original, tab)) in tabs.into_iter().enumerate() {
                     let group = tab.group.and_then(|id| groups.get(&id).map(|g| g.0));
                     if index == 0 {
@@ -254,12 +254,12 @@ impl Window {
                             self.ws.side.restoring.insert(last.focused());
                         }
                     }
-                    if let Some((name, collapsed)) = tab.topic
+                    if let Some((topic_id, name, collapsed)) = tab.topic
                         && !tab.pinned
                         && !name.is_empty()
                     {
                         topics
-                            .entry(name.clone())
+                            .entry(topic_id)
                             .or_insert_with(|| topics::Topic {
                                 name,
                                 collapsed,

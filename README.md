@@ -28,7 +28,7 @@ scripts/check-m9              # Mixed native panes and Chromium
 scripts/check-m10             # Embedded Ghostty, shell lifecycle and input
 ```
 
-Use ⌘T for a new tab with the address field focused. In Settings → Appearance choose vertical tabs (default) or horizontal tabs in a separate row below the toolbar. Both layouts show site favicons and distinct terminal and agent icons. ⌘S toggles the sidebar or lists all horizontal tabs. Right-click a tab to manage it. Right-click empty sidebar space for placement, hover reveal and Control-Tab previews. Tab groups are temporarily disabled. Existing group assignments stay in saved sessions.
+Use ⌘T for a new tab with the address field focused. In Settings → Appearance choose vertical tabs (default) or horizontal tabs in a separate row below the toolbar. Both layouts show site favicons and distinct terminal and agent icons. ⌘S toggles the sidebar or lists all horizontal tabs. Right-click a tab to manage it. Right-click empty sidebar space for placement, hover reveal and Control-Tab previews. Related browser tabs group into topics automatically. Click a topic to collapse or expand it. Right-click it to ungroup or close its tabs. Settings → Appearance → Organize tabs also offers Show Related Tabs for suggestions and Never to disable grouping.
 
 With a browser pane focused, press ⌘L or click the toolbar address to edit the full URL or search Google. Return opens it and Escape cancels editing. Use ⌘[ and ⌘] for history, ⌘R to reload and ⌥⌘I to toggle Chromium DevTools in an adjacent pane. After building, launch again with `open target/debug/Ply.app`.
 

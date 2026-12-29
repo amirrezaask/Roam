@@ -202,7 +202,7 @@ impl Topics {
         if self.pages != pages || self.mode != mode {
             let old = self.groups.clone();
             self.stale = true;
-            self.mode = mode.to_owned();
+            mode.clone_into(&mut self.mode);
             // A navigation to an unrelated site invalidates previous membership.
             for g in &mut self.groups {
                 g.keys.retain(|k| {
