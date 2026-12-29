@@ -188,13 +188,15 @@ static void drawHover(NSPoint center, CGFloat diameter, BOOL pressed) {
                                                        diameter, diameter)] fill];
 }
 
+#include "pane_wheel.m"
+
 // The wrapper can change windows without removing CEF's own view from its parent.
 // Removing the CEF view itself would initiate browser shutdown.
 @interface PlyTile : NSView <NSWindowDelegate>
 @property NSUInteger hideEpoch;
 @property NSString *domain;
 @property NSImage *icon;
-@property NSArray<NSButton *> *blankActions;
+@property NSArray<PlyPaneButton *> *blankActions;
 @property BOOL selected, blank, grid, header;
 @property BOOL dragging, leaving, placed, concealed;
 @property NSWindow *floating;
@@ -321,14 +323,16 @@ static NSImage *symbol(NSString *name) {
     [super layout];
     CGFloat width = NSWidth(self.bounds), top = self.header ? 31 : 0;
     CGFloat height = NSHeight(self.bounds) - top;
-    for (NSButton *button in self.blankActions) button.hidden = YES;
-    if (!self.blank || self.grid || height < 38 || width < 50) return;
+    if (!self.blank || self.grid || height < 38 || width < 50) {
+        for (NSButton *button in self.blankActions) button.hidden = YES;
+        return;
+    }
     if (!self.blankActions) {
         NSMutableArray *buttons = [NSMutableArray array];
         const char *test = getenv("PLY_TEST_PANES");
-        for (NSNumber *tag in @[@1, @72, @138, @71]) {
+        for (NSNumber *tag in @[@1, @138, @72, @71]) {
             if (tag.intValue == 71 && (!test || strcmp(test, "1"))) continue;
-            NSButton *button = [NSButton buttonWithTitle:@"" target:self action:@selector(openBlankPane:)];
+            PlyPaneButton *button = [PlyPaneButton buttonWithTitle:@"" target:self action:@selector(openBlankPane:)];
             button.tag = tag.intValue;
             button.bezelStyle = NSBezelStyleRounded;
             [self addSubview:button];
@@ -336,18 +340,27 @@ static NSImage *symbol(NSString *name) {
         }
         self.blankActions = buttons;
     }
-    NSArray *titles = @[@"Open Location…", @"Terminal", @"Agent", @"Metal Test"];
-    NSArray *icons = @[@"magnifyingglass", @"terminal", @"sparkles", @"cube"];
+    NSArray *titles = @[@"Browser", @"Agent", @"Terminal", @"Metal Test"];
+    NSArray *icons = @[@"globe", @"sparkles", @"terminal", @"cube"];
     NSInteger count = self.floating ? 1 : self.blankActions.count;
-    BOOL vertical = height >= count * 38;
+    CGFloat available = height - (count == 4 ? 38 : 0);
+    CGFloat radius = MIN(125, floor(MIN(width, available) / 2) - 7);
+    BOOL wheel = !self.floating && radius >= 44;
+    for (NSUInteger i = count; i < self.blankActions.count; i++) self.blankActions[i].hidden = YES;
+    BOOL vertical = wheel || height >= count * 38;
     CGFloat slot = vertical ? width : width / count;
     for (NSInteger i = 0; i < count; i++) {
-        NSButton *button = self.blankActions[i];
+        PlyPaneButton *button = self.blankActions[i];
         button.hidden = NO;
         button.title = button.accessibilityLabel = self.floating ? @"Return to Workspace" : titles[i];
         button.toolTip = !i && !self.floating ? (addressHint ?: button.title) : button.title;
         button.image = [NSImage imageWithSystemSymbolName:self.floating ? @"rectangle.inset.filled" : icons[i]
                                     accessibilityDescription:nil];
+        if (wheel && i < 3) {
+            [button placeAt:NSMakePoint(width/2, top+available/2) radius:radius];
+            continue;
+        }
+        button.sector = nil;
         button.imagePosition = NSImageLeft;
         [button sizeToFit];
         if (NSWidth(button.frame) > slot - 10) {
@@ -356,6 +369,7 @@ static NSImage *symbol(NSString *name) {
         }
         CGFloat x = vertical ? width / 2 : slot * (i + 0.5);
         CGFloat y = top + height / 2 + (vertical ? (i - (count - 1) / 2.) * 38 : 0);
+        if (wheel) y = top + available/2 + radius + 24;
         CGFloat w = MIN(slot, NSWidth(button.frame));
         button.frame = NSMakeRect(round(x - w/2), round(y - NSHeight(button.frame)/2), w, NSHeight(button.frame));
     }
@@ -1738,6 +1752,13 @@ bool ply_click_blank(int pane, int action) {
     [root() layoutSubtreeIfNeeded];
     for (PlyTile *tile in canvas.subviews) {
         if (![tile isKindOfClass:PlyTile.class] || tile.pane != pane) continue;
+        // The integration fixture adds Metal below the wheel. Check the three
+        // normal targets too, including the overlap of their rectangular frames.
+        for (PlyPaneButton *button in tile.blankActions) {
+            if (button.hidden || !button.sector) continue;
+            NSPoint point = [button convertPoint:button.contentCenter toView:tile.superview];
+            if ([tile hitTest:point] != button) return false;
+        }
         for (NSButton *button in tile.blankActions)
             if (button.tag == action && !button.hidden)
                 return plyCheckButtonClick(button, NSMidY(button.bounds));
