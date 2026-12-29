@@ -18,6 +18,34 @@ static NSColor *plyPermissionWarningColor(void) {
     }];
 }
 
+// A quiet native card for attachments, queued messages and completion results.
+@interface PlyComposerPanel : NSView
+@property(nonatomic) CGFloat radius;
+@end
+@implementation PlyComposerPanel
+- (BOOL)isFlipped { return YES; }
+- (void)drawRect:(NSRect)dirty {
+    if (!self.radius) return;
+    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, .5, .5)
+        xRadius:self.radius yRadius:self.radius];
+    [plyComposerColor(.985, .19, 1) setFill];
+    [path fill];
+    [plyComposerColor(.87, .29, 1) setStroke];
+    path.lineWidth = 1;
+    [path stroke];
+}
+@end
+
+// A scroll can move several rows under a stationary mouse without delivering
+// matching per-row exit events. The document owns exactly one highlighted row.
+@class PlyComposerButton;
+@interface PlyComposerList : PlyComposerPanel
+@property(nonatomic) BOOL keepsSelection;
+@property(nonatomic,weak) PlyComposerButton *activeRow;
+- (void)activate:(PlyComposerButton *)row keyboard:(BOOL)keyboard;
+- (void)pointAtWindowPosition:(NSPoint)location;
+@end
+
 typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
     PlyComposerButtonIcon,
     PlyComposerButtonMenu,
@@ -38,6 +66,7 @@ typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
 @property(nonatomic, strong) NSColor *titleColor;
 @end
 @implementation PlyComposerButton
+- (BOOL)tracksPointer { return ![self.superview isKindOfClass:PlyComposerList.class]; }
 - (void)drawRect:(NSRect)dirty {
     if (self.composerStyle == PlyComposerButtonUsage) {
         [self drawInteractionWithRadius:13];
@@ -203,17 +232,7 @@ typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
 }
 @end
 
-// A scroll can move several rows under a stationary mouse without delivering
-// matching per-row exit events. The document owns exactly one highlighted row.
-@interface PlyModelRow : PlyComposerButton
-@end
-@interface PlyModelList : NSView
-@property(nonatomic,weak) PlyModelRow *activeRow;
-- (void)activate:(PlyModelRow *)row keyboard:(BOOL)keyboard;
-- (void)pointAtWindowPosition:(NSPoint)location;
-@end
-@implementation PlyModelList
-- (BOOL)isFlipped { return YES; }
+@implementation PlyComposerList
 - (instancetype)initWithFrame:(NSRect)frame {
     if (!(self=[super initWithFrame:frame])) return nil;
     [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
@@ -221,7 +240,7 @@ typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
         owner:self userInfo:nil]];
     return self;
 }
-- (void)activate:(PlyModelRow *)row keyboard:(BOOL)keyboard {
+- (void)activate:(PlyComposerButton *)row keyboard:(BOOL)keyboard {
     if (_activeRow==row && row.selectedTint==keyboard) return;
     _activeRow.hovered=NO;
     _activeRow.selectedTint=NO;
@@ -229,42 +248,48 @@ typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
     row.hovered=!keyboard;
     row.selectedTint=keyboard;
 }
+- (void)pointAtRow:(PlyComposerButton *)row {
+    // Completions always keep a target for Tab and Return in the editor.
+    if (!row && self.keepsSelection) [self activate:self.activeRow keyboard:YES];
+    else [self activate:row keyboard:NO];
+}
 - (void)pointAtWindowPosition:(NSPoint)location {
     NSPoint point=[self convertPoint:location fromView:nil];
-    PlyModelRow *hit=nil;
+    PlyComposerButton *hit=nil;
     if ([self mouse:point inRect:self.visibleRect]) {
         for (NSView *child in self.subviews) {
-            if ([child isKindOfClass:PlyModelRow.class] && [self mouse:point inRect:child.frame]) {
-                hit=(PlyModelRow *)child;
+            if ([child isKindOfClass:PlyComposerButton.class] && [self mouse:point inRect:child.frame]) {
+                hit=(PlyComposerButton *)child;
                 break;
             }
         }
     }
-    [self activate:hit keyboard:NO];
+    [self pointAtRow:hit];
 }
 - (void)mouseMoved:(NSEvent *)event {
     [self pointAtWindowPosition:event.locationInWindow];
 }
 - (void)mouseEntered:(NSEvent *)event { [self mouseMoved:event]; }
-- (void)mouseExited:(NSEvent *)event { [self activate:nil keyboard:NO]; }
+- (void)mouseExited:(NSEvent *)event { [self pointAtRow:nil]; }
 - (void)clipScrolled:(NSNotification *)note {
     if (self.hiddenOrHasHiddenAncestor || !self.window.keyWindow) return;
     [self pointAtWindowPosition:self.window.mouseLocationOutsideOfEventStream];
 }
 @end
 
+@interface PlyModelRow : PlyComposerButton
+@end
 @implementation PlyModelRow
-- (BOOL)tracksPointer { return NO; }
 - (BOOL)acceptsFirstResponder { return self.enabled; }
 - (BOOL)becomeFirstResponder {
     if (![super becomeFirstResponder]) return NO;
     [self scrollRectToVisible:self.bounds];
-    [(PlyModelList *)self.superview activate:self keyboard:YES];
+    [(PlyComposerList *)self.superview activate:self keyboard:YES];
     return YES;
 }
 - (BOOL)resignFirstResponder {
     if (![super resignFirstResponder]) return NO;
-    if (self.selectedTint) [(PlyModelList *)self.superview activate:nil keyboard:NO];
+    if (self.selectedTint) [(PlyComposerList *)self.superview activate:nil keyboard:NO];
     return YES;
 }
 - (void)drawRect:(NSRect)dirty {
@@ -275,8 +300,8 @@ typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
     }
 }
 - (void)keyDown:(NSEvent *)event {
-    PlyModelList *list=(PlyModelList *)self.superview;
-    PlyModelRow *current=list.activeRow ?: self;
+    PlyComposerList *list=(PlyComposerList *)self.superview;
+    PlyComposerButton *current=list.activeRow ?: self;
     if (event.keyCode==36 || event.keyCode==76 || event.keyCode==49) { [current performClick:nil]; return; }
     if (event.keyCode==125 || event.keyCode==126) {
         NSArray *rows=list.subviews;
@@ -481,13 +506,14 @@ static NSString *plyModelName(NSString *value) {
 @property(nonatomic, copy) void (^relayout)(void);
 @property(nonatomic, strong) PlyComposerTextView *editor;
 @property(nonatomic, strong) NSScrollView *editorScroll, *chipScroll, *queueScroll;
-@property(nonatomic, strong) NSView *surface, *backdrop, *suggestView;
+@property(nonatomic, strong) NSView *surface, *backdrop;
+@property(nonatomic, strong) PlyComposerList *suggestView;
 @property(nonatomic, strong) PlyComposerButton *attachButton, *modelButton, *moreButton;
 @property(nonatomic,strong) PlyComposerPopup *effortPopover;
 @property(nonatomic,strong) PlyComposerPopup *usagePopover;
 @property(nonatomic,strong) NSView *effortContent, *modelContent;
 @property(nonatomic,strong) NSScrollView *modelListScroll;
-@property(nonatomic,strong) PlyModelList *modelList;
+@property(nonatomic,strong) PlyComposerList *modelList;
 @property(nonatomic,strong) NSButton *modelBack;
 @property(nonatomic,strong) PlyEffortSlider *effortSlider;
 @property(nonatomic,strong) PlyComposerButton *speedToggle, *resetEffort, *persistentButton;
@@ -508,7 +534,7 @@ static NSString *plyModelName(NSString *value) {
 @property(nonatomic, strong) NSDate *fileCacheTime;
 @property(nonatomic, copy) NSString *fileCacheRoot, *conversationKey, *suggestPrefix;
 @property(nonatomic) NSRange suggestRange;
-@property(nonatomic) NSInteger suggestionIndex, historyIndex, editingIndex;
+@property(nonatomic) NSInteger historyIndex, editingIndex;
 @property(nonatomic, copy) NSString *historyDraft, *savedDraft;
 @property(nonatomic, strong) NSArray *savedAttachments;
 @property(nonatomic) CGFloat editorHeight, lastHeight, lastWidth;
@@ -629,23 +655,6 @@ static CGFloat plyComposerButtonWidth(NSButton *button, CGFloat maxWidth) {
 - (BOOL)isFlipped { return YES; }
 @end
 
-// A quiet native card for attachments, queued messages and completion results.
-@interface PlyComposerPanel : NSView
-@property(nonatomic) CGFloat radius;
-@end
-@implementation PlyComposerPanel
-- (BOOL)isFlipped { return YES; }
-- (void)drawRect:(NSRect)dirty {
-    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, .5, .5)
-        xRadius:self.radius ?: 12 yRadius:self.radius ?: 12];
-    [plyComposerColor(.985, .19, 1) setFill];
-    [path fill];
-    [plyComposerColor(.87, .29, 1) setStroke];
-    path.lineWidth = 1;
-    [path stroke];
-}
-@end
-
 static NSImage *plyComposerAttachmentImage(NSString *path) {
     NSString *extension = path.pathExtension.lowercaseString;
     NSSet *imageExtensions = [NSSet setWithArray:@[@"png", @"jpg", @"jpeg", @"gif", @"heic", @"webp", @"tiff", @"tif", @"bmp"]];
@@ -759,9 +768,9 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     _queueScroll.hasVerticalScroller = YES;
     _queueScroll.autohidesScrollers = YES;
     [self addSubview:_queueScroll];
-    PlyComposerPanel *suggestPanel = [[PlyComposerPanel alloc] initWithFrame:NSZeroRect];
-    suggestPanel.radius = 14;
-    _suggestView = suggestPanel;
+    _suggestView = [[PlyComposerList alloc] initWithFrame:NSZeroRect];
+    _suggestView.radius = 14;
+    _suggestView.keepsSelection = YES;
     [self addSubview:_suggestView];
     _editingLabel = plyComposerLabel(@"Editing queued message", 12, NSColor.secondaryLabelColor);
     _cancelEditButton = plyComposerButton(@"Cancel", nil, @"Cancel queue edit", self, @selector(cancelEdit:));
@@ -847,7 +856,8 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     if (fabs(size.width - self.lastWidth) > .5) {
         self.lastWidth = size.width;
         [self rebuildQueue];
-        [self rebuildSuggestions];
+        for (NSView *row in self.suggestView.subviews)
+            [row setFrameSize:NSMakeSize(MAX(0,size.width-10),28)];
         [self notifyLayout];
     }
 }
@@ -1097,10 +1107,10 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
         button.imagePosition = NSImageLeft;
         button.cell.lineBreakMode = NSLineBreakByTruncatingTail;
         button.tag = i;
-        button.selectedTint = ((NSInteger)i == self.suggestionIndex);
         button.frame = NSMakeRect(5, 5 + i * 30, MAX(0, w - 10), 28);
         [self.suggestView addSubview:button];
     }
+    [self.suggestView activate:(PlyComposerButton *)self.suggestView.subviews.firstObject keyboard:YES];
 }
 - (void)apply:(NSDictionary *)model {
     if (![model isKindOfClass:NSDictionary.class]) return;
@@ -1126,6 +1136,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
         [self.editor setSelectedRange:NSMakeRange(self.editor.string.length, 0)];
         self.changing = NO;
         self.suggestions = @[];
+        [self rebuildSuggestions];
         self.suggestRange = NSMakeRange(NSNotFound, 0);
         [self rebuildChips];
         [self.editor setNeedsDisplay:YES];
@@ -1340,12 +1351,12 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     [self setComposerSuggestions:results range:NSMakeRange(start, end - start) prefix:token];
 }
 - (void)setComposerSuggestions:(NSArray *)items range:(NSRange)range prefix:(NSString *)prefix {
-    BOOL same = [self.suggestions isEqual:items] && NSEqualRanges(self.suggestRange, range);
+    BOOL same = [self.suggestions isEqual:items] && NSEqualRanges(self.suggestRange, range) &&
+                [self.suggestPrefix isEqual:prefix];
     if (same) return;
     self.suggestions = items;
     self.suggestRange = range;
     self.suggestPrefix = prefix;
-    self.suggestionIndex = 0;
     [self rebuildSuggestions];
     [self notifyLayout];
 }
@@ -1389,14 +1400,14 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     if ([self.state[@"disabled"] boolValue]) return NO;
     NSEventModifierFlags flags = event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
     unsigned short key = event.keyCode;
+    PlyComposerButton *suggestion = self.suggestView.activeRow;
     if ((key == 36 || key == 76) && !(flags & NSEventModifierFlagShift)) {
-        if (self.suggestions.count && self.suggestionIndex >= 0 &&
-            self.suggestPrefix.length && ![self.suggestPrefix hasPrefix:@"/"]) {
-            [self selectSuggestion:(NSButton *)[self.suggestView.subviews objectAtIndex:self.suggestionIndex]];
-        } else if (self.suggestions.count && [self.suggestPrefix hasPrefix:@"/"]) {
-            NSDictionary *item = self.suggestions[self.suggestionIndex];
+        if (suggestion && self.suggestPrefix.length && ![self.suggestPrefix hasPrefix:@"/"]) {
+            [self selectSuggestion:suggestion];
+        } else if (suggestion && [self.suggestPrefix hasPrefix:@"/"]) {
+            NSDictionary *item = self.suggestions[suggestion.tag];
             if ([item[@"title"] isEqual:self.suggestPrefix])
-                [self selectSuggestion:(NSButton *)[self.suggestView.subviews objectAtIndex:self.suggestionIndex]];
+                [self selectSuggestion:suggestion];
             else [self send:nil];
         } else {
             BOOL steer = (flags & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) != 0;
@@ -1406,14 +1417,14 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
         }
         return YES;
     }
-    if (self.suggestions.count && (key == 126 || key == 125) && !(flags & NSEventModifierFlagOption)) {
-        NSInteger count = MIN(self.suggestions.count, 5);
-        self.suggestionIndex = (self.suggestionIndex + (key == 125 ? 1 : count - 1)) % count;
-        [self rebuildSuggestions];
+    if (suggestion && (key == 126 || key == 125) && !(flags & NSEventModifierFlagOption)) {
+        NSArray *rows=self.suggestView.subviews;
+        NSInteger next=(suggestion.tag + (key == 125 ? 1 : rows.count - 1)) % rows.count;
+        [self.suggestView activate:rows[next] keyboard:YES];
         return YES;
     }
-    if (self.suggestions.count && key == 48) {
-        [self selectSuggestion:(NSButton *)[self.suggestView.subviews objectAtIndex:self.suggestionIndex]];
+    if (suggestion && key == 48) {
+        [self selectSuggestion:suggestion];
         return YES;
     }
     if (self.suggestions.count && key == 53) {
@@ -1992,7 +2003,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
         self.modelListScroll.autohidesScrollers = YES;
         self.modelListScroll.horizontalScrollElasticity=NSScrollElasticityNone;
         self.modelListScroll.verticalScroller.controlSize=NSControlSizeSmall;
-        self.modelList=[[PlyModelList alloc] initWithFrame:NSZeroRect];
+        self.modelList=[[PlyComposerList alloc] initWithFrame:NSZeroRect];
         self.modelListScroll.contentView.postsBoundsChangedNotifications=YES;
         [NSNotificationCenter.defaultCenter addObserver:self.modelList selector:@selector(clipScrolled:)
             name:NSViewBoundsDidChangeNotification object:self.modelListScroll.contentView];

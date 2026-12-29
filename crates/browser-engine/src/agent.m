@@ -599,6 +599,33 @@ static BOOL plyClickPickerButton(NSButton *button, CGFloat y) {
     return !button.highlighted;
 }
 
+static NSEvent *plyCheckKey(NSWindow *window, unsigned short code, NSString *chars) {
+    return [NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0
+        timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber context:nil
+        characters:chars charactersIgnoringModifiers:chars isARepeat:NO keyCode:code];
+}
+
+static BOOL plyCheckComposerSuggestions(PlyAgentComposer *c) {
+    [c setComposerSuggestions:@[@{@"kind":@"skill",@"title":@"one"},@{@"kind":@"skill",@"title":@"two"}]
+                         range:NSMakeRange(0,0) prefix:@"$"];
+    [c.window.contentView layoutSubtreeIfNeeded];
+    PlyComposerList *list=c.suggestView;
+    NSArray *rows=list.subviews.copy;
+    if (rows.count!=2) return NO;
+    PlyComposerButton *first=rows[0], *second=rows[1];
+    BOOL ok=list.activeRow==first && first.selectedTint;
+    [list pointAtWindowPosition:[second convertPoint:NSMakePoint(20,14) toView:nil]];
+    ok &= list.activeRow==second && second.hovered && !first.selectedTint && !first.hovered;
+    ok &= plyCheckButtonFeedback(second);
+    [c.editor keyDown:plyCheckKey(c.window,125,@"\uf701")];
+    ok &= list.activeRow==first && first.selectedTint && !second.hovered && !second.selectedTint &&
+          [rows isEqualToArray:list.subviews] && c.window.firstResponder==c.editor;
+    [c.editor keyDown:plyCheckKey(c.window,53,@"\033")];
+    ok &= list.hidden && !list.activeRow && c.window.firstResponder==c.editor;
+    if (!ok) fprintf(stderr,"M11 completion highlight or editor focus mismatch\n");
+    return ok;
+}
+
 static BOOL plyCheckModelPicker(PlyAgentComposer *c) {
     NSDictionary *saved=c.state.copy;
     NSMutableDictionary *sample=saved.mutableCopy;
@@ -637,7 +664,7 @@ static BOOL plyCheckModelPicker(PlyAgentComposer *c) {
         ok &= plyPickerRender(c,@"effort-pressed");
         [c.chooseModel highlight:NO];
         c.chooseModel.hovered=NO;
-        PlyModelList *list=c.modelList;
+        PlyComposerList *list=c.modelList;
         if (!plyClickPickerButton(c.chooseModel,y.doubleValue) || c.modelContent.hidden ||
             list.subviews.count!=models.count || panel.firstResponder!=list.subviews.firstObject) {
             fprintf(stderr,"M11 model picker did not open at y=%.0f\n",y.doubleValue);
@@ -672,17 +699,12 @@ static BOOL plyCheckModelPicker(PlyAgentComposer *c) {
         ok &= plyPickerRender(c,@"models-pressed");
         [list.activeRow highlight:NO];
         if (overlay) {
-            void (^key)(unsigned short,NSString *)=^(unsigned short code,NSString *chars) {
-                [panel sendEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0
-                    timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:panel.windowNumber context:nil
-                    characters:chars charactersIgnoringModifiers:chars isARepeat:NO keyCode:code]];
-            };
-            key(126,@"\uf700"); // Up from the last hovered row.
+            [panel sendEvent:plyCheckKey(panel,126,@"\uf700")]; // Up from the last hovered row.
             if (list.activeRow!=list.subviews[8] || !list.activeRow.selectedTint || list.activeRow.hovered) ok=NO;
             // A background catalog refresh can reorder models before Return.
             sample[@"models"]=models.reverseObjectEnumerator.allObjects;
             [c apply:sample];
-            key(36,@"\r");
+            [panel sendEvent:plyCheckKey(panel,36,@"\r")];
             if (![selection[@"model"] isEqual:models[8][@"id"]] || ![c.chooseModel.title isEqual:selection[@"model"]]) ok=NO;
         } else {
             [list pointAtWindowPosition:NSMakePoint(-1,-1)];
@@ -774,7 +796,7 @@ bool ply_agent_probe(int pane,int code) {
     if(code==10) {
         // Exercise the real responder and Core Animation layers in the visible pane.
         [c focusEditor];
-        if (c.window.firstResponder!=c.editor) return false;
+        if (c.window.firstResponder!=c.editor || !plyCheckComposerSuggestions(c)) return false;
         NSString *draft=c.editor.string.copy;
         CGFloat previous=c.preferredHeight;
         [c replaceEditor:@"one\ntwo\nthree\nfour\nfive" attachments:@[]];
