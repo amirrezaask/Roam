@@ -352,7 +352,7 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
 }
 @end
 
-@interface PlyRichText : NSView <NSTextViewDelegate>
+@interface PlyRichText : NSView <NSTextViewDelegate, NSLayoutManagerDelegate>
 @property(copy) void (^openURL)(NSString *);
 - (void)updateText:(NSString *)text scale:(CGFloat)scale;
 - (CGFloat)heightForWidth:(CGFloat)width;
@@ -380,6 +380,7 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
     _buttons = [NSMutableArray new];
     _storage = [NSTextStorage new];
     _manager = [PlyRichLayoutManager new];
+    _manager.delegate=self;
     _container = [[NSTextContainer alloc] initWithSize:NSMakeSize(1, CGFLOAT_MAX)];
     _container.lineFragmentPadding = 0;
     _container.widthTracksTextView = NO;
@@ -398,6 +399,15 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
     _textView.linkTextAttributes = @{};
     [self addSubview:_textView];
     return self;
+}
+// Keep short inline tokens such as --locked intact. TextKit can still
+// character-wrap a token that exceeds an entire line without changing copy.
+- (BOOL)layoutManager:(NSLayoutManager *)manager shouldBreakLineByWordBeforeCharacterAtIndex:(NSUInteger)index {
+    if (!index || index>=_storage.length) return YES;
+    NSRange run;
+    if (![_storage attribute:PlyRichInlineCodeAttribute atIndex:index effectiveRange:&run] ||
+        index==run.location) return YES;
+    return [NSCharacterSet.whitespaceAndNewlineCharacterSet characterIsMember:[_storage.string characterAtIndex:index-1]];
 }
 - (BOOL)textView:(NSTextView *)view clickedOnLink:(id)link atIndex:(NSUInteger)index {
     NSURL *url=[link isKindOfClass:NSURL.class]?link:[NSURL URLWithString:[link description]];
@@ -632,6 +642,9 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
             [self appendTable:table to:out];
         } else {
             [self appendProse:line to:out];
+            // The final synthetic newline would leave a blank row above actions.
+            if (i+1==lines.count && out.length && [out.string hasSuffix:@"\n"])
+                [out deleteCharactersInRange:NSMakeRange(out.length-1,1)];
         }
     }
     // Preserve the user's selection when deltas change or complete Markdown syntax.

@@ -446,7 +446,7 @@ bool ply_agent_probe(int pane,int code) {
         [table heightForWidth:640];
         NSTextView *text=(NSTextView *)table.subviews.firstObject;
         return [text isKindOfClass:NSTextView.class] && [text.string containsString:@"Meaning"] &&
-            ![text.string containsString:@"**"] && [PlyAgentTimeline exerciseFollow];
+            ![text.string containsString:@"**"] && [PlyAgentTimeline exerciseFollow] && [PlyAgentTimeline exerciseHistory];
     }
     if(code==25){[a route:@{@"action":@"cwd",@"path":@"/private/tmp"}];return true;}
     if(code==26)return [a.model[@"cwd"] isEqual:@"/private/tmp"];

@@ -113,6 +113,7 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
 @property(nonatomic,strong) NSProgressIndicator *statusSpinner;
 @property(nonatomic,strong) NSTextField *detailHeading;
 @property NSRect bubble;
+@property CGFloat measuredWidth, measuredHeight, naturalTextWidth;
 @property(copy) void (^openURL)(NSString *);
 @property(copy) void (^reuse)(NSDictionary *);
 @property(nonatomic, strong) PlyTLButton *header;
@@ -280,21 +281,25 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
     CGFloat scale = [descriptor[@"scale"] doubleValue] ?: 1;
     BOOL sameFooter=[self.descriptor[@"lastAnswer"] isEqual:descriptor[@"lastAnswer"]] && [self.descriptor[@"time"] isEqual:descriptor[@"time"]] &&
         [self.descriptor[@"final"] isEqual:descriptor[@"final"]];
+    self.measuredWidth=0;
     self.descriptor=descriptor;
     if (_rich && sameFooter && (_messageCopy || !body.length) && [kind isEqual:@"message"]) {
         [_rich updateText:body scale:scale];
         return;
     }
+    // Completion changes the footer. Preserve the selected text, code expansion
+    // and keyboard focus inside the answer while replacing only its actions.
+    PlyRichText *answer=[kind isEqual:@"message"] ? _rich : nil;
     [_statusSpinner stopAnimation:nil];
-    [self.subviews makeObjectsPerformSelector:@selector(removeFromSuperview)];
+    for (NSView *child in self.subviews) if (child!=answer) [child removeFromSuperview];
     _timeLabel=nil; _responseButtons=nil;
     _rich=nil; _media=nil; _messageCopy=nil; _reuseButton=nil; _statusSpinner=nil; _detailHeading=nil;
     self.text = nil; self.header = nil; self.activityIcon = nil; self.links = [NSMutableArray new];
     if ([kind isEqual:@"message"] || [kind isEqual:@"user"] || [kind isEqual:@"generated"]) {
         if ([kind isEqual:@"message"]) {
-            _rich=[[PlyRichText alloc] initWithFrame:NSZeroRect];
+            _rich=answer ?: [[PlyRichText alloc] initWithFrame:NSZeroRect];
             _rich.openURL=self.openURL;
-            [self addSubview:_rich];
+            if (!answer) [self addSubview:_rich];
             [_rich updateText:body scale:scale];
         } else {
             if ([descriptor[@"attachments"] count]) {
@@ -302,6 +307,7 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
                 [self addSubview:_media];
                 [_media configure:descriptor[@"attachments"]];
             }
+            _naturalTextWidth=0;
             if (body.length) {
                 _text=[self makeText];
                 NSMutableParagraphStyle *style=[NSMutableParagraphStyle new];
@@ -315,6 +321,7 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
                 NSString *formatted=[body stringByReplacingOccurrencesOfString:@"(?m)^[-*] " withString:@"  •  " options:NSRegularExpressionSearch range:NSMakeRange(0,body.length)];
                 [_text.textStorage setAttributedString:[[NSAttributedString alloc]initWithString:formatted attributes:@{
                     NSFontAttributeName:plyTLFont(NO,plyChatFont*scale),NSForegroundColorAttributeName:ink,NSParagraphStyleAttributeName:style,NSBaselineOffsetAttributeName:@(2*scale)}]];
+                _naturalTextWidth=ceil(_text.textStorage.size.width)+2;
             }
         }
         if(body.length) {
@@ -443,10 +450,11 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
 - (CGFloat)bubbleWidth:(CGFloat)available {
     CGFloat scale=[self.descriptor[@"scale"] doubleValue];
     CGFloat cap=available<510?available*.89:available*.70;
-    CGFloat measured=ceil(self.text.textStorage.size.width)+28*scale;
+    CGFloat measured=_naturalTextWidth+28*scale;
     return MIN(cap,MAX(measured,_media?MIN(420,cap):0));
 }
 - (CGFloat)placeAtWidth:(CGFloat)width {
+    if (_measuredWidth==width && _measuredHeight>0) return _measuredHeight;
     NSString *kind = self.descriptor[@"kind"];
     CGFloat scale = [self.descriptor[@"scale"] doubleValue] ?: 1;
     BOOL user=[kind isEqual:@"user"];
@@ -489,7 +497,7 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
         CGFloat vertical=user?round(8*scale):8;
         CGFloat inset=[self.descriptor[@"nested"] boolValue] ? 49*scale : 0;
         CGFloat w=MAX(1,width-pad*2-inset);
-        if (user) w=MIN(w,ceil(_text.textStorage.size.width)+2);
+        if (user) w=MIN(w,_naturalTextWidth);
         CGFloat x=user?width-pad-w:pad+inset;
         self.text.frame = NSMakeRect(x, y+vertical, w, 1);
         NSLayoutManager *manager = self.text.layoutManager;
@@ -500,6 +508,7 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
         y=NSMaxY(_bubble);
     }
     if (_messageCopy) {
+        if (_rich) y+=4;
         CGFloat step=MIN(29,width/(user?2:1+_responseButtons.count));
         _messageCopy.frame=NSMakeRect(user?width-2*step:0,y,step,28);
         _reuseButton.frame=NSMakeRect(width-step,y,step,28);
@@ -515,7 +524,9 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
         link.frame = NSMakeRect(12, y, MAX(20, width - 12), h);
         y += h;
     }
-    return MAX(y, 1);
+    _measuredWidth=width;
+    _measuredHeight=MAX(y,1);
+    return _measuredHeight;
 }
 - (void)drawRect:(NSRect)dirty {
     if ([self.descriptor[@"kind"] isEqual:@"user"]) {
@@ -679,6 +690,7 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
 @interface PlyAgentTimeline : NSView
 @property CGFloat bottomOverlap;
 + (BOOL)exerciseFollow;
++ (BOOL)exerciseHistory;
 @property(nonatomic, copy) void (^submit)(NSDictionary *event);
 - (void)apply:(NSDictionary *)model;
 @end
@@ -697,6 +709,49 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
     NSArray<NSString *> *_order;
     NSDictionary *_model;
     BOOL _following, _layingOut, _scrolling;
+}
++ (BOOL)exerciseHistory {
+    PlyAgentTimeline *view=[[self alloc] initWithFrame:NSMakeRect(0,0,760,560)];
+    [view resizeSubviewsWithOldSize:NSZeroSize];
+    NSMutableArray *turns=[NSMutableArray new];
+    for (NSUInteger i=0;i<100;i++) {
+        [turns addObject:@{@"id":@(i).stringValue,@"status":@"completed",@"items":@[
+            @{@"id":@"q",@"type":@"userMessage",@"content":@[@{@"type":@"text",@"text":@"Check the workspace build."}]},
+            @{@"id":@"a",@"type":@"agentMessage",@"text":@"The **workspace** builds successfully."}
+        ]}];
+    }
+    NSMutableDictionary *model=[@{@"key":@"history",@"running":@YES} mutableCopy];
+    NSMutableString *body=[NSMutableString stringWithString:@"Selected text"];
+    NSMutableArray<NSNumber *> *samples=[NSMutableArray array];
+    PlyRichText *answer=nil;
+    NSTextView *text=nil;
+    for (NSUInteger i=0;i<=21;i++) {
+        @autoreleasepool {
+            BOOL done=i==21;
+            [body appendString:@" more"];
+            NSDictionary *last=@{@"id":@"live",@"status":done?@"completed":@"inProgress",@"items":@[
+                @{@"id":@"response",@"type":@"agentMessage",@"text":body.copy}
+            ]};
+            model[@"turns"]=[turns arrayByAddingObject:last];
+            model[@"running"]=@(!done);
+            CFTimeInterval start=CACurrentMediaTime();
+            [view apply:model];
+            if (i && !done) [samples addObject:@((CACurrentMediaTime()-start)*1000)];
+            PlyTLRow *row=view->_rows[@"message:live/response"];
+            if (!i) {
+                answer=row.rich;
+                text=(NSTextView *)answer.subviews.firstObject;
+                text.selectedRange=NSMakeRange(0,8);
+                [view scrollToY:400];
+                [view clipChanged:nil];
+            } else if (row.rich!=answer || !NSEqualRanges(text.selectedRange,NSMakeRange(0,8)) ||
+                       NSMinY(view->_scroll.contentView.bounds)!=400) return NO;
+            if (done && row.responseButtons.count!=3) return NO;
+        }
+    }
+    [samples sortUsingSelector:@selector(compare:)];
+    fprintf(stderr,"M11 100-turn native append median %.3f ms p95 %.3f ms\n",samples[10].doubleValue,samples[18].doubleValue);
+    return YES;
 }
 // Isolated M11 fixture: a send resumes following, subsequent reading pauses it.
 + (BOOL)exerciseFollow {
@@ -815,7 +870,11 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
     }
 }
 - (void)richChanged:(NSNotification *)note {
-    if ([note.object isDescendantOf:self]) [self placeRowsWithAnchor:[self anchor]];
+    PlyTLRow *row=(PlyTLRow *)[note.object superview];
+    if ([row isKindOfClass:PlyTLRow.class] && row.superview==_document) {
+        row.measuredWidth=0;
+        [self placeRowsWithAnchor:[self anchor]];
+    }
 }
 - (void)clipChanged:(NSNotification *)note {
     if (_layingOut || _scrolling) return;
@@ -867,7 +926,8 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
         CGFloat w = user ? MAX(MIN(176,contentWidth),[row bubbleWidth:contentWidth]) : contentWidth;
         CGFloat x = user ? (width + contentWidth) / 2 - w : (width - contentWidth) / 2;
         CGFloat h = [row placeAtWidth:w];
-        row.frame = NSMakeRect(x, y, w, h);
+        NSRect frame=NSMakeRect(floor(x), y, w, h);
+        if (!NSEqualRects(row.frame,frame)) row.frame=frame;
         y += h + (user ? 6 : (row.descriptor[@"symbol"] ? 0 : 12));
     }
     _document.frame = NSMakeRect(0, 0, width, MAX(size.height, y + 8 + self.bottomOverlap));
@@ -878,6 +938,8 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
         CGFloat target = row ? NSMinY(row.frame) + [anchor[@"offset"] doubleValue] :
             previous ? NSMinY(previous.frame) + [anchor[@"previousOffset"] doubleValue] : [anchor[@"top"] doubleValue];
         [self scrollToY:target];
+        // Collapsing work or enlarging the viewport may reveal the end.
+        _following=NSHeight(_document.bounds)-NSMaxY(_scroll.contentView.bounds)<2;
     }
     [self positionTicks];
     _latest.hidden = _following || !_order.count;
