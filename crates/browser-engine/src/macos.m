@@ -190,6 +190,11 @@ static NSColor *accent;
 static NSString *addressHint;
 static CGFloat textSize = 13;
 static NSColor *tileColor(void) { return [NSColor colorWithWhite:darkUI ? 0.145 : 0.95 alpha:1]; }
+static NSColor *tileBorder(PlyTile *tile) {
+    if (tile.hint) return NSColor.systemOrangeColor;
+    if (tile.selected) return accent ?: NSColor.controlAccentColor;
+    return [NSColor colorWithWhite:darkUI ? 1 : 0 alpha:darkUI ? 0.17 : 0.14];
+}
 static NSImage *symbol(NSString *name) {
     NSImage *image = [NSImage imageWithSystemSymbolName:name accessibilityDescription:nil];
     NSImageSymbolConfiguration *config = [NSImageSymbolConfiguration
@@ -720,11 +725,8 @@ void ply_layout(void *handle, const float *r, int flags, int radius, int hint) {
         tile.hint = hint;
 
         tile.layer.cornerRadius = header ? radius : 0;
-        tile.layer.borderWidth = hint ? 4 : (header ? 1.5 : 0);
-        tile.layer.borderColor = (hint       ? NSColor.systemOrangeColor
-                                  : selected ? (accent ?: NSColor.controlAccentColor)
-                                             : [NSColor colorWithWhite:0.28 alpha:1])
-                                     .CGColor;
+        tile.layer.borderWidth = hint ? 4 : (header ? (selected ? 1.5 : 1) : 0);
+        tile.layer.borderColor = tileBorder(tile).CGColor;
         tile.needsDisplay = YES;
         if (focusChanged)
             animate(layer, @"borderColor", previousColor, (__bridge id)layer.borderColor,

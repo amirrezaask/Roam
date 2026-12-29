@@ -763,6 +763,7 @@ void ply_settings_sync(const unsigned char *bytes, size_t len) {
         tile.appearance = style;
         if (tile.blank) tile.needsLayout = YES;
         tile.layer.backgroundColor = tileColor().CGColor;
+        tile.layer.borderColor = tileBorder(tile).CGColor;
         tile.target.backgroundColor = [accent colorWithAlphaComponent:0.32].CGColor;
         tile.needsDisplay = YES;
     }

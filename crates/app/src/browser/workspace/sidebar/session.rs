@@ -23,7 +23,7 @@ pub(super) struct History {
 }
 
 // Only ordinary web addresses belong in the local library.
-fn web_url(value: &str) -> Option<Url> {
+pub(super) fn web_url(value: &str) -> Option<Url> {
     let url = Url::parse(value).ok()?;
     (matches!(url.scheme(), "http" | "https")
         && url.has_host()

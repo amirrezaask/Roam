@@ -272,11 +272,25 @@ impl Workspace {
             format!("{mark}{}", self.tab_title(t))
         }
     }
+    fn tab_label_pane(&self, t: &Tab) -> Id {
+        // A fresh split owns keyboard focus before it has a page to identify the tab.
+        let has_content = |id: &Id| {
+            self.panes[id]
+                .navigation()
+                .is_none_or(|n| !n.url.is_empty() && n.url != HOME)
+        };
+        let focus = t.focused();
+        if has_content(&focus) {
+            focus
+        } else {
+            t.ids().find(has_content).unwrap_or(focus)
+        }
+    }
     fn tab_title(&self, t: &Tab) -> String {
         if !t.name.is_empty() {
             return t.name.clone();
         }
-        let pane = &self.panes[&t.focused()];
+        let pane = &self.panes[&self.tab_label_pane(t)];
         let Some(n) = pane.navigation() else {
             return pane.label().into();
         };
@@ -478,15 +492,20 @@ impl Workspace {
         }
     }
     fn link(&self, t: &Tab) -> Option<Link> {
-        let url = std::iter::once(t.focused()).chain(t.ids()).find_map(|id| {
-            let url = &self.panes[&id].navigation()?.url;
-            (Url::parse(url).is_ok_and(|u| {
-                matches!(u.scheme(), "https" | "http")
-                    && u.username().is_empty()
-                    && u.password().is_none()
-            }) || url == HOME)
-                .then_some(url)
-        })?;
+        // A session stores one link per tab. Keep a loaded address ahead of
+        // about:blank even when the new split is the one with keyboard focus.
+        let mut blank = None;
+        let url = std::iter::once(t.focused())
+            .chain(t.ids())
+            .find_map(|id| {
+                let url = &self.panes[&id].navigation()?.url;
+                if url == HOME {
+                    blank = Some(url);
+                    return None;
+                }
+                session::web_url(url).map(|_| url)
+            })
+            .or(blank)?;
         Some(Link {
             name: t.name.clone(),
             url: url.clone(),
@@ -772,6 +791,50 @@ mod tests {
         assert_eq!(ws.id(), 0);
         assert!(ws.has_headers(ws.page_layout(area).len()));
         assert_eq!(ws.tab().ids().collect::<Vec<_>>(), [2, 0]);
+    }
+    #[test]
+    fn blank_split_keeps_the_other_page_title_until_it_navigates() {
+        let mut ws = workspace();
+        let page = |title: &str| {
+            Pane::browser(Navigation {
+                url: "https://example.test/".into(),
+                title: title.into(),
+                ..Default::default()
+            })
+        };
+        ws.panes.insert(0, page("Reference"));
+        ws.panes.insert(12, Pane::browser(Navigation::default()));
+        ws.tab_mut().insert(12, Right);
+        assert_eq!(ws.label(&ws.tabs[0]), "Reference");
+        assert_eq!(ws.id(), 12);
+        ws.panes.insert(
+            12,
+            Pane::browser(Navigation {
+                url: HOME.into(),
+                ..Default::default()
+            }),
+        );
+        assert_eq!(ws.link(&ws.tabs[0]).unwrap().url, "https://example.test/");
+        assert_eq!(ws.label(&ws.tabs[0]), "Reference");
+        ws.panes.insert(12, page("Next page"));
+        assert_eq!(ws.label(&ws.tabs[0]), "Next page");
+        ws.tabs[0].name = "Research".into();
+        assert_eq!(ws.label(&ws.tabs[0]), "Research");
+        ws.panes.insert(
+            0,
+            Pane::browser(Navigation {
+                url: HOME.into(),
+                ..Default::default()
+            }),
+        );
+        ws.panes.insert(
+            12,
+            Pane::browser(Navigation {
+                url: "https://user:pass@example.org/".into(),
+                ..Default::default()
+            }),
+        );
+        assert_eq!(ws.link(&ws.tabs[0]).unwrap().url, HOME);
     }
     #[test]
     fn sidebar_hits_follow_density_and_scroll() {

@@ -32,6 +32,27 @@ impl Workspace {
         let width = self.side.width(w);
         let x = if self.side.right() { w - width } else { 0. };
         let theme = self.prefs.theme();
+        // Native pointer handling owns tab drags. Delegate accessibility presses
+        // independently so one physical click cannot also trigger a second action.
+        root = root.on_a11y_action(|s: &mut Window, key, action, tx| {
+            if action != rune::a11y::Action::Click
+                || (s.editing && s.ws.side.editor != Editor::Address)
+            {
+                return false;
+            }
+            match key {
+                "rail-new" => s.command(33, tx),
+                "rail-options" => s.show_menu(Row::Options),
+                _ => {
+                    let Some(k) = key.strip_prefix("rail-tab-").and_then(|id| id.parse().ok())
+                    else {
+                        return false;
+                    };
+                    s.tab_action(96, k, tx);
+                }
+            }
+            true
+        });
         root = root.child(
             el().key("rail-material")
                 .absolute(x, self.area.get().y)
@@ -106,8 +127,9 @@ impl Workspace {
                 Row::Tab(k) => {
                     let t = &self.tabs[self.index(k).unwrap()];
                     active_row = active.key == k;
+                    let pane = self.tab_label_pane(t);
                     if !t.pinned {
-                        pixels = self.side.icons.get(&t.focused());
+                        pixels = self.side.icons.get(&pane);
                     }
                     if let Some(g) = t.visible_group().and_then(|id| self.group(id)) {
                         indent = 30.;
@@ -123,7 +145,7 @@ impl Workspace {
                             &STAR
                         } else if t.pinned {
                             &PIN
-                        } else if self.panes[&t.focused()].kind() == PaneKind::Inspector {
+                        } else if self.panes[&pane].kind() == PaneKind::Inspector {
                             &TOOLS
                         } else {
                             &PAGE
@@ -134,27 +156,53 @@ impl Workspace {
             };
             let reserve = if matches!(r, Row::Tab(_)) { 24. } else { 0. };
             let heading = matches!(r, Row::Heading(_));
-            let mut item = frame(format!("rail-{r:?}"), y, width - 16., x + 8.)
-                .label(label.clone())
-                .role("button")
-                .help(if heading {
-                    label.clone()
-                } else {
-                    format!("{label}  ·  Right-click for actions")
-                })
-                .fill(if self.side.target == Some(r) {
+            let key = match r {
+                Row::Tab(k) => format!("rail-tab-{k}"),
+                _ => format!("rail-{r:?}"),
+            };
+            let fill = |hover: bool| {
+                if self.side.target == Some(r) {
                     self.prefs.accent().alpha(0.24)
                 } else if active_row {
                     if self.prefs.dark {
-                        theme.text.alpha(0.13)
+                        theme.text.alpha(if hover { 0.17 } else { 0.13 })
                     } else {
-                        rune::Color::srgb(0xffffff).alpha(0.68)
+                        rune::Color::srgb(0xffffff).alpha(if hover { 0.85 } else { 0.68 })
                     }
+                } else if hover {
+                    theme.text.alpha(0.055)
                 } else {
                     rune::Color::TRANSPARENT
-                })
-                .hover_fill(theme.text.alpha(if active_row { 0.09 } else { 0.055 }))
-                .hover_motion(ease(d * 0.42), ease(d * 0.62));
+                }
+            };
+            let mut item = frame(key, y, width - 16., x + 8.)
+                .label(label.clone())
+                .fill(fill(false));
+            if heading {
+                item = item.role("heading");
+            } else {
+                item = item
+                    .role("button")
+                    .help(format!("{label}  ·  Right-click for actions"))
+                    .hover_fill(fill(true))
+                    .hover_motion(ease(d * 0.42), ease(d * 0.62));
+            }
+            if let Row::Tab(k) = r {
+                item = item
+                    .role("tab")
+                    .a11y_selected(active_row)
+                    .a11y_actions(&[rune::a11y::Action::Click])
+                    .a11y_action(
+                        "show-actions",
+                        "Tab Actions…",
+                        move |s: &mut Window, tx: &mut Tx| s.tab_action(97, k, tx),
+                    )
+                    .a11y_action(
+                        "close-tab",
+                        "Close Tab",
+                        move |s: &mut Window, tx: &mut Tx| s.tab_action(98, k, tx),
+                    );
+            }
             if let Some(ic) = arrow {
                 item = item.child(
                     rune::icon(ic, 12.)
@@ -229,6 +277,8 @@ impl Workspace {
                 .hover_fill(theme.control_off)
                 .label("New Tab")
                 .role("button")
+                .shortcut_hint(self.prefs.key(33).to_owned())
+                .a11y_actions(&[rune::a11y::Action::Click])
                 .child(
                     rune::icon(&ADD, 17.)
                         .absolute(9., 8.)
@@ -251,6 +301,7 @@ impl Workspace {
             frame("rail-options".into(), h - 42., 32., x + width - 40.)
                 .label("Sidebar options")
                 .role("button")
+                .a11y_actions(&[rune::a11y::Action::Click])
                 .hover_fill(theme.control_off)
                 .center()
                 .child(rune::icon(&DOTS, 19.).color(theme.text_secondary)),
