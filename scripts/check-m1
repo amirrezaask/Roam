@@ -10,6 +10,7 @@ import time
 
 PAGE = b"""<!doctype html><meta charset=utf-8><style>p{white-space:nowrap}</style><body>
 <script>
+fetch('/viewport/' + innerWidth + '/' + innerHeight);
 for (let i=0; i<1000; i++) {
     const row = document.createElement('p');
     row.textContent = 'Ply scrolling test ' + i;
@@ -55,9 +56,16 @@ else:
 PAGE += b"</script>"
 
 
+viewports = []
+
+
 class Fixture(BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path == "/start":
+        if self.path.startswith("/viewport/"):
+            viewports.append(tuple(map(int, self.path.split("/")[2:])))
+            self.send_response(204)
+            self.end_headers()
+        elif self.path == "/start":
             self.send_response(302)
             self.send_header("Location", "/scroll")
             self.end_headers()
@@ -99,6 +107,8 @@ with HTTPServer(("127.0.0.1", 0), Fixture) as server:
             output, _ = proc.communicate(timeout=3)
             print(f"Peak process group RSS {peak // 1024} MiB")
             print(output.strip())
+            if not viewports or any(min(size) <= 1 for size in viewports):
+                raise SystemExit(f"Invalid initial Chromium viewport: {viewports}")
             if os.environ.get("PLY_CHECK_M9") and "M9 verified" not in output:
                 raise SystemExit("Mixed pane check failed")
             if os.environ.get("PLY_CHECK_M8") and "M8 verified" not in output:

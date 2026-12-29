@@ -230,7 +230,14 @@ impl Window {
         }
         let id = self.ws.id();
         if self.initial.is_some() && self.engine.navigation(id, None).is_some() {
+            // The first pump can precede Rune's first layout. A hidden 1×1
+            // placeholder must never be the viewport seen by a site's scripts.
+            let area = self.ws.area.get();
+            if area.w <= 0. || area.h <= 0. {
+                return true;
+            }
             self.nav = self.ws.panes[&id].navigation().cloned().unwrap_or_default();
+            self.sync_native_layout(false);
             let first = self.initial.take().unwrap();
             self.restore_pins(self.ws.prefs.startup.restore, tx);
             self.incoming(tx);
@@ -313,6 +320,11 @@ impl Window {
         self.ws.side.editor = Editor::Address;
         self.engine.hide_address();
         self.editing = false;
+        // A newly selected browser can navigate before the next Rune frame.
+        // Establish its real viewport before Chromium runs any page scripts.
+        if self.focused_kind() == PaneKind::Browser && self.nav.url.is_empty() {
+            self.sync_native_layout(false);
+        }
         tx.blur();
         self.engine.action(id, Action::Page);
     }

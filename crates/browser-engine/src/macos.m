@@ -411,6 +411,7 @@ void *ply_tile(int pane) {
         canvas.layer.masksToBounds = YES;
         canvas.layer.zPosition = 10;
         [root() addSubview:canvas];
+        ply_canvas(railWidth, railRight, railHover, duration);
     }
     PlyTile *tile = [[PlyTile alloc] initWithFrame:NSMakeRect(0, 0, 1, 1)];
     tile.pane = pane;
@@ -552,6 +553,13 @@ void ply_layout(void *handle, const float *r, int flags, int radius, int hint) {
         return;
     }
     if (flags & 1) {
+        // The start page is drawn by Rune. Keep its concealed Chromium view
+        // sized for navigation without resizing inactive tabs to zero.
+        if ((flags & 4) && r[2] > 0 && r[3] > 0) {
+            NSSize size = NSMakeSize(round(r[2]), round(r[3]));
+            if (!NSEqualSizes(tile.frame.size, size)) [tile setFrameSize:size];
+            if (!NSEqualRects(child.frame, tile.bounds)) child.frame = tile.bounds;
+        }
         if (!tile.concealed) {
             if ([child isKindOfClass:PlyTerminal.class]) ghostty_surface_set_occlusion(((PlyTerminal *)child).surface,false);
             tile.concealed = YES;

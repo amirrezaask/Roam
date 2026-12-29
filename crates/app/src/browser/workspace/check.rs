@@ -305,7 +305,7 @@ impl Check {
                 self.midflight = true;
             }
         }
-        if Instant::now() < self.after {
+        if s.initial.is_some() || Instant::now() < self.after {
             return false;
         }
         if std::env::var_os("PLY_CHECK_M11").is_some() {
