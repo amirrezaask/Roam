@@ -221,7 +221,7 @@ impl Window {
                         self.ws
                             .side
                             .icons
-                            .insert(id, rune::Pixels::from_shared(*w, *h, bytes.clone()));
+                            .insert(id, sidebar::Favicon::new(*w, *h, bytes.clone()));
                     }
                 }
                 **old = nav;

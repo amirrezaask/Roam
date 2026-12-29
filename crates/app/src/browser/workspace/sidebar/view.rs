@@ -114,7 +114,7 @@ impl Workspace {
         for (i, &r) in rows.iter().skip(offset).take(limit).enumerate() {
             let y = self.row_y(i);
             let mut indent = 10.;
-            let mut pixels = None;
+            let mut favicon = None;
             let mut active_row = false;
             let mut accessory = String::new();
             let mut color = theme.text_secondary;
@@ -155,7 +155,7 @@ impl Workspace {
                     let t = &self.tabs[self.index(k).unwrap()];
                     active_row = active.key == k;
                     let icon = self.tab_icon(t);
-                    pixels = icon.favicon.and_then(|id| self.side.icons.get(&id));
+                    favicon = icon.favicon.and_then(|id| self.side.icons.get(&id));
                     if let Some(g) = t.visible_group().and_then(|id| self.group(id)) {
                         indent = 30.;
                         color = tok::accent(g.color % 6, self.prefs.dark).alpha(0.82);
@@ -240,10 +240,17 @@ impl Workspace {
                 );
             }
             if let Some(ic) = icon {
-                item = item.child(if let Some(pixels) = pixels {
-                    el().absolute(indent, center - 10.)
+                item = item.child(if let Some(site) = favicon {
+                    let tile = el()
+                        .absolute(indent, center - 10.)
                         .size(20., 20.)
-                        .pixels(pixels)
+                        .radius(4.);
+                    if site.dark && self.prefs.dark {
+                        tile.fill(rune::Color::srgb(0xffffff))
+                            .child(el().absolute(1., 1.).size(18., 18.).pixels(&site.pixels))
+                    } else {
+                        tile.pixels(&site.pixels)
+                    }
                 } else {
                     rune::icon(ic, 20.)
                         .absolute(indent, center - 10.)

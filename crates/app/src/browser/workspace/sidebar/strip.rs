@@ -146,6 +146,7 @@ impl Window {
                     t.key == active.key,
                     icon.symbol,
                     icon.favicon,
+                    icon.favicon.is_some_and(|id| ws.side.icons[&id].dark),
                 ));
             }
         } else if ws.side.visible && !ws.side.busy() {

@@ -156,7 +156,12 @@ static PlyTabClose *closeAtPoint(NSPoint windowPoint) {
         CGFloat x = round(NSMidX(rect) - (width + 20) / 2);
         // Long titles make room for the hover control without moving the text.
         if (!hovered || x >= NSMinX(rect) + 26) {
-            [[self imageForSegment:i] drawInRect:NSMakeRect(x, 8, 16, 16) fromRect:NSZeroRect
+            NSRect icon = NSMakeRect(x, 8, 16, 16);
+            if (darkUI && [self.items[i][5] boolValue]) {
+                [NSColor.whiteColor setFill];
+                [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(icon, -1, -1) xRadius:3 yRadius:3] fill];
+            }
+            [[self imageForSegment:i] drawInRect:icon fromRect:NSZeroRect
                 operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
         }
         [title drawInRect:NSMakeRect(x + 20, round((32 - size.height) / 2), width, ceil(size.height))

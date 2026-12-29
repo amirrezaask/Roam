@@ -12,6 +12,28 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use view::ICONS;
 
+pub(super) struct Favicon {
+    pixels: rune::Pixels,
+    dark: bool,
+}
+
+impl Favicon {
+    pub(super) fn new(w: u32, h: u32, bytes: std::sync::Arc<[u8]>) -> Self {
+        // Ignore transparent pixels and classify once when Chromium supplies the icon.
+        let (mut weight, mut light) = (0_u64, 0_u64);
+        for pixel in bytes.chunks_exact(4) {
+            let alpha = u64::from(pixel[3]);
+            weight += alpha;
+            light +=
+                alpha * (3 * u64::from(pixel[0]) + 6 * u64::from(pixel[1]) + u64::from(pixel[2]));
+        }
+        Self {
+            pixels: rune::Pixels::from_shared(w, h, bytes),
+            dark: light < 800 * weight,
+        }
+    }
+}
+
 pub(super) enum Closed {
     Pane(String),
     Tab {
@@ -131,7 +153,7 @@ pub(super) struct Sidebar {
     offset: Cell<usize>,
     wheel: f32,
     pub(super) measured: Cell<f32>,
-    pub(super) icons: BTreeMap<Id, rune::Pixels>,
+    pub(super) icons: BTreeMap<Id, Favicon>,
     delta: f32,
     preview: Option<(Id, bool)>,
     recent: Vec<Id>,
@@ -788,6 +810,13 @@ mod tests {
         assert_eq!(ws.tab().ids().collect::<Vec<_>>(), [2, 0]);
     }
     #[test]
+    fn dark_favicon_detection_ignores_transparent_padding() {
+        assert!(Favicon::new(2, 1, [255, 255, 255, 0, 21, 21, 21, 255].into()).dark);
+        assert!(!Favicon::new(2, 1, [0, 0, 0, 0, 0, 185, 140, 255].into()).dark);
+        assert!(!Favicon::new(1, 1, [0, 0, 0, 0].into()).dark);
+    }
+
+    #[test]
     fn tab_icons_follow_content_even_for_favorites_and_blank_splits() {
         let mut ws = workspace();
         ws.tabs[0].favorite = true;
@@ -800,7 +829,9 @@ mod tests {
             }),
         );
         assert_eq!(ws.tab_icon(&ws.tabs[0]).symbol, "star");
-        ws.side.icons.insert(0, rune::Pixels::new());
+        ws.side
+            .icons
+            .insert(0, Favicon::new(1, 1, [20, 20, 20, 255].into()));
         ws.panes.insert(12, Pane::browser(Navigation::default()));
         ws.tab_mut().insert(12, Right);
         assert_eq!(ws.tab_icon(&ws.tabs[0]).favicon, Some(0));

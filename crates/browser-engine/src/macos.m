@@ -1747,7 +1747,7 @@ static BOOL checkCrowdedStrip(void) {
         NSRect rect = [strip tabRect:i];
         if (NSMinX(rect) != edge || fabs(NSWidth(rect) - 147.625) >= 1) return NO;
         edge = NSMaxX(rect);
-        [tabs addObject:@[@(-1 - i)]];
+        [tabs addObject:@[@(-1 - i), @"", @(i == 4), @"globe", NSNull.null, @NO]];
         [strip setLabel:i % 2 ? @"A long tab title that needs truncation" : @"New Tab" forSegment:i];
     }
     strip.items = tabs;
