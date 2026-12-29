@@ -228,6 +228,7 @@ impl Sidebar {
 }
 
 const RAIL_PADDING: f32 = 6.;
+const ROW_INSET: f32 = 5.;
 impl Workspace {
     pub(super) fn snapshot(&self) -> Closed {
         let t = &self.tabs[self.active];

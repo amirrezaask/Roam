@@ -166,9 +166,9 @@ impl Window {
                         key,
                         ws.label(&ws.tabs[index]),
                         index == ws.active,
-                        x + 8.,
+                        x + ROW_INSET,
                         ws.row_y(i),
-                        width - 16.,
+                        width - 2. * ROW_INSET,
                         ws.prefs.row().min(37.),
                     ));
                 }

@@ -78,7 +78,7 @@ impl Workspace {
         };
         for (i, &r) in rows.iter().skip(offset).take(limit).enumerate() {
             let y = self.row_y(i);
-            let mut indent = 10.;
+            let mut indent = 12.;
             let mut pixels = None;
             let mut active_row = false;
             let mut accessory = String::new();
@@ -157,9 +157,9 @@ impl Workspace {
                     self.prefs.accent().alpha(0.24)
                 } else if active_row {
                     if self.prefs.dark {
-                        theme.text.alpha(if hover { 0.17 } else { 0.13 })
+                        theme.text.alpha(if hover { 0.19 } else { 0.16 })
                     } else {
-                        rune::Color::srgb(0xffffff).alpha(if hover { 0.85 } else { 0.68 })
+                        rune::Color::srgb(0xffffff).alpha(if hover { 0.94 } else { 0.76 })
                     }
                 } else if hover {
                     theme.text.alpha(0.055)
@@ -167,9 +167,19 @@ impl Workspace {
                     rune::Color::TRANSPARENT
                 }
             };
-            let mut item = frame(key, y, width - 16., x + 8.)
+            let mut item = frame(key, y, width - 2. * ROW_INSET, x + ROW_INSET)
                 .label(label.clone())
                 .fill(fill(false));
+            if active_row {
+                let edge = if self.prefs.dark {
+                    rune::Color::srgb(0xffffff).alpha(0.17)
+                } else {
+                    rune::Color::srgb(0x000000).alpha(0.13)
+                };
+                item =
+                    item.border(1., edge)
+                        .shadow(1., 3., rune::Color::srgb(0x000000).alpha(0.045));
+            }
             if heading {
                 item = item.role("heading");
             } else {
@@ -188,6 +198,11 @@ impl Workspace {
                         "show-actions",
                         "Tab Actions…",
                         move |s: &mut Window, tx: &mut Tx| s.tab_action(97, k, tx),
+                    )
+                    .a11y_action(
+                        "sidebar-options",
+                        "Sidebar Options…",
+                        |s: &mut Window, _: &mut Tx| s.show_menu(Row::Options),
                     )
                     .a11y_action(
                         "close-tab",
@@ -226,7 +241,13 @@ impl Workspace {
                             } else {
                                 self.prefs.look.size.into()
                             },
-                            if heading { 600. } else { 400. },
+                            if heading {
+                                600.
+                            } else if active_row {
+                                500.
+                            } else {
+                                400.
+                            },
                         );
                         if self.prefs.look.mono {
                             style.family = tok::Family::Mono;
@@ -236,7 +257,11 @@ impl Workspace {
                     .color(if heading || r == Row::Add {
                         theme.text_secondary
                     } else {
-                        theme.text.alpha(if active_row { 1. } else { 0.86 })
+                        theme.text.alpha(if active_row && !self.prefs.dark {
+                            0.72
+                        } else {
+                            0.86
+                        })
                     }),
             );
             if !accessory.is_empty() {
@@ -250,7 +275,7 @@ impl Workspace {
             if self.side.drag.is_some_and(|(source, _)| source == r) && self.side.delta != 0. {
                 let top = (y + self.side.delta).clamp(self.area.get().y, h - RAIL_PADDING - height);
                 lifted = Some(
-                    item.absolute(x + 11., top)
+                    item.absolute(x + ROW_INSET + 3., top)
                         .frame_motion(ease(0.))
                         .scale(0.98)
                         .scale_motion(ease(d * 0.55))

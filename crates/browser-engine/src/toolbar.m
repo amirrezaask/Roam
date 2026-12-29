@@ -48,7 +48,6 @@ static void placeClose(NSView *parent, NSRect row, NSArray *tab) {
         button.imagePosition = NSImageOnly;
         button.imageScaling = NSImageScaleProportionallyDown;
         button.image = [NSImage imageWithSystemSymbolName:@"xmark.circle.fill" accessibilityDescription:@"Close Tab"];
-        button.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:15 weight:NSFontWeightRegular];
         button.contentTintColor = NSColor.secondaryLabelColor;
         button.target = button;
         button.action = @selector(closeTab:);
@@ -66,7 +65,10 @@ static void placeClose(NSView *parent, NSRect row, NSArray *tab) {
             options:NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow
             owner:button userInfo:nil];
         [parent addTrackingArea:button.row];
-        [button setFrameOrigin:NSMakePoint(round(NSMaxX(row))-28, round(NSMidY(row))-11)];
+        BOOL vertical = parent == root();
+        button.symbolConfiguration = [NSImageSymbolConfiguration
+            configurationWithPointSize:vertical ? 17 : 15 weight:NSFontWeightRegular];
+        [button setFrameOrigin:NSMakePoint(round(NSMaxX(row)) - (vertical ? 30 : 28), round(NSMidY(row))-11)];
     }
     NSPoint mouse = [parent convertPoint:parent.window.mouseLocationOutsideOfEventStream fromView:nil];
     [button setRowHovered:parent.window.keyWindow && NSPointInRect(mouse, row)];
