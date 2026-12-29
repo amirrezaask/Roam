@@ -456,19 +456,7 @@ impl Window {
                 let tab = self.ws.tab_mut();
                 tab.zoom = !tab.zoom;
                 tab.overview = false;
-                // Zoom changes native surfaces even when the Rune background
-                // has no pixels to redraw. Commit both hosts in this event.
-                if area.w > 0. && area.h > 0. {
-                    let rail = self.ws.rail_width();
-                    self.engine.canvas(
-                        rail,
-                        self.ws.side.right(),
-                        self.ws.side.hover() && !self.ws.horizontal(),
-                        self.duration(),
-                    );
-                    self.arrange_native_tiles(&self.ws.page_layout(area));
-                    self.toolbar(area.w + rail);
-                }
+                self.sync_native_layout(true);
             }
             17 => return self.reopen(tx),
 
@@ -610,8 +598,10 @@ impl Window {
         // Escape, shortcuts and a new gesture cancel any in-flight drag.
         if code < 80 || matches!(code, 81 | 82 | 90) {
             self.ws.drag = None;
-            self.ws.lift = None;
             self.ws.hint = None;
+            if self.ws.lift.take().is_some() {
+                self.sync_native_layout(false);
+            }
         }
         if let Some(dirty) = self.side_input(code, x, y, tx) {
             return dirty;
@@ -702,6 +692,7 @@ impl Window {
                 }
             }
             83 | 84 => {
+                let lifted = self.ws.lift.is_some();
                 if code == 84 {
                     self.ws.lift = None;
                 }
@@ -754,6 +745,9 @@ impl Window {
                         }
                     }
                     _ => {}
+                }
+                if lifted != self.ws.lift.is_some() {
+                    self.sync_native_layout(false);
                 }
             }
             _ => return false,
@@ -842,6 +836,26 @@ impl Window {
         }
         self.arrange_native_tiles(&rects);
         root
+    }
+
+    // A native transition must start with the input event even if Rune
+    // coalesces the background draw. Subsequent pointer motion uses tiles().
+    fn sync_native_layout(&self, toolbar: bool) {
+        let area = self.ws.area.get();
+        if area.w <= 0. || area.h <= 0. {
+            return;
+        }
+        let rail = self.ws.rail_width();
+        self.engine.canvas(
+            rail,
+            self.ws.side.right(),
+            self.ws.side.hover() && !self.ws.horizontal(),
+            self.duration(),
+        );
+        self.arrange_native_tiles(&self.ws.page_layout(area));
+        if toolbar {
+            self.toolbar(area.w + rail);
+        }
     }
 
     fn arrange_native_tiles(&self, rects: &[(Id, Rect)]) {
