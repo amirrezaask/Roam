@@ -544,6 +544,22 @@ bool ply_agent_probe(int pane,int code) {
     }
     if(code<10 || code>19 || !c.editor.editable)return false;
     if(code==10) {
+        // Exercise the real responder and Core Animation layers in the visible pane.
+        [c focusEditor];
+        if (c.window.firstResponder!=c.editor) return false;
+        NSString *draft=c.editor.string.copy;
+        CGFloat previous=c.preferredHeight;
+        [c replaceEditor:@"one\ntwo\nthree\nfour\nfive" attachments:@[]];
+        CAAnimation *growth=[c.backdrop.layer animationForKey:@"ply.transform"];
+        BOOL motion=plyChatMotion()>0 && c.window.visible;
+        BOOL grew=c.preferredHeight>previous && (growth!=nil)==motion &&
+            (!motion || fabs(growth.duration-plyChatMotion()*.72)<.001);
+        [c replaceEditor:draft attachments:@[]];
+        if (!grew || c.preferredHeight!=previous || c.window.firstResponder!=c.editor) {
+            fprintf(stderr,"M11 composer motion mismatch, expected %d, duration %.3f\n",motion,growth.duration);
+            return false;
+        }
+        fprintf(stderr,"M11 composer growth %.3f s, focus retained\n",growth.duration);
         // A second harness can supply unrelated labels, IDs and no help link.
         PlyAgentComposer *other=[[PlyAgentComposer alloc] initWithFrame:c.frame];
         other.state=[@{@"permission":@"inspect",@"permissionMenu":@{@"title":@"Access",

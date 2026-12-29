@@ -362,7 +362,7 @@ static NSString *plyModelName(NSString *value) {
 @property(nonatomic, copy) void (^relayout)(void);
 @property(nonatomic, strong) PlyComposerTextView *editor;
 @property(nonatomic, strong) NSScrollView *editorScroll, *chipScroll, *queueScroll;
-@property(nonatomic, strong) NSView *surface, *suggestView;
+@property(nonatomic, strong) NSView *surface, *backdrop, *suggestView;
 @property(nonatomic, strong) PlyComposerButton *attachButton, *modelButton, *moreButton;
 @property(nonatomic,strong) PlyComposerPopup *effortPopover;
 @property(nonatomic,strong) PlyComposerPopup *usagePopover;
@@ -474,12 +474,12 @@ static CGFloat plyComposerButtonWidth(NSButton *button, CGFloat maxWidth) {
 }
 - (BOOL)becomeFirstResponder {
     BOOL result = [super becomeFirstResponder];
-    if (result) { self.composer.editorFocused = YES; [self.composer.surface setNeedsDisplay:YES]; }
+    if (result) { self.composer.editorFocused = YES; [self.composer.backdrop setNeedsDisplay:YES]; }
     return result;
 }
 - (BOOL)resignFirstResponder {
     BOOL result = [super resignFirstResponder];
-    if (result) { self.composer.editorFocused = NO; [self.composer.surface setNeedsDisplay:YES]; }
+    if (result) { self.composer.editorFocused = NO; [self.composer.backdrop setNeedsDisplay:YES]; }
     return result;
 }
 @end
@@ -488,6 +488,9 @@ static CGFloat plyComposerButtonWidth(NSButton *button, CGFloat maxWidth) {
 @property(nonatomic, weak) PlyAgentComposer *composer;
 @end
 @implementation PlyComposerSurface
+- (void)mouseDown:(NSEvent *)event {
+    if (self.composer.editor.editable) [self.composer focusEditor];
+}
 - (BOOL)isFlipped { return YES; }
 - (void)drawRect:(NSRect)dirty {
     NSRect rect = NSInsetRect(self.bounds, .5, .5);
@@ -555,17 +558,22 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     _lastHeight = 0;
     _lastWidth = 0;
 
-    PlyComposerSurface *surface = [[PlyComposerSurface alloc] initWithFrame:NSZeroRect];
-    surface.wantsLayer = YES;
-    surface.layer.shadowColor = NSColor.blackColor.CGColor;
-    surface.layer.shadowOpacity = .07;
-    surface.layer.shadowRadius = 9;
-    surface.layer.shadowOffset = CGSizeMake(0, -2);
-    surface.composer = self;
-    _surface = surface;
+    NSView *surface=[PlyComposerFlippedView new];
+    surface.wantsLayer=YES;
+    _surface=surface;
     [self addSubview:surface];
+    PlyComposerSurface *backdrop=[PlyComposerSurface new];
+    backdrop.wantsLayer=YES;
+    backdrop.layer.shadowColor=NSColor.blackColor.CGColor;
+    backdrop.layer.shadowOpacity=.07;
+    backdrop.layer.shadowRadius=9;
+    backdrop.layer.shadowOffset=CGSizeMake(0,-2);
+    backdrop.composer=self;
+    _backdrop=backdrop;
+    [surface addSubview:backdrop];
 
     _editorScroll = [[NSScrollView alloc] initWithFrame:NSZeroRect];
+    _editorScroll.wantsLayer=YES;
     _editorScroll.borderType = NSNoBorder;
     _editorScroll.drawsBackground = NO;
     _editorScroll.hasVerticalScroller = YES;
@@ -748,10 +756,16 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     BOOL compact = [self compactComposer];
     CGFloat surfaceH = [self surfaceHeight], chip = [self chipHeight];
     NSSize previous=self.surface.frame.size;
+    CGFloat delta=surfaceH-previous.height;
+    BOOL animateHeight=delta!=0 && previous.height>0 && previous.width==w-2 &&
+        self.window.visible && self.editorFocused && !self.window.inLiveResize &&
+        !self.editor.hasMarkedText && plyChatMotion()>0;
+    NSRect oldEditor=self.editorScroll.frame;
     self.surface.frame = NSMakeRect(1, y, MAX(0, w - 2), surfaceH);
     if (!NSEqualSizes(previous,self.surface.frame.size)) {
+        self.backdrop.frame=self.surface.bounds;
         CGPathRef shadowPath = CGPathCreateWithRoundedRect(NSRectToCGRect(self.surface.bounds), 22, 22, NULL);
-        self.surface.layer.shadowPath = shadowPath;
+        self.backdrop.layer.shadowPath = shadowPath;
         CGPathRelease(shadowPath);
     }
     CGFloat innerW = MAX(0, w - 2);
@@ -820,6 +834,28 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
                 self.usageButton.frame = NSMakeRect(right - 60, by + 2, 26, 32);
             }
         }
+    }
+    // Keep the bottom controls anchored. Only the background stretches.
+    // The text and insertion point translate together at their native scale.
+    if (!animateHeight && !NSEqualSizes(previous,self.surface.frame.size)) {
+        [self.backdrop.layer removeAnimationForKey:@"ply.transform"];
+        [self.editorScroll.layer removeAnimationForKey:@"ply.transform.translation.y"];
+        [self.editorScroll.layer removeAnimationForKey:@"ply.transform.translation.x"];
+    }
+    if (animateHeight) {
+        CFTimeInterval seconds=plyChatMotion()*.72;
+        CALayer *background=self.backdrop.layer;
+        CGRect oldBackground=background.presentationLayer ? background.presentationLayer.frame :
+            CGRectMake(0,0,previous.width,previous.height);
+        // A single edit can change both density and measured line count.
+        // Anchor to the displayed height even when the first pass has not painted.
+        CGFloat displayedDelta=surfaceH-oldBackground.size.height;
+        oldBackground.origin.y=displayedDelta;
+        moveFrom(background,oldBackground,seconds);
+        CALayer *editor=self.editorScroll.layer;
+        if (editor.presentationLayer) oldEditor=editor.presentationLayer.frame;
+        animate(editor,@"transform.translation.y",@(displayedDelta+NSMinY(oldEditor)-NSMinY(self.editorScroll.frame)),@0,seconds);
+        animate(editor,@"transform.translation.x",@(NSMinX(oldEditor)-NSMinX(self.editorScroll.frame)),@0,seconds);
     }
     self.editor.frame = NSMakeRect(0, 0, MAX(0, self.editorScroll.contentSize.width),
                                    MAX(self.editorScroll.contentSize.height, ceil([self.editor.layoutManager usedRectForTextContainer:self.editor.textContainer].size.height+6)));
