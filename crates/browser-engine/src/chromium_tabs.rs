@@ -1,8 +1,20 @@
-//! Opt-in experiment: keep a real Chrome tab and WebContents in each native tile.
+//! Give extensions a real Chromium tab for each web pane.
 use cef::*;
 
-pub(super) fn enabled() -> bool {
-    std::env::var("PLY_CHROMIUM_TABS").as_deref() == Ok("1")
+pub(super) fn enabled(extension_profile: bool, setting: Option<&str>) -> bool {
+    match setting {
+        Some("0") => false,
+        Some("1") => true,
+        _ => extension_profile,
+    }
+}
+
+#[test]
+fn extension_profiles_get_real_tabs_without_a_launch_flag() {
+    assert!(enabled(true, None));
+    assert!(!enabled(false, None));
+    assert!(!enabled(true, Some("0")));
+    assert!(enabled(false, Some("1")));
 }
 
 wrap_browser_view_delegate! {
@@ -45,7 +57,6 @@ pub(super) fn create(client: &mut Client, context: &mut RequestContext) -> Optio
 // The live regression check needs extensions in a disposable, disk-backed profile.
 pub(super) fn fixture() -> bool {
     cfg!(debug_assertions)
-        && enabled()
         && !crate::private_window()
         && std::env::var("PLY_CHECK_M2").as_deref() == Ok("1")
         && std::env::var("PLY_CHECK_TABS").as_deref() == Ok("1")

@@ -88,14 +88,14 @@ with (
         await fetch('REPORT_TO', {method: 'POST', body: JSON.stringify(result)});
     })();""".replace("REPORT_TO", url)
     )
-    os.environ.update(
-        PLY_CHECK_M2="1", PLY_CHROMIUM_TABS="1", PLY_CHECK_URL=url, PLY_CHECK_TABS="1"
-    )
+    os.environ.pop("PLY_CHROMIUM_TABS", None)
+    os.environ.update(PLY_CHECK_M2="1", PLY_CHECK_URL=url, PLY_CHECK_TABS="1")
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         launch(exe, root, url, url, marker="Tab probe complete")
     finally:
         server.shutdown()
+    assert len(reports) == 3 and all("reply" in r for r in reports), reports
     assert [r["url"] for r in reports] == [
         url,
         url.replace("127.0.0.1", "localhost"),

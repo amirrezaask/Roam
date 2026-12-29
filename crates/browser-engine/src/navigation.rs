@@ -620,14 +620,14 @@ impl Engine {
         let mut client = WebClient::new(id as i32, shared.clone());
         // Only normal windows with persistent storage may use the disk-backed global context.
         let context = self.context.get_or_insert_with(|| {
-            if self.runtime.profile.temporary() && !crate::chromium_tabs::fixture() {
+            if !self.extension_profile {
                 request_context_create_context(Some(&RequestContextSettings::default()), None)
             } else {
                 request_context_get_global_context()
             }
             .expect("web request context")
         });
-        let (browser, dock) = if crate::chromium_tabs::enabled() {
+        let (browser, dock) = if self.tab_backed {
             let browser =
                 crate::chromium_tabs::create(&mut client, context).expect("create Chrome tab");
             let host = browser.host().unwrap();
@@ -1013,7 +1013,7 @@ impl Engine {
             }
             Action::Page => {
                 if p.dock.is_some()
-                    && crate::chromium_tabs::enabled()
+                    && self.tab_backed
                     && let Some(view) = browser_view_get_for_browser(Some(&mut b.clone()))
                     && let Some(window) = view.window()
                 {

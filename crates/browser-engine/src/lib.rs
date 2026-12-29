@@ -216,6 +216,8 @@ pub struct Engine {
     agents: agent::Hub,
     stopped: bool,
     live: bool,
+    extension_profile: bool,
+    tab_backed: bool,
     surfaces: std::collections::BTreeMap<usize, std::ptr::NonNull<std::ffi::c_void>>,
     context: Option<RequestContext>,
     extension_toolbar: extension_actions::Toolbar,
@@ -245,14 +247,16 @@ impl Engine {
         assert_eq!(execute_process(main, None, std::ptr::null_mut()), -1);
         let profile = profile::Profile::new(remember);
         let temporary = profile.temporary();
+        // Decide after acquiring the profile lock. A secondary launch may have
+        // requested persistent storage but fallen back to an isolated profile.
+        let extension_profile = !temporary || chromium_tabs::fixture();
         let path = CefString::from(profile.path.to_str().unwrap());
         let settings = Settings {
             external_message_pump: 1,
             command_line_args_disabled: live.into(),
             windowless_rendering_enabled: offscreen.into(),
-            // Exercise a regular Chromium profile inside the disposable M0 test directory.
-            cache_path: if temporary
-                && !chromium_tabs::fixture()
+            // M0 also exercises an extension inside its own disposable directory.
+            cache_path: if !extension_profile
                 && (live || std::env::var_os("PLY_EXTENSION_FIXTURE").is_none())
             {
                 CefString::default()
@@ -279,6 +283,11 @@ impl Engine {
         Self {
             stopped: false,
             live,
+            extension_profile,
+            tab_backed: chromium_tabs::enabled(
+                extension_profile,
+                std::env::var("PLY_CHROMIUM_TABS").ok().as_deref(),
+            ),
             surfaces: Default::default(),
             agents: Default::default(),
             context: None,
@@ -329,7 +338,7 @@ impl Engine {
         eprintln!("probe window {number} scale {}", scale());
         if self.live {
             self.open_web_page(0);
-            if !self.runtime.profile.temporary() || chromium_tabs::fixture() {
+            if self.extension_profile {
                 self.extension_toolbar.watch(self.context.as_ref().unwrap());
             }
             self.offer_bitwarden();
