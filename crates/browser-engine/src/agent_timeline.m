@@ -153,9 +153,9 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
 - (void)showActions:(BOOL)show {
     BOOL pinned=[self.descriptor[@"lastAnswer"] boolValue];
     BOOL visible=show || pinned;
-    CGFloat duration=NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion ? 0 : .12;
+    CGFloat fadeTime=self.window.visible ? plyChatMotion() * .52 : 0;
     [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
-        context.duration=duration;
+        context.duration=fadeTime;
         self.messageCopy.animator.alphaValue=visible ? 1 : 0;
         self.reuseButton.animator.alphaValue=visible ? 1 : 0;
         self.timeLabel.animator.alphaValue=visible ? 1 : 0;
@@ -305,7 +305,7 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
             if (body.length) {
                 _text=[self makeText];
                 NSMutableParagraphStyle *style=[NSMutableParagraphStyle new];
-                style.minimumLineHeight=style.maximumLineHeight=round(29*scale);
+                style.minimumLineHeight=style.maximumLineHeight=round(plyChatLine*scale);
                 style.lineBreakMode=NSLineBreakByWordWrapping;
                 NSColor *ink=[NSColor colorWithName:nil dynamicProvider:^NSColor *(NSAppearance *appearance) {
                     return [[appearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua]
@@ -314,7 +314,7 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
                 }];
                 NSString *formatted=[body stringByReplacingOccurrencesOfString:@"(?m)^[-*] " withString:@"  •  " options:NSRegularExpressionSearch range:NSMakeRange(0,body.length)];
                 [_text.textStorage setAttributedString:[[NSAttributedString alloc]initWithString:formatted attributes:@{
-                    NSFontAttributeName:plyTLFont(NO,18*scale),NSForegroundColorAttributeName:ink,NSParagraphStyleAttributeName:style,NSBaselineOffsetAttributeName:@(3*scale)}]];
+                    NSFontAttributeName:plyTLFont(NO,plyChatFont*scale),NSForegroundColorAttributeName:ink,NSParagraphStyleAttributeName:style,NSBaselineOffsetAttributeName:@(2*scale)}]];
             }
         }
         if(body.length) {
@@ -328,7 +328,7 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
             if ([descriptor[@"time"] doubleValue]>0) {
                 NSDate *date=[NSDate dateWithTimeIntervalSince1970:[descriptor[@"time"] doubleValue]];
                 _timeLabel=[NSTextField labelWithString:[NSDateFormatter localizedStringFromDate:date dateStyle:NSDateFormatterNoStyle timeStyle:NSDateFormatterShortStyle]];
-                _timeLabel.font=[NSFont systemFontOfSize:14*scale];
+                _timeLabel.font=[NSFont systemFontOfSize:12*scale];
                 _timeLabel.textColor=NSColor.secondaryLabelColor;
                 [self addSubview:_timeLabel];
             }
@@ -339,7 +339,7 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
     }
     if ([kind isEqual:@"pending"]) {
         NSString *state=plyTLString(descriptor[@"state"]);
-        if ([state isEqual:@"working"] && !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion) {
+        if ([state isEqual:@"working"] && plyChatMotion()>0) {
             _statusSpinner=[[NSProgressIndicator alloc] initWithFrame:NSZeroRect];
             _statusSpinner.style=NSProgressIndicatorStyleSpinning;
             _statusSpinner.controlSize=NSControlSizeSmall;
@@ -357,7 +357,7 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
         }
         PlyTLButton *label=[[PlyTLButton alloc] initWithFrame:NSZeroRect];
         label.title=plyTLString(descriptor[@"title"]);
-        label.font=[NSFont systemFontOfSize:15*scale];
+        label.font=[NSFont systemFontOfSize:13*scale];
         label.image=nil;
         label.action=NULL;
         label.accessibilityRole=NSAccessibilityStaticTextRole;
@@ -370,7 +370,7 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
     if ([kind isEqual:@"fold"] || [kind isEqual:@"diff"] || [kind isEqual:@"agent"] || [kind isEqual:@"action"]) {
         PlyTLButton *button = [[PlyTLButton alloc] initWithFrame:NSZeroRect];
         button.title = plyTLString(descriptor[@"title"]);
-        button.font = [NSFont systemFontOfSize:(descriptor[@"symbol"] || [kind isEqual:@"fold"] || [kind isEqual:@"pending"] ? 18 : 15) * scale];
+        button.font = [NSFont systemFontOfSize:13 * scale];
         button.contentTintColor=NSColor.secondaryLabelColor;
         NSString *symbol = [descriptor[@"expanded"] boolValue] ? @"chevron.down" : @"chevron.right";
         button.image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil];
@@ -416,7 +416,7 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
         self.text = [self makeText];
         BOOL prose=[descriptor[@"prose"] boolValue];
         NSAttributedString *content=prose ? [[NSAttributedString alloc] initWithString:body attributes:@{
-            NSFontAttributeName:plyTLFont(NO,15*scale), NSForegroundColorAttributeName:NSColor.secondaryLabelColor
+            NSFontAttributeName:plyTLFont(NO,plyChatFont*scale), NSForegroundColorAttributeName:NSColor.secondaryLabelColor
         }] : plyTLCode(body,[kind isEqual:@"diff"],scale);
         [self.text.textStorage setAttributedString:content];
     }
@@ -443,7 +443,7 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
 - (CGFloat)bubbleWidth:(CGFloat)available {
     CGFloat scale=[self.descriptor[@"scale"] doubleValue];
     CGFloat cap=available<510?available*.89:available*.70;
-    CGFloat measured=ceil(self.text.textStorage.size.width)+42*scale;
+    CGFloat measured=ceil(self.text.textStorage.size.width)+28*scale;
     return MIN(cap,MAX(measured,_media?MIN(420,cap):0));
 }
 - (CGFloat)placeAtWidth:(CGFloat)width {
@@ -470,9 +470,9 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
             self.activityIcon.frame=NSMakeRect(0,5*scale,16*scale,16*scale);
             indent=23*scale;
         } else if (self.activityIcon) {
-            headerHeight = ceil(42 * scale);
-            self.activityIcon.frame = NSMakeRect(indent,12*scale,18*scale,18*scale);
-            indent += 29*scale;
+            headerHeight = ceil(32 * scale);
+            self.activityIcon.frame = NSMakeRect(indent,8*scale,16*scale,16*scale);
+            indent += 24*scale;
         }
         self.header.frame = NSMakeRect(indent,0,MAX(0,MIN(width-indent,ceil(self.header.fittingSize.width)+8)),headerHeight);
         y = headerHeight + 1;
@@ -485,8 +485,8 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
         y+=h+7;
     }
     if (self.text) {
-        CGFloat pad=user?MIN(width*.32,20*scale):10;
-        CGFloat vertical=user?round(13*scale):8;
+        CGFloat pad=user?MIN(width*.32,14*scale):10;
+        CGFloat vertical=user?round(8*scale):8;
         CGFloat inset=[self.descriptor[@"nested"] boolValue] ? 49*scale : 0;
         CGFloat w=MAX(1,width-pad*2-inset);
         if (user) w=MIN(w,ceil(_text.textStorage.size.width)+2);
@@ -500,7 +500,7 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
         y=NSMaxY(_bubble);
     }
     if (_messageCopy) {
-        CGFloat step=MIN(34,width/(user?2:1+_responseButtons.count));
+        CGFloat step=MIN(29,width/(user?2:1+_responseButtons.count));
         _messageCopy.frame=NSMakeRect(user?width-2*step:0,y,step,28);
         _reuseButton.frame=NSMakeRect(width-step,y,step,28);
         for (NSUInteger i=0;i<_responseButtons.count;i++)
@@ -523,7 +523,7 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
         BOOL dark=[[self.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua];
         NSColor *bubble=dark?[NSColor colorWithSRGBRed:.10 green:.21 blue:.39 alpha:1]:[NSColor colorWithSRGBRed:.905 green:.949 blue:.992 alpha:1];
         [bubble setFill];
-        CGFloat radius=MIN(23,NSHeight(_bubble)/2);
+        CGFloat radius=MIN(18,NSHeight(_bubble)/2);
         [[NSBezierPath bezierPathWithRoundedRect:_bubble xRadius:radius yRadius:radius] fill];
     } else if ([self.descriptor[@"nested"] boolValue]) {
         [NSColor.separatorColor setFill];
@@ -857,8 +857,7 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
     _layingOut = YES;
     NSSize size = _scroll.contentSize;
     CGFloat width = MAX(1, size.width);
-    CGFloat margin = MIN(20,width*.065);
-    CGFloat contentWidth = MAX(20, MIN(958, width - margin * 2));
+    CGFloat contentWidth = plyChatColumn(width);
     CGFloat y = 16;
     [_prompts removeAllObjects];
     for (NSString *key in _order) {
@@ -869,7 +868,7 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
         CGFloat x = user ? (width + contentWidth) / 2 - w : (width - contentWidth) / 2;
         CGFloat h = [row placeAtWidth:w];
         row.frame = NSMakeRect(x, y, w, h);
-        y += h + (user ? 30 : (row.descriptor[@"symbol"] ? 0 : 12));
+        y += h + (user ? 6 : (row.descriptor[@"symbol"] ? 0 : 12));
     }
     _document.frame = NSMakeRect(0, 0, width, MAX(size.height, y + 8 + self.bottomOverlap));
     if (_following) [self scrollToY:NSHeight(_document.bounds)];

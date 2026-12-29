@@ -1,5 +1,17 @@
 // The canvas owns the view. Only immutable event copies cross the Rune poll boundary.
 #import <UserNotifications/UserNotifications.h>
+// Desktop thread defaults in logical points. Keep all pane surfaces on one grid.
+static const CGFloat plyChatWidth = 768;
+static const CGFloat plyChatFont = 14;
+static const CGFloat plyChatCodeFont = 12;
+static const CGFloat plyChatLine = 22;
+static CGFloat plyChatGutter(CGFloat width) { return MIN(16, floor(width * .05)); }
+static CGFloat plyChatColumn(CGFloat width) {
+    return MIN(plyChatWidth, MAX(1, width - 2 * plyChatGutter(width)));
+}
+static CFTimeInterval plyChatMotion(void) {
+    return ply_reduce_motion() ? 0 : duration;
+}
 #include "agent_history.m"
 #include "agent_timeline.m"
 #include "agent_approval.m"
@@ -48,7 +60,7 @@ static NSButton *agentButton(NSString *name,NSString *tip,id target, SEL action)
     _history.submit=_composer.submit=_timeline.submit=_approval.submit=submit;
     _approval.relayout=_composer.relayout=^{ [weak setNeedsLayout:YES]; };
     _titleField=[NSTextField labelWithString:@"New conversation"];
-    _titleField.font=[NSFont systemFontOfSize:16 weight:NSFontWeightSemibold];
+    _titleField.font=[NSFont systemFontOfSize:14 weight:NSFontWeightSemibold];
     _titleField.lineBreakMode=NSLineBreakByTruncatingTail;
     _status=[NSTextField labelWithString:@"Connecting…"];
     _status.font=[NSFont systemFontOfSize:11 weight:NSFontWeightMedium];
@@ -70,7 +82,7 @@ static NSButton *agentButton(NSString *name,NSString *tip,id target, SEL action)
     return self;
 }
 - (void)drawRect:(NSRect)r {
-    [NSColor.textBackgroundColor setFill]; NSRectFill(NSIntersectionRect(r,self.bounds));
+    [plyComposerColor(1,24.0/255,1) setFill]; NSRectFill(NSIntersectionRect(r,self.bounds));
 }
 - (void)paneControl:(NSButton *)button {
     NSInteger index=[self.paneButtons indexOfObjectIdenticalTo:button];
@@ -82,7 +94,7 @@ static NSButton *agentButton(NSString *name,NSString *tip,id target, SEL action)
 - (void)layout {
     [super layout];
     CGFloat w=NSWidth(self.bounds),h=NSHeight(self.bounds);
-    CGFloat margin=MAX(0,floor((w-998)/2)),width=MAX(1,w-2*margin);
+    CGFloat width=MIN(w,plyChatWidth+32),margin=floor((w-width)/2);
     PlyTile *tile=[self.superview isKindOfClass:PlyTile.class]?(PlyTile *)self.superview:nil;
     BOOL shared=tile.header && !tile.floating;
     CGFloat top=shared?0:44;
@@ -106,7 +118,7 @@ static NSButton *agentButton(NSString *name,NSString *tip,id target, SEL action)
     _status.frame=NSMakeRect(MAX(0,right-96),14,92,16);
     _status.alignment=NSTextAlignmentRight;
     _titleField.frame=NSMakeRect(18,11,MAX(1,right-24-(_status.hidden?0:100)),22);
-    CGFloat pad=MIN(19,floor(width*.05));
+    CGFloat pad=MAX(0,plyChatGutter(width)-1);
     [_composer setFrameSize:NSMakeSize(MAX(1,width-2*pad),NSHeight(_composer.frame))];
     [_approval setFrameSize:NSMakeSize(width,NSHeight(_approval.frame))];
     CGFloat banner=_notice.hidden?0:34;

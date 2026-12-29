@@ -185,7 +185,7 @@ static BOOL PlyRichFence(NSString *trim, unichar *marker, NSUInteger *count) {
     return YES;
 }
 static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOOL diff) {
-    CGFloat size = 16.5 * scale;
+    CGFloat size = plyChatCodeFont * scale;
     NSMutableAttributedString *out = [[NSMutableAttributedString alloc] initWithString:code attributes:@{
         NSFontAttributeName:PlyRichMono(size, NSFontWeightRegular),
         NSForegroundColorAttributeName:NSColor.labelColor
@@ -406,7 +406,7 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
     return YES;
 }
 - (void)appendProse:(NSString *)line to:(NSMutableAttributedString *)out {
-    CGFloat s = 18 * _scale;
+    CGFloat s = plyChatFont * _scale;
     NSString *trim = PlyRichTrim(line);
     if (!trim.length) {
         PlyRichAppend(out, @"\n", @{NSFontAttributeName:PlyRichFont(7 * _scale, NSFontWeightRegular),
@@ -421,7 +421,7 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
     NSUInteger quoteDepth = 0;
     if (heading && heading < trim.length && [trim characterAtIndex:heading] == ' ') {
         trim = PlyRichTrim([trim substringFromIndex:heading + 1]);
-        font = PlyRichFont((heading == 1 ? 23 : heading == 2 ? 20 : 17) * _scale, NSFontWeightSemibold);
+        font = PlyRichFont((heading == 1 ? 20 : heading == 2 ? 17 : 15) * _scale, NSFontWeightSemibold);
         spacing = 5 * _scale;
     } else if ([trim hasPrefix:@">"]) {
         while ([trim hasPrefix:@">"] && quoteDepth < 6) {
@@ -455,7 +455,7 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
         [p insertAttributedString:lead atIndex:0];
     }
     NSMutableParagraphStyle *style = [PlyRichParagraph(spacing, 0, indent, first, tail) mutableCopy];
-    style.minimumLineHeight = 29 * _scale;
+    style.minimumLineHeight = plyChatLine * _scale;
     NSArray *quote = quoteDepth ? @[@(quoteDepth), @(_scale)] : nil;
     if (p.length) {
         [p addAttribute:NSParagraphStyleAttributeName value:style range:NSMakeRange(0, p.length)];
@@ -480,7 +480,7 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
     NSUInteger columns = header.count;
     if (!columns) return;
     // Reserve room for complete words, then distribute remaining space by content width.
-    CGFloat size = 16 * _scale, padding = 8 * _scale;
+    CGFloat size = 13 * _scale, padding = 8 * _scale;
     NSMutableArray<NSNumber *> *minimum = [NSMutableArray new], *desired = [NSMutableArray new];
     for (NSUInteger col = 0; col < columns; col++) {
         [minimum addObject:@(36 * _scale)];
@@ -594,7 +594,7 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
         [body addAttribute:PlyRichCodeAttribute value:@(key) range:NSMakeRange(0, body.length)];
     }
     [out appendAttributedString:body];
-    PlyRichAppend(out, @"\n", @{NSFontAttributeName:PlyRichMono(16.5 * _scale, NSFontWeightRegular),
+    PlyRichAppend(out, @"\n", @{NSFontAttributeName:PlyRichMono(plyChatCodeFont * _scale, NSFontWeightRegular),
         NSParagraphStyleAttributeName:PlyRichParagraph(0, 2 * _scale, 12 * _scale, 12 * _scale, 12 * _scale),
         PlyRichCodeAttribute:@(key)});
     [_blocks addObject:@{@"key":@(key), @"header":[NSValue valueWithRange:NSMakeRange(start, headerEnd - start)],

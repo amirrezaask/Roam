@@ -68,11 +68,11 @@ typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
         return;
     }
     if (self.composerStyle == PlyComposerButtonPrimary) {
-        NSRect circle = NSInsetRect(self.bounds, 2, 2);
+        NSRect circle = NSInsetRect(self.bounds, 5, 5);
         NSColor *fill = self.enabled ? NSColor.labelColor : plyComposerColor(.78, .34, 1);
         if (self.enabled && (self.hovered || self.highlighted)) fill = NSColor.secondaryLabelColor;
         if (self.enabled && [self.decorSymbol isEqual:@"arrow.up"]) {
-            fill = self.highlighted ? NSColor.selectedContentBackgroundColor : NSColor.systemBlueColor;
+            fill = self.highlighted ? NSColor.selectedContentBackgroundColor : [NSColor colorWithSRGBRed:58.0/255 green:131.0/255 blue:247.0/255 alpha:1];
         }
         [fill setFill];
         [[NSBezierPath bezierPathWithOvalInRect:circle] fill];
@@ -415,7 +415,7 @@ static CGFloat plyComposerButtonWidth(NSButton *button, CGFloat maxWidth) {
         NSString *hint = [@"Work with " stringByAppendingString:self.composer.state[@"harnessName"] ?: @"agent"];
         [hint drawAtPoint:NSMakePoint(0, 3) withAttributes:@{
             NSFontAttributeName:self.font ?: [NSFont systemFontOfSize:14],
-            NSForegroundColorAttributeName:[NSColor.labelColor colorWithAlphaComponent:.25]
+            NSForegroundColorAttributeName:[NSColor.labelColor colorWithAlphaComponent:.48]
         }];
     }
 }
@@ -457,10 +457,10 @@ static CGFloat plyComposerButtonWidth(NSButton *button, CGFloat maxWidth) {
 - (BOOL)isFlipped { return YES; }
 - (void)drawRect:(NSRect)dirty {
     NSRect rect = NSInsetRect(self.bounds, .5, .5);
-    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:29 yRadius:29];
+    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:22 yRadius:22];
     [plyComposerColor(.995, .16, 1) setFill];
     [path fill];
-    NSColor *border = self.composer.editorFocused ? [NSColor.controlAccentColor colorWithAlphaComponent:.40] : plyComposerColor(.925, .27, 1);
+    NSColor *border = self.composer.editorFocused ? [NSColor.controlAccentColor colorWithAlphaComponent:.40] : plyComposerColor(.86, .28, 1);
     [border setStroke];
     path.lineWidth = 1;
     [path stroke];
@@ -517,7 +517,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     _historyIndex = -1;
     _editingIndex = -1;
     _suggestRange = NSMakeRange(NSNotFound, 0);
-    _editorHeight = 48;
+    _editorHeight = 34;
     _lastHeight = 0;
     _lastWidth = 0;
 
@@ -544,7 +544,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     _editorUndo = [NSUndoManager new];
     _editor.importsGraphics = NO;
     _editor.drawsBackground = NO;
-    _editor.font = [NSFont systemFontOfSize:18];
+    _editor.font = [NSFont systemFontOfSize:plyChatFont];
     _editor.textColor = NSColor.labelColor;
     _editor.insertionPointColor = NSColor.controlAccentColor;
     _editor.textContainerInset = NSMakeSize(0, 3);
@@ -574,10 +574,10 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     _sendButton = plyComposerButton(@"", @"arrow.up", @"Send message", self, @selector(send:));
     _stopButton = plyComposerButton(@"", @"stop.fill", @"Stop running turn", self, @selector(stop:));
     _modelButton.composerStyle = PlyComposerButtonFooter;
-    _modelButton.font = [NSFont systemFontOfSize:17 weight:NSFontWeightRegular];
+    _modelButton.font = [NSFont systemFontOfSize:13 weight:NSFontWeightRegular];
     _permissionButton = plyComposerButton(@"Default", nil, @"Choose permission mode", self, @selector(permissionMenu:));
     _permissionButton.composerStyle = PlyComposerButtonFooter;
-    _permissionButton.font = [NSFont systemFontOfSize:16 weight:NSFontWeightRegular];
+    _permissionButton.font = [NSFont systemFontOfSize:13 weight:NSFontWeightRegular];
     _modelButton.titleColor = NSColor.labelColor;
     _permissionButton.titleColor = NSColor.labelColor;
     _sendButton.composerStyle = _stopButton.composerStyle = PlyComposerButtonPrimary;
@@ -652,7 +652,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     BOOL queueing = running && (self.editingIndex >= 0 ||
         [draft stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length);
     CGFloat actions = 2 + 53 + 12 + 64 + 41 + (queueing ? 41 : 0) + (width >= 342 ? 28 : 0);
-    CGFloat textWidth = ceil([draft sizeWithAttributes:@{NSFontAttributeName:self.editor.font ?: [NSFont systemFontOfSize:18]}].width);
+    CGFloat textWidth = ceil([draft sizeWithAttributes:@{NSFontAttributeName:self.editor.font ?: [NSFont systemFontOfSize:plyChatFont]}].width);
     return textWidth + 8 <= MAX(0, width - actions);
 }
 - (CGFloat)queueHeight {
@@ -663,8 +663,8 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
 }
 - (CGFloat)chipHeight { return self.attachments.count ? 46 : 0; }
 - (CGFloat)surfaceHeight {
-    if ([self compactComposer]) return 58;
-    return 128 + MAX(0, self.editorHeight - 42) + [self chipHeight];
+    if ([self compactComposer]) return 48;
+    return 62 + self.editorHeight + [self chipHeight];
 }
 - (CGFloat)preferredHeight {
     return [self queueHeight] + [self suggestionHeight] + (self.editingIndex >= 0 ? 34 : 0)
@@ -713,7 +713,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     BOOL compact = [self compactComposer];
     CGFloat surfaceH = [self surfaceHeight], chip = [self chipHeight];
     self.surface.frame = NSMakeRect(1, y, MAX(0, w - 2), surfaceH);
-    CGPathRef shadowPath = CGPathCreateWithRoundedRect(NSRectToCGRect(self.surface.bounds), 29, 29, NULL);
+    CGPathRef shadowPath = CGPathCreateWithRoundedRect(NSRectToCGRect(self.surface.bounds), 22, 22, NULL);
     self.surface.layer.shadowPath = shadowPath;
     CGPathRelease(shadowPath);
     CGFloat innerW = MAX(0, w - 2);
@@ -729,24 +729,24 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     self.moreButton.hidden = !compact;
     self.chipScroll.hidden = !chip;
     if (compact) {
-        self.attachButton.frame = NSMakeRect(10, 12, 34, 34);
+        self.attachButton.frame = NSMakeRect(10, 7, 34, 34);
         CGFloat right = innerW - 12;
         if (!self.stopButton.hidden) {
-            right -= 38; self.stopButton.frame = NSMakeRect(right, 10, 38, 38); right -= 3;
+            right -= 38; self.stopButton.frame = NSMakeRect(right, 5, 38, 38); right -= 3;
         }
         if (!self.sendButton.hidden) {
-            right -= 38; self.sendButton.frame = NSMakeRect(right, 10, 38, 38); right -= 3;
+            right -= 38; self.sendButton.frame = NSMakeRect(right, 5, 38, 38); right -= 3;
         }
-        right -= 32; self.voiceButton.frame = NSMakeRect(right, 12, 32, 34);
-        right -= 32; self.moreButton.frame = NSMakeRect(right, 12, 32, 34);
+        right -= 32; self.voiceButton.frame = NSMakeRect(right, 7, 32, 34);
+        right -= 32; self.moreButton.frame = NSMakeRect(right, 7, 32, 34);
         if (!self.usageButton.hidden) {
-            right -= 28; self.usageButton.frame = NSMakeRect(right, 12, 28, 34);
+            right -= 28; self.usageButton.frame = NSMakeRect(right, 7, 28, 34);
         }
-        self.editorScroll.frame = NSMakeRect(49, 12, MAX(0, right - 53), 34);
+        self.editorScroll.frame = NSMakeRect(49, 12, MAX(0, right - 53), 24);
     } else {
         self.chipScroll.frame = NSMakeRect(16, 13, MAX(0, innerW - 32), chip);
-        self.editorScroll.frame = NSMakeRect(16, 15 + chip, MAX(0, innerW - 32), self.editorHeight);
-        CGFloat by = surfaceH - 47;
+        self.editorScroll.frame = NSMakeRect(16, 10 + chip, MAX(0, innerW - 32), self.editorHeight);
+        CGFloat by = surfaceH - 42;
         self.attachButton.frame = NSMakeRect(12, by, 34, 36);
         CGFloat permissionLimit = MIN(205,MAX(90,innerW-182));
         CGFloat permissionW = MIN(permissionLimit, plyComposerButtonWidth(self.permissionButton, 205));
@@ -791,7 +791,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     NSLayoutManager *layout = self.editor.layoutManager;
     [layout ensureLayoutForTextContainer:self.editor.textContainer];
     CGFloat h = ceil([layout usedRectForTextContainer:self.editor.textContainer].size.height + 6);
-    CGFloat next = MIN(160, MAX(42, h));
+    CGFloat next = MIN(160, MAX(34, h));
     if (fabs(next - self.editorHeight) > .5) {
         self.editorHeight = next;
         [self notifyLayout];
