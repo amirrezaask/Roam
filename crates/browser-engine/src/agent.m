@@ -540,6 +540,27 @@ static BOOL plyCheckRichUpdates(void) {
     return copy.superview == nil;
 }
 
+// Inspect the pixels AppKit actually draws for custom controls. This also
+// catches a native cell painting over the borderless button's feedback.
+static BOOL plyCheckButtonFeedback(PlyAgentButton *button) {
+    BOOL wasHovered=button.hovered;
+    NSData *(^render)(BOOL,BOOL)=^(BOOL hover,BOOL press) {
+        button.hovered=hover;
+        [button highlight:press];
+        NSBitmapImageRep *bitmap=[button bitmapImageRepForCachingDisplayInRect:button.bounds];
+        [button cacheDisplayInRect:button.bounds toBitmapImageRep:bitmap];
+        return [bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
+    };
+    NSData *idle=render(NO,NO), *hover=render(YES,NO), *press=render(YES,YES);
+    [button highlight:NO];
+    button.hovered=wasHovered;
+    BOOL ok=idle && hover && press && (button.enabled ?
+        (![idle isEqual:hover] && ![hover isEqual:press] && ![idle isEqual:press]) :
+        ([idle isEqual:hover] && [hover isEqual:press]));
+    if (!ok) fprintf(stderr,"M11 missing or unexpected feedback for %s\n",button.accessibilityLabel.UTF8String);
+    return ok;
+}
+
 // M11 only. Exercise a list longer than the viewport without changing the
 // fixture server's model or sending options to the harness.
 static BOOL plyPickerRender(PlyAgentComposer *c, NSString *name) {
@@ -565,6 +586,7 @@ static BOOL plyCheckModelPicker(PlyAgentComposer *c) {
         model[@"model"]=model[@"id"]=model[@"displayName"]=name;
         [models addObject:model];
     }
+    models[0][@"additionalSpeedTiers"]=@[@"fast"];
     sample[@"models"]=models;
     sample[@"model"]=models[0][@"id"];
     sample[@"effort"]=@"low";
@@ -582,6 +604,10 @@ static BOOL plyCheckModelPicker(PlyAgentComposer *c) {
         panel.appearance=[NSAppearance appearanceNamed:overlay ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
         c.modelListScroll.scrollerStyle=overlay ? NSScrollerStyleOverlay : NSScrollerStyleLegacy;
         ok &= plyPickerRender(c,@"effort");
+        for (PlyAgentButton *button in @[c.chooseModel,c.speedToggle,c.resetEffort,c.persistentButton])
+            ok &= plyCheckButtonFeedback(button);
+        if (!c.speedToggle.enabled || ![c.chooseModel.accessibilityLabel containsString:@"Light"] ||
+            ![c.chooseModel.accessibilityLabel containsString:c.chooseModel.title]) ok=NO;
         NSPoint point=[c.chooseModel convertPoint:NSMakePoint(NSMidX(c.chooseModel.bounds),y.doubleValue) toView:root.superview];
         if ([root hitTest:point]!=c.chooseModel) { ok=NO; break; }
         c.chooseModel.hovered=YES;
@@ -596,19 +622,31 @@ static BOOL plyCheckModelPicker(PlyAgentComposer *c) {
             panel.firstResponder!=list.subviews.firstObject) { ok=NO; break; }
         NSClipView *clip=c.modelListScroll.contentView;
         ok &= plyPickerRender(c,@"models-selected");
+        NSScroller *scroller=c.modelListScroll.verticalScroller;
+        CGFloat margin=NSMinX(scroller.frame)-NSMaxX([list.subviews.firstObject frame]);
+        if (NSWidth(scroller.frame)<=0 || margin<4 || clip.bounds.size.height>=list.bounds.size.height) ok=NO;
+        NSPoint stationary=[list convertPoint:NSMakePoint(32,17) toView:nil];
+        [list pointAtWindowPosition:stationary];
+        if (list.activeRow!=list.subviews.firstObject) ok=NO;
         [clip scrollToPoint:NSMakePoint(0,NSHeight(list.bounds)-NSHeight(clip.bounds))];
         [c.modelListScroll reflectScrolledClipView:clip];
+        [list pointAtWindowPosition:stationary];
+        if (list.activeRow!=list.subviews[3]) ok=NO;
         for (PlyModelRow *row in list.subviews) {
             if (!NSIntersectsRect(row.frame,list.visibleRect)) continue;
             NSPoint location=[list convertPoint:NSMakePoint(32,NSMidY(row.frame)) toView:nil];
             [list mouseMoved:[NSEvent mouseEventWithType:NSEventTypeMouseMoved location:location modifierFlags:0
                 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:panel.windowNumber context:nil
                 eventNumber:0 clickCount:0 pressure:0]];
-            if (list.activeRow!=row || !row.hovered || NSMaxX(row.frame)>NSWidth(clip.bounds)-(overlay ? 15 : 0)) ok=NO;
+            if (list.activeRow!=row || !row.hovered || NSMaxX(row.frame)>NSMinX(scroller.frame)-4) ok=NO;
             for (PlyModelRow *other in list.subviews)
                 if (other!=row && (other.hovered || other.selectedTint)) ok=NO;
         }
+        ok &= plyCheckButtonFeedback(list.activeRow);
         ok &= plyPickerRender(c,@"models-scrolled");
+        [list.activeRow highlight:YES];
+        ok &= plyPickerRender(c,@"models-pressed");
+        [list.activeRow highlight:NO];
         if (overlay) {
             void (^key)(unsigned short,NSString *)=^(unsigned short code,NSString *chars) {
                 [panel sendEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0
@@ -623,7 +661,7 @@ static BOOL plyCheckModelPicker(PlyAgentComposer *c) {
             key(36,@"\r");
             if (![selection[@"model"] isEqual:models[8][@"id"]] || ![c.chooseModel.title isEqual:selection[@"model"]]) ok=NO;
         } else {
-            [list pointAt:NSMakePoint(-1,-1)];
+            [list pointAtWindowPosition:NSMakePoint(-1,-1)];
             if (list.activeRow) ok=NO;
             [c.modelBack performClick:nil];
         }
@@ -667,7 +705,8 @@ bool ply_agent_probe(int pane,int code) {
     if(code==24){[a route:@{@"action":@"retry"}];return true;}
     if(code==28) { extern bool ply_check_agent_keys(int); return ply_check_agent_keys(pane); }
     if(code==29)return [PlyAgentApproval exerciseQuestionControls];
-    if(code==31)return plyCheckAgentRenders(a.model) && plyCheckComposerLayouts(a.model) && plyCheckRichUpdates();
+    if(code==31)return [a.more isKindOfClass:PlyAgentButton.class] && plyCheckAgentRenders(a.model) &&
+        plyCheckComposerLayouts(a.model) && plyCheckRichUpdates();
     if(code==30) {
         PlyRichText *table=[[PlyRichText alloc] initWithFrame:NSZeroRect];
         [table updateText:@"| **Type | Meaning** |\n| --- | --- |\n| Rust | Slice |" scale:1];
@@ -731,6 +770,8 @@ bool ply_agent_probe(int pane,int code) {
         [permissions performActionForItemAtIndex:ask];
         if(![c.permissionButton.title isEqual:@"Ask for approval"] ||
            [c permissionChoices].itemArray[ask].state!=NSControlStateValueOn) return false;
+        for (PlyAgentButton *button in @[c.attachButton,c.modelButton,c.usageButton,c.voiceButton,c.sendButton,c.permissionButton])
+            if (!button.hidden && !plyCheckButtonFeedback(button)) return false;
         [c effortMenu:c.modelButton];
         if(!c.effortPopover.shown || c.effortLevels.count!=4) return false;
         if (!plyCheckModelPicker(c)) return false;

@@ -92,8 +92,9 @@ typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
         // Center the symbol in the full hit target. A native push button cell
         // reserves bezel insets even when borderless and can clip the glyph.
         NSColor *tint=self.enabled ? (self.contentTintColor ?: NSColor.labelColor) : NSColor.tertiaryLabelColor;
-        NSImage *symbol=[self.image imageWithSymbolConfiguration:
-            [NSImageSymbolConfiguration configurationWithPaletteColors:@[tint]]];
+        NSImageSymbolConfiguration *sizeConfig=[NSImageSymbolConfiguration configurationWithPointSize:16 weight:NSFontWeightRegular];
+        NSImage *symbol=[self.image imageWithSymbolConfiguration:[sizeConfig configurationByApplyingConfiguration:
+            [NSImageSymbolConfiguration configurationWithPaletteColors:@[tint]]]];
         NSSize size=symbol.size;
         [symbol drawInRect:NSMakeRect(NSMidX(self.bounds)-size.width/2,NSMidY(self.bounds)-size.height/2,
                                      size.width,size.height) fromRect:NSZeroRect
@@ -209,7 +210,7 @@ typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
 @interface PlyModelList : NSView
 @property(nonatomic,weak) PlyModelRow *activeRow;
 - (void)activate:(PlyModelRow *)row keyboard:(BOOL)keyboard;
-- (void)pointAt:(NSPoint)point;
+- (void)pointAtWindowPosition:(NSPoint)location;
 @end
 @implementation PlyModelList
 - (BOOL)isFlipped { return YES; }
@@ -228,7 +229,8 @@ typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
     row.hovered=!keyboard;
     row.selectedTint=keyboard;
 }
-- (void)pointAt:(NSPoint)point {
+- (void)pointAtWindowPosition:(NSPoint)location {
+    NSPoint point=[self convertPoint:location fromView:nil];
     PlyModelRow *hit=nil;
     if ([self mouse:point inRect:self.visibleRect]) {
         for (NSView *child in self.subviews) {
@@ -241,13 +243,13 @@ typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
     [self activate:hit keyboard:NO];
 }
 - (void)mouseMoved:(NSEvent *)event {
-    [self pointAt:[self convertPoint:event.locationInWindow fromView:nil]];
+    [self pointAtWindowPosition:event.locationInWindow];
 }
 - (void)mouseEntered:(NSEvent *)event { [self mouseMoved:event]; }
 - (void)mouseExited:(NSEvent *)event { [self activate:nil keyboard:NO]; }
 - (void)clipScrolled:(NSNotification *)note {
     if (self.hiddenOrHasHiddenAncestor || !self.window.keyWindow) return;
-    [self pointAt:[self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil]];
+    [self pointAtWindowPosition:self.window.mouseLocationOutsideOfEventStream];
 }
 @end
 
@@ -1764,7 +1766,13 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     self.modelList.frame=NSMakeRect(0,0,316,y);
     [self.modelListScroll tile];
     CGFloat width=NSWidth(self.modelListScroll.contentView.bounds);
-    CGFloat gutter=y>listHeight && self.modelListScroll.scrollerStyle==NSScrollerStyleOverlay ? 15 : 0;
+    CGFloat gutter=0;
+    if (y>listHeight) {
+        gutter=4;
+        if (self.modelListScroll.scrollerStyle==NSScrollerStyleOverlay)
+            gutter+=[NSScroller scrollerWidthForControlSize:self.modelListScroll.verticalScroller.controlSize
+                                            scrollerStyle:NSScrollerStyleOverlay];
+    }
     [self.modelList setFrameSize:NSMakeSize(width,y)];
     for (NSView *child in self.modelList.subviews)
         if ([child isKindOfClass:PlyModelRow.class]) [child setFrameSize:NSMakeSize(width-gutter,34)];
@@ -1916,10 +1924,12 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     self.speedToggle.image = bolt;
     self.speedToggle.contentTintColor = fast ? NSColor.systemBlueColor : NSColor.secondaryLabelColor;
     self.speedToggle.state = fast ? NSControlStateValueOn : NSControlStateValueOff;
-    self.speedToggle.toolTip = [self.state[@"fast"] boolValue] ? @"Disable fast mode" : @"Enable fast mode";
+    self.speedToggle.toolTip = !self.speedToggle.enabled ? @"Fast mode is unavailable for this model" :
+        fast ? @"Disable fast mode" : @"Enable fast mode";
     self.resetEffort.enabled = [levels containsObject:base] && ![base isEqual:current];
     self.persistentButton.hidden = !persistent;
     self.persistentButton.selectedTint=[current isEqual:@"persistent"];
+    self.persistentButton.state=self.persistentButton.selectedTint ? NSControlStateValueOn : NSControlStateValueOff;
     self.speedToggle.selectedTint=fast;
     self.persistentButton.contentTintColor = [current isEqual:@"persistent"] ? NSColor.systemBlueColor : NSColor.secondaryLabelColor;
     self.effortSlider.frame = NSMakeRect(15,10,persistent ? 253 : 302,41);
