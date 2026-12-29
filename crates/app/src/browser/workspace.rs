@@ -323,7 +323,8 @@ impl Window {
         // A newly selected browser can navigate before the next Rune frame.
         // Establish its real viewport before Chromium runs any page scripts.
         if self.focused_kind() == PaneKind::Browser && self.nav.url.is_empty() {
-            self.sync_native_layout(false);
+            // The previous pane may have supplied a completely different toolbar.
+            self.sync_native_layout(true);
         }
         tx.blur();
         self.engine.action(id, Action::Page);
@@ -331,7 +332,9 @@ impl Window {
     fn split(&mut self, down: bool, url: &str, tx: &mut Tx) {
         self.insert_pane(Pane::browser(Navigation::default()), down, tx);
         let id = self.ws.id();
-        if !url.is_empty() && url != HOME {
+        if url.is_empty() || url == HOME {
+            self.perform(Action::Address, tx);
+        } else {
             self.engine.navigate(id, url);
         }
     }

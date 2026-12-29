@@ -323,6 +323,9 @@ impl Check {
             );
             assert_eq!(s.focused_kind(), PaneKind::Browser);
             assert_eq!(s.engine.browser_count(), 1);
+            assert!(s.editing);
+            assert_eq!(s.engine.address_text().as_deref(), Some(""));
+            s.engine.check_address();
             println!("M9 verified native-only workspace and direct browser shortcut");
             self.step += 1;
             self.after = Instant::now() + Duration::from_secs(2);
@@ -623,6 +626,15 @@ impl Check {
                     s.nav.url
                 );
                 assert!(s.nav.url.contains("localhost:"));
+                let source = s.ws.id();
+                s.command(68, tx);
+                assert!(s.editing, "a new browser split should be ready for typing");
+                assert_eq!(s.engine.address_text().as_deref(), Some(""));
+                s.engine.check_address();
+                s.command(15, tx);
+                assert_eq!(s.ws.id(), source);
+                assert!(s.nav.url.contains("localhost:"));
+                assert!(!s.editing);
                 s.command(29, tx);
                 s.check_sidebar(tx);
                 delay = 400;

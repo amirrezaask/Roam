@@ -761,6 +761,7 @@ void ply_settings_sync(const unsigned char *bytes, size_t len) {
     prefs.window.appearance = style;
     for (PlyTile *tile in canvas.subviews) {
         tile.appearance = style;
+        if (tile.blank) tile.needsLayout = YES;
         tile.layer.backgroundColor = tileColor().CGColor;
         tile.target.backgroundColor = [accent colorWithAlphaComponent:0.32].CGColor;
         tile.needsDisplay = YES;

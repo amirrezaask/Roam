@@ -175,6 +175,7 @@ static void drawHover(NSPoint center, CGFloat diameter, BOOL pressed) {
 @property NSUInteger hideEpoch;
 @property NSString *domain;
 @property NSImage *icon;
+@property NSButton *openLocation;
 @property BOOL selected, blank, grid, header;
 @property BOOL dragging, leaving, placed, concealed;
 @property NSWindow *floating;
@@ -285,16 +286,38 @@ static NSImage *symbol(NSString *name) {
                          hints:nil];
         }
     }
-    if (self.blank && h > 80) {
-        NSString *label =
-            self.selected ? (addressHint ?: @"Search or enter an address") : @"New pane";
-        NSDictionary *attrs = @{
-            NSFontAttributeName : [NSFont systemFontOfSize:14],
-            NSForegroundColorAttributeName : primary
-        };
-        [label drawAtPoint:NSMakePoint((w - [label sizeWithAttributes:attrs].width) / 2, h / 2)
-            withAttributes:attrs];
+}
+
+- (void)openBlankPane:(id)sender {
+    // A detached pane must rejoin the workspace before it can use the toolbar.
+    emit(132, self.pane, self.floating ? 90 : 1);
+}
+- (void)layout {
+    [super layout];
+    if (!self.blank || self.grid || NSHeight(self.bounds) < 84 || NSWidth(self.bounds) < 76) {
+        self.openLocation.hidden = YES;
+        return;
     }
+    if (!self.openLocation) {
+        self.openLocation = [NSButton buttonWithTitle:@"" target:self action:@selector(openBlankPane:)];
+        self.openLocation.bezelStyle = NSBezelStyleRounded;
+        [self addSubview:self.openLocation];
+    }
+    NSButton *button = self.openLocation;
+    button.hidden = NO;
+    button.title = button.accessibilityLabel = self.floating ? @"Return to Workspace" : @"Open Location…";
+    button.toolTip = self.floating ? button.title : (addressHint ?: button.title);
+    button.image = [NSImage imageWithSystemSymbolName:self.floating ? @"rectangle.inset.filled" : @"magnifyingglass"
+                               accessibilityDescription:button.title];
+    button.imagePosition = NSImageLeft;
+    [button sizeToFit];
+    if (NSWidth(button.frame) > NSWidth(self.bounds) - 24) {
+        button.imagePosition = NSImageOnly;
+        [button sizeToFit];
+    }
+    CGFloat inset = self.header ? 31 : 0;
+    [button setFrameOrigin:NSMakePoint(round((NSWidth(self.bounds) - NSWidth(button.frame)) / 2),
+        round((NSHeight(self.bounds) + inset - NSHeight(button.frame)) / 2))];
 }
 @end
 
@@ -463,6 +486,7 @@ void ply_float(void *handle, bool floating) {
         tile.alphaValue = 1;
         tile.target.hidden = YES;
         tile.header = NO;
+        tile.needsLayout = YES;
         [tile updateTrackingAreas];
         tile.grid = NO;
         tile.layer.borderWidth = 0;
@@ -485,6 +509,7 @@ void ply_float(void *handle, bool floating) {
         tile.floating.delegate = nil;
         [tile.floating close];
         tile.floating = nil;
+        tile.needsLayout = YES;
     }
 }
 #include "terminal.m"
@@ -679,6 +704,7 @@ void ply_layout(void *handle, const float *r, int flags, int radius, int hint) {
         BOOL focusChanged = tile.selected != selected || tile.hint != hint;
         id previousColor = (__bridge id)(layer.presentationLayer ?: layer).borderColor;
         tile.selected = selected;
+        if (tile.blank != blank || tile.grid != grid || tile.header != header) tile.needsLayout = YES;
         tile.blank = blank;
         tile.grid = grid;
         BOOL trackingChanged = tile.header != header || resized || arriving;
