@@ -331,17 +331,40 @@ impl History {
 }
 
 impl Workspace {
+    pub(in crate::browser) fn restoring_web_page(&self) -> bool {
+        self.prefs.startup.restore
+            && self
+                .side
+                .library
+                .session
+                .as_ref()
+                .and_then(|s| s.tabs.get(s.active))
+                .is_some_and(|tab| web_url(&tab.link.url).is_some())
+    }
+
     // Reserve stable IDs and retain the saved address without starting Chromium.
     // The initial pane already exists because it is needed to start the window.
-    fn stage_session_tab(&mut self, tab: SessionTab, group: Option<Id>, first: bool) -> Id {
-        let id = if first {
-            self.tabs[0].focused()
+    fn stage_session_tab(
+        &mut self,
+        tab: SessionTab,
+        group: Option<Id>,
+        first: bool,
+        selected: bool,
+    ) -> Id {
+        let id = if selected {
+            0
         } else {
             let id = self.next;
             self.next += 1;
-            self.tabs.push(Tab::new(self.side.key(), id));
             id
         };
+        if first {
+            if !selected {
+                self.tabs[0].replace_focused(id);
+            }
+        } else {
+            self.tabs.push(Tab::new(self.side.key(), id));
+        }
         let current = self.tabs.last_mut().unwrap();
         current.dial_pane = (!first && tab.link.url == HOME).then_some(id);
         current.name = tab.link.name;
@@ -351,11 +374,11 @@ impl Workspace {
         self.panes.insert(
             id,
             Pane::browser(Navigation {
-                url: tab.link.url.clone(),
+                url: tab.link.url,
                 ..Default::default()
             }),
         );
-        self.side.pending.insert(id, tab.link.url);
+        self.side.pending.insert(id);
         current.key
     }
 
@@ -399,7 +422,7 @@ impl Window {
         if let Some(history) = &mut self.ws.side.history {
             history.tick(
                 &self.ws.panes,
-                |pane| restoring.contains(&pane) || pending.contains_key(&pane),
+                |pane| restoring.contains(&pane) || pending.contains(&pane),
                 quitting,
             );
         }
@@ -440,15 +463,15 @@ impl Window {
         if area.w <= 0. || area.h <= 0. {
             return;
         }
-        let Some(url) = self.ws.side.pending.remove(&id) else {
+        if !self.ws.side.pending.remove(&id) {
             return;
-        };
-        // Pane zero was created when the engine started and is kept blank while
-        // another restored tab is selected.
-        if id != 0 {
+        }
+        let nav = self.ws.panes[&id].navigation().unwrap();
+        let url = nav.url.clone();
+        if !self.engine.has_page(id) {
             self.engine.open_web_page(id);
         }
-        self.engine.label(id, "New pane", &[]);
+        self.engine.label(id, &domain(nav), &nav.icon);
         self.nav = self.ws.panes[&self.ws.id()]
             .navigation()
             .cloned()
@@ -481,13 +504,18 @@ impl Window {
                     groups.insert(old, group.id);
                     self.ws.side.groups.push(group);
                 }
-                let mut selected = 0;
+                let selected = tabs
+                    .iter()
+                    .position(|(original, _)| *original == session.active)
+                    .unwrap_or(0);
                 let mut topics = BTreeMap::<Id, topics::Topic>::new();
-                for (index, (original, tab)) in tabs.into_iter().enumerate() {
+                for (index, (_, tab)) in tabs.into_iter().enumerate() {
                     let group = tab.group.and_then(|id| groups.get(&id).copied());
                     let topic = tab.topic.clone();
                     let pinned = tab.pinned;
-                    let key = self.ws.stage_session_tab(tab, group, index == 0);
+                    let key = self
+                        .ws
+                        .stage_session_tab(tab, group, index == 0, index == selected);
                     if let Some((topic_id, name, collapsed)) = topic
                         && !pinned
                         && !name.is_empty()
@@ -502,9 +530,6 @@ impl Window {
                             })
                             .keys
                             .push(key);
-                    }
-                    if original == session.active {
-                        selected = index;
                     }
                 }
                 self.ws.active = selected;
@@ -539,6 +564,7 @@ impl Window {
                     favorite,
                 },
                 None,
+                false,
                 false,
             );
         }
@@ -751,17 +777,26 @@ mod tests {
             pinned,
             favorite: true,
         };
-        let first =
-            ws.stage_session_tab(tab("https://first.example/", "First", false), Some(7), true);
+        let first = ws.stage_session_tab(
+            tab("https://first.example/", "First", false),
+            Some(7),
+            true,
+            false,
+        );
         let second = ws.stage_session_tab(
             tab("https://second.example/", "Second", true),
             Some(7),
             false,
+            true,
         );
-        ws.stage_session_tab(tab(HOME, "Blank", false), None, false);
+        ws.stage_session_tab(tab(HOME, "Blank", false), None, false, false);
         assert_ne!(first, second);
         assert_eq!(ws.side.pending.len(), 3);
-        assert_eq!(ws.side.pending[&0], "https://first.example/");
+        assert_eq!(ws.tabs[1].focused(), 0);
+        assert_eq!(
+            ws.panes[&0].navigation().unwrap().url,
+            "https://second.example/"
+        );
         ws.active = 1;
         let snapshot = ws.session_snapshot();
         assert_eq!(snapshot.active, 1);

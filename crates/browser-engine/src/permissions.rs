@@ -280,6 +280,8 @@ wrap_permission_handler! {
             requested: u32,
             callback: Option<&mut MediaAccessCallback>,
         ) -> i32 {
+            // A capture request can remain active after the permission UI closes.
+            self.shared.unload_protected.store(true, Ordering::Release);
             // Returning 0 leaves source selection and Stop Sharing to Chromium.
             // Never approve desktop bits via MediaAccessCallback::cont.
             if self.persistent_tab && desktop_capture(requested)

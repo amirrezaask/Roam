@@ -315,6 +315,7 @@ pub struct Startup {
     pub restore: bool,
     pub remember: bool,
     pub suspend: bool,
+    pub memory_saver: bool,
 }
 #[derive(Default)]
 pub struct Preferences {

@@ -11,6 +11,9 @@ pub(super) struct Completion {
 
 impl Completion {
     pub(super) fn request(&mut self, path: &Path, query: &str) {
+        if query.is_empty() {
+            return;
+        }
         if let Some((send, _)) = &self.worker
             && send.send(query.to_owned()).is_ok()
         {
@@ -28,8 +31,18 @@ impl Completion {
                     return;
                 };
                 let mut index = Index::default();
-                // Keep the index warm until the window drops its sender.
-                while let Ok(mut text) = requests.recv() {
+                // Release large history indexes between bursts without racing
+                // a new request against worker shutdown.
+                loop {
+                    let mut text = match requests.recv_timeout(std::time::Duration::from_secs(300))
+                    {
+                        Ok(text) => text,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                        Err(mpsc::RecvTimeoutError::Timeout) => {
+                            index = Index::default();
+                            continue;
+                        }
+                    };
                     if index.refresh(&db).is_err() {
                         continue;
                     }
@@ -37,7 +50,7 @@ impl Completion {
                     for newer in requests.try_iter() {
                         text = newer;
                     }
-                    if !text.is_empty() && results.send(index.suggest(&text)).is_err() {
+                    if results.send(index.suggest(&text)).is_err() {
                         break;
                     }
                 }

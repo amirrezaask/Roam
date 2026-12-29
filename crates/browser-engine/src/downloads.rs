@@ -175,9 +175,10 @@ unsafe extern "C" {
 }
 
 wrap_download_handler! {
-    pub struct Downloads;
+    pub struct Downloads { shared: Arc<Shared> }
     impl DownloadHandler {
         fn can_download(&self, _browser: Option<&mut Browser>, _url: Option<&CefString>, _method: Option<&CefString>) -> i32 {
+            self.shared.unload_protected.store(true, Ordering::Release);
             1
         }
         fn on_before_download(
@@ -187,6 +188,7 @@ wrap_download_handler! {
             suggested: Option<&CefString>,
             callback: Option<&mut BeforeDownloadCallback>,
         ) -> i32 {
+            self.shared.unload_protected.store(true, Ordering::Release);
             let (Some(item), Some(callback)) = (item, callback) else { return 0 };
             let name = suggested.map(ToString::to_string)
                 .unwrap_or_else(|| CefString::from(&item.suggested_file_name()).to_string());

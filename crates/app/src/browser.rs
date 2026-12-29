@@ -74,6 +74,8 @@ struct Window {
     nav: Navigation,
     editing: bool,
     initial: Option<String>,
+    #[cfg(debug_assertions)]
+    check_power: bool,
     check_url: Option<String>,
     check: Option<workspace::Check>,
     last_tick: std::time::Instant,
@@ -91,8 +93,6 @@ impl Window {
             Action::Address | Action::Back | Action::Forward | Action::Reload | Action::Stop
                 if self.focused_kind() != PaneKind::Browser => {}
             Action::Address => {
-                // Warm the read-only history index while the editor opens.
-                self.request_completion("");
                 let value = if self.nav.url == HOME {
                     ""
                 } else {
@@ -154,7 +154,11 @@ fn poll_delay(interactive: bool) -> Duration {
 
 fn poll(s: &mut Window, _: f64, tx: &mut Tx) -> bool {
     tx.wake_after(poll_delay(
-        s.editing || s.check.is_some() || s.nav.loading || s.engine.agent_count() > 0,
+        s.initial.is_some()
+            || s.editing
+            || s.check.is_some()
+            || s.nav.loading
+            || s.engine.agent_count() > 0,
     ));
     s.engine.pump();
     let mut dirty = s.preferences(tx);
@@ -171,6 +175,10 @@ fn poll(s: &mut Window, _: f64, tx: &mut Tx) -> bool {
         dirty |= s.ws.update_topics(std::time::Instant::now());
         s.local_tick(s.ws.prefs.startup.restore, false);
         s.last_tick = std::time::Instant::now();
+    }
+    #[cfg(debug_assertions)]
+    if s.check_power {
+        dirty |= s.check_power(tx);
     }
     if let Some(mut check) = s.check.take() {
         dirty |= check.run(s, tx);
@@ -229,7 +237,12 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 .absolute(20., s.ws.chrome_height() + 3.),
         );
     }
-    let start = home && s.uses_start_page();
+    let start = home
+        && s.uses_start_page()
+        && !s
+            .initial
+            .as_ref()
+            .is_some_and(|first| !first.is_empty() || s.ws.restoring_web_page());
     if start {
         root = root.child(s.ws.start_page(w, h, d));
     }
@@ -245,8 +258,7 @@ pub fn run() {
     {
         preferences::register_fonts(&contents.join("Resources/Fonts"));
     }
-    let ws = Workspace::new();
-    let engine = Engine::browser(ws.prefs.startup.remember);
+    let (ws, engine) = Workspace::start();
     let runtime = engine.runtime();
     rune::orderly_exit();
     let s = Window {
@@ -256,6 +268,10 @@ pub fn run() {
         nav: Navigation::default(),
         editing: false,
         check: workspace::Check::new(),
+        #[cfg(debug_assertions)]
+        check_power: std::env::var_os("ROAM_CHECK_POWER").is_some()
+            && std::env::var_os("ROAM_DATA_DIR").is_some()
+            && std::env::var_os("ROAM_CHECK_M5_URL").is_some(),
         check_url: std::env::var("ROAM_CHECK_URL")
             .or_else(|_| std::env::var("ROAM_CHECK_M5_URL"))
             .ok(),

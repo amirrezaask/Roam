@@ -1,4 +1,5 @@
 mod bookmarks;
+mod memory;
 mod pane;
 use pane::Pane;
 mod git;
@@ -66,6 +67,7 @@ pub(super) struct Workspace {
     side: Sidebar,
     bookmarks: bookmarks::Bookmarks,
     git: git::Client,
+    tracking_idle: bool,
     frozen: std::collections::BTreeSet<Id>,
     area: Cell<Rect>,
     arranged: Cell<Vec<Id>>,
@@ -95,9 +97,34 @@ impl Workspace {
     pub(super) fn mark_session_changed(&mut self, changed: bool) {
         self.side.session_dirty |= changed;
     }
+    pub(super) fn start() -> (Self, Engine) {
+        std::thread::scope(|scope| {
+            // Profile reads and SQLite setup can overlap Chromium's main-thread
+            // bootstrap. No page is created until both have finished.
+            let profile = scope.spawn(|| (Sidebar::new(), bookmarks::Bookmarks::new()));
+            let prefs = preferences::Preferences::new();
+            let engine = Engine::browser(prefs.startup.remember);
+            let (side, bookmarks) = profile.join().unwrap();
+            (Self::with_profile(prefs, side, bookmarks), engine)
+        })
+    }
+
+    #[cfg(test)]
     pub(super) fn new() -> Self {
+        Self::with_profile(
+            preferences::Preferences::new(),
+            Sidebar::new(),
+            bookmarks::Bookmarks::new(),
+        )
+    }
+
+    fn with_profile(
+        prefs: preferences::Preferences,
+        side: Sidebar,
+        bookmarks: bookmarks::Bookmarks,
+    ) -> Self {
         Self {
-            prefs: preferences::Preferences::new(),
+            prefs,
             tabs: vec![Tab::new(0, 0)],
             active: 0,
             next: 1,
@@ -108,9 +135,10 @@ impl Workspace {
             panes: BTreeMap::from([(0, Pane::browser(Navigation::default()))]),
             gap: setting("ROAM_GAP", 8., 4., 24.),
             radius: setting("ROAM_RADIUS", 10., 0., 24.) as i32,
-            side: Sidebar::new(),
-            bookmarks: bookmarks::Bookmarks::new(),
+            side,
+            bookmarks,
             git: git::Client::new(),
+            tracking_idle: false,
             frozen: Default::default(),
             area: Cell::new(Rect::default()),
             arranged: Cell::default(),
@@ -213,12 +241,12 @@ impl Window {
         }
         let focused = self.ws.id();
         let area = self.ws.area.get();
-        if self.ws.side.pending.contains_key(&focused) && area.w > 0. && area.h > 0. {
+        if self.ws.side.pending.contains(&focused) && area.w > 0. && area.h > 0. {
             self.select(tx);
             dirty = true;
         }
         for id in self.engine.changed_pages() {
-            if self.ws.side.pending.contains_key(&id) {
+            if self.ws.side.pending.contains(&id) {
                 continue;
             }
             let Some(Pane::Browser(old)) = self.ws.panes.get_mut(&id) else {
@@ -309,23 +337,28 @@ impl Window {
     }
     pub(super) fn lifecycle(&mut self, now: Instant) {
         let ws = &mut self.ws;
-        if !ws.prefs.startup.suspend && ws.frozen.is_empty() {
-            for tab in &mut ws.tabs {
-                tab.inactive_since = None;
-            }
+        let save = ws.prefs.startup.memory_saver && !browser_engine::private_window();
+        let track = save || ws.prefs.startup.suspend;
+        if !track && !ws.tracking_idle && ws.frozen.is_empty() {
             return;
         }
+        ws.tracking_idle = track;
         ws.frozen.retain(|id| ws.panes.contains_key(id));
         for (index, tab) in ws.tabs.iter_mut().enumerate() {
-            let pause = if index == ws.active || !ws.prefs.startup.suspend {
+            let pause = if index == ws.active || !track {
                 tab.inactive_since = None;
+                tab.checked_at = None;
                 false
             } else {
                 let since = *tab.inactive_since.get_or_insert(now);
-                now.saturating_duration_since(since) >= Duration::from_secs(900)
+                ws.prefs.startup.suspend
+                    && now.saturating_duration_since(since) >= Duration::from_secs(900)
             };
+            if !pause && ws.frozen.is_empty() {
+                continue;
+            }
             for id in tab.ids() {
-                if ws.side.pending.contains_key(&id) {
+                if ws.side.pending.contains(&id) {
                     continue;
                 }
                 let Some(nav) = ws.panes[&id].navigation() else {
@@ -352,6 +385,11 @@ impl Window {
                 }
             }
         }
+        if save {
+            self.trim_memory(now);
+        } else {
+            self.engine.cancel_unload();
+        }
     }
     fn select(&mut self, tx: &mut Tx) {
         self.ws.side.session_dirty = true;
@@ -361,7 +399,7 @@ impl Window {
                 .ws
                 .tab()
                 .ids()
-                .filter(|id| self.ws.side.pending.contains_key(id))
+                .filter(|id| self.ws.side.pending.contains(id))
                 .collect();
             for id in pending {
                 self.materialize_restored(id);

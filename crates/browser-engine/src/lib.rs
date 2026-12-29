@@ -15,6 +15,7 @@ pub use extensions::ExtensionPage;
 pub use external::local_file_url;
 mod navigation;
 mod topics;
+mod unload;
 use cef::{args::Args, library_loader::LibraryLoader, *};
 pub use navigation::site;
 pub use navigation::{Action, Input, Navigation, Placement, Tile};
@@ -58,6 +59,8 @@ struct Shared {
     surface: Mutex<Surface>,
     closed: AtomicBool,
     renderer_crashed: AtomicBool,
+    unload_protected: AtomicBool,
+    navigation_epoch: std::sync::atomic::AtomicUsize,
     title: Mutex<String>,
     navigation: Mutex<Navigation>,
     pane: usize,
@@ -236,6 +239,7 @@ pub struct Engine {
     extension_toolbar: extension_actions::Toolbar,
     extension_windows: extensions::Windows,
     pages: Vec<Page>,
+    unload_probe: Option<unload::Probe>,
     page_index: std::collections::HashMap<usize, usize>,
     events: Arc<Mutex<PageEvents>>,
     retiring: Vec<Arc<Shared>>,
@@ -247,8 +251,12 @@ impl Engine {
         Self::initialize(offscreen, false, false)
     }
     pub fn browser(remember: bool) -> Self {
-        privacy::start(data_dir()).tick();
-        Self::initialize(false, true, remember)
+        // Load rules during CEF bootstrap. The scope joins before the first
+        // pump can create a page or issue any navigation requests.
+        std::thread::scope(|scope| {
+            scope.spawn(|| privacy::start(data_dir()).tick());
+            Self::initialize(false, true, remember)
+        })
     }
     fn initialize(offscreen: bool, live: bool, remember: bool) -> Self {
         let exe = std::env::current_exe().unwrap();
@@ -317,6 +325,7 @@ impl Engine {
             extension_toolbar: Default::default(),
             extension_windows: Default::default(),
             pages: Vec::new(),
+            unload_probe: None,
             page_index: Default::default(),
             events: Default::default(),
             retiring: Vec::new(),
@@ -553,6 +562,7 @@ impl Engine {
             return;
         }
         self.stopped = true;
+        self.cancel_unload();
         self.extension_toolbar.stop();
         self.extension_windows.close();
         self.agents.shutdown();

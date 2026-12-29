@@ -55,6 +55,7 @@ pub(super) struct Tab {
     pub(super) pinned: bool,
     favorite: bool,
     pub(super) inactive_since: Option<Instant>,
+    pub(super) checked_at: Option<Instant>,
 }
 impl Tab {
     pub(super) fn key(&self) -> Id {
@@ -73,6 +74,7 @@ impl Tab {
             pinned: false,
             favorite: false,
             inactive_since: None,
+            checked_at: None,
         }
     }
 }
@@ -160,7 +162,7 @@ pub(super) struct Sidebar {
     history: Option<session::History>,
     completion: completion::Completion,
     search: search::Search,
-    pub(super) pending: BTreeMap<Id, String>,
+    pub(super) pending: std::collections::BTreeSet<Id>,
     pub(super) session_dirty: bool,
     storage: storage::Writer,
     toolbar: std::cell::RefCell<Option<strip::Toolbar>>,
@@ -210,7 +212,7 @@ impl Sidebar {
             history,
             completion: completion::Completion::default(),
             session_synced: None,
-            pending: BTreeMap::new(),
+            pending: Default::default(),
             session_dirty: true,
             storage: Default::default(),
             toolbar: Default::default(),

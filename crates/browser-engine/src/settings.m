@@ -528,6 +528,10 @@ static RoamSettings *prefs;
              @[
                  @"suspend", @"Suspend inactive tabs after 15 minutes",
                  @"Pauses page timers until you return. All panes in your active tab stay live."
+             ],
+             @[
+                 @"memory_saver", @"Memory Saver — keep 12 recent tabs live",
+                 @"Older idle pages may reload after a minute. Unsaved changes can be lost."
              ]
          ]) {
         NSButton *toggle = [NSButton checkboxWithTitle:row[1]

@@ -762,3 +762,45 @@ impl Check {
         true
     }
 }
+
+// Drive real tab selection in a disposable loopback profile. Advance the idle
+// clock between visits so the test need not wait a minute for each page.
+#[cfg(debug_assertions)]
+impl Window {
+    pub(in crate::browser) fn check_power(&mut self, tx: &mut Tx) -> bool {
+        if self.nav.loading
+            || !self.nav.url.starts_with("http://127.0.0.1:")
+            || self.engine.page_title(self.ws.id()) != "Roam power ready"
+        {
+            return false;
+        }
+        let count = self.ws.tabs.len();
+        let saver = self.ws.prefs.startup.memory_saver;
+        if saver {
+            self.trim_memory(Instant::now() + Duration::from_secs(61));
+            let live = count - self.ws.side.pending.len();
+            // The first visited page contains a form and must remain live.
+            if live > 13 {
+                return false;
+            }
+        }
+        if self.ws.active > 0 {
+            self.activate(self.ws.active - 1, tx);
+        } else {
+            let live = count - self.ws.side.pending.len();
+            assert_eq!(live, if saver { 13 } else { count });
+            assert!(self.engine.has_page(self.ws.tabs[count - 1].focused()));
+            assert_eq!(
+                self.engine.has_page(self.ws.tabs[count - 2].focused()),
+                !saver
+            );
+            println!("Power verified {live} live of {count}");
+            self.check_power = false;
+            self.activate(count - 2, tx);
+            if !saver {
+                tx.quit();
+            }
+        }
+        true
+    }
+}

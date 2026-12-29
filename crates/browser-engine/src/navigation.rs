@@ -349,6 +349,10 @@ wrap_request_handler! {
             if let Some(browser)=browser{permissions::invalidate(browser);}
             if frame.as_ref().is_some_and(|f| f.is_main()!=0) {
                 self.shared.blocked.store(0,Ordering::Relaxed);
+                self.shared.navigation_epoch.fetch_add(1, Ordering::AcqRel);
+                if !request.as_ref().is_some_and(|r| CefString::from(&r.method()).to_string() == "GET") {
+                    self.shared.unload_protected.store(true, Ordering::Release);
+                }
             }
             if gesture==0||redirect!=0||!frame.is_some_and(|f|f.is_main()!=0){return 0}
             if let Some(req)=request && req.transition_type()==TransitionType::LINK && CefString::from(&req.method()).to_string()=="GET"{
@@ -464,7 +468,7 @@ wrap_client! {
         fn find_handler(&self) -> Option<FindHandler> { Some(PageMatches::new(self.pane)) }
         fn permission_handler(&self)->Option<PermissionHandler>{Some(permissions::handler(self.shared.clone(), self.persistent_tab))}
         fn download_handler(&self) -> Option<DownloadHandler> {
-            Some(downloads::Downloads::new())
+            Some(downloads::Downloads::new(self.shared.clone()))
         }
         fn request_handler(&self)->Option<RequestHandler>{Some(Links::new(self.shared.clone()))}
         fn display_handler(&self) -> Option<DisplayHandler> {
@@ -697,7 +701,7 @@ impl Engine {
         self.page_index.insert(page.id, self.pages.len());
         self.pages.push(page);
     }
-    fn page(&self, id: usize) -> Option<&Page> {
+    pub(super) fn page(&self, id: usize) -> Option<&Page> {
         self.pages.get(*self.page_index.get(&id)?)
     }
     pub fn open_terminal(&mut self, id: usize, source: usize) -> bool {
@@ -821,6 +825,13 @@ impl Engine {
             .or_else(|| Some(page.browser.host()?.window_handle()))
     }
     pub fn close_pane(&mut self, id: usize) {
+        if self
+            .unload_probe
+            .as_ref()
+            .is_some_and(|probe| probe.id == id)
+        {
+            self.cancel_unload();
+        }
         self.agents.close(id);
         if let Some(view) = self.surfaces.remove(&id) {
             // SAFETY: remove the tile once, after invalidating the borrowed handle.

@@ -1,0 +1,124 @@
+#!/usr/bin/env python3
+"""Measure a disposable 100-tab session with the last tab selected."""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import argparse
+import json
+import os
+from pathlib import Path
+import signal
+import sqlite3
+import subprocess
+import tempfile
+import threading
+import time
+
+
+class Site(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def do_GET(self):
+        if self.path.startswith("/tab/"):
+            self.server.pages.append(self.path)
+        if self.path == "/ready" and self.server.ready is None:
+            self.server.ready = time.monotonic()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        if self.path.startswith("/tab/"):
+            if self.server.visit and self.server.pages.count(self.path) == 1:
+                if self.path == f"/tab/{self.server.count-1}":
+                    self.wfile.write(b"<form><input value='keep'></form>")
+                self.wfile.write(b"""<script>requestAnimationFrame(()=>requestAnimationFrame(()=>{
+                    fetch('/ready').then(()=>document.title='Roam power ready');
+                }));</script>""")
+                return
+            self.wfile.write(b"""<body>Power test<script>
+            requestAnimationFrame(()=>requestAnimationFrame(()=>{
+              fetch('/ready').then(()=>setTimeout(()=>document.title='Roam local fixture',600));
+            }));
+            </script>""")
+
+
+def run(app, server, count, history):
+    with tempfile.TemporaryDirectory() as temp, tempfile.TemporaryFile(mode="w+") as log:
+        root = Path(temp)
+        server.pages = []
+        server.visit = args.visit or args.saver
+        server.count = count
+        server.ready = None
+        base = f"http://127.0.0.1:{server.server_port}"
+        tabs = [dict(link=dict(name="", url=f"{base}/tab/{i}"), group=None,
+                     pinned=False, favorite=False) for i in range(count)]
+        session = dict(groups=[], tabs=tabs, active=count-1)
+        sidebar = root / "sidebar.json"
+        sidebar.write_text(json.dumps(dict(saved=[], pinned=[], session=session)))
+        (root / "startup.toml").write_text("restore = true\n" + ("memory_saver = true\n" if args.saver else ""))
+        if history:
+            db = sqlite3.connect(root / "history.sqlite3")
+            db.executescript("""CREATE TABLE visits(id INTEGER PRIMARY KEY AUTOINCREMENT,
+                url TEXT NOT NULL,title TEXT NOT NULL,visited_at INTEGER NOT NULL DEFAULT (unixepoch()));
+                CREATE INDEX visits_by_time ON visits(visited_at DESC,id DESC);
+                CREATE INDEX visits_by_url_time ON visits(url,visited_at DESC,id DESC);""")
+            db.executemany("INSERT INTO visits(url,title) VALUES(?,?)",
+                           ((f"https://example.org/post/{i}", f"Example page {i}") for i in range(history)))
+            db.commit()
+            db.close()
+        env = dict(os.environ, ROAM_DATA_DIR=temp, ROAM_CONFIG_DIR=temp, TMPDIR=temp,
+                   ROAM_CHECK_M5_URL=tabs[-2 if server.visit else -1]["link"]["url"])
+        if server.visit:
+            env["ROAM_CHECK_POWER"] = "1"
+        start = time.monotonic()
+        peak = renderers = 0
+        with subprocess.Popen([app / "Contents/MacOS/Roam"], env=env, stdout=log, stderr=log,
+                              start_new_session=True) as proc:
+            try:
+                while proc.poll() is None:
+                    rows = subprocess.check_output(["ps", "-axo", "pgid=,rss=,comm="], text=True)
+                    group = [r for line in rows.splitlines()
+                             if (r := line.split(None, 2)) and int(r[0]) == proc.pid]
+                    rss = sum(int(r[1]) for r in group)
+                    peak = max(peak, rss)
+                    renderers = max(renderers, sum("(Renderer)" in r[2] for r in group))
+                    if rss > (11 if args.visit else 6) * 1024**2 or time.monotonic() - start > (120 if server.visit else 20):
+                        raise RuntimeError(f"Resource limit exceeded after {len(server.pages)} page loads")
+                    time.sleep(.05)
+            finally:
+                if proc.poll() is None:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                    proc.wait()
+                log.seek(0)
+                data = log.read()
+                if server.visit and os.getenv("ROAM_VERBOSE"):
+                    print(data[:3500], flush=True)
+            if proc.returncode or not server.ready or "CEF shutdown complete" not in data:
+                raise RuntimeError(data[-2000:])
+        expected = [f"/tab/{count-1}"]
+        if server.visit:
+            expected = [f"/tab/{i}" for i in reversed(range(count))] + ([f"/tab/{count-2}"] if args.saver else [])
+            assert "Power verified" in data, data[-1000:]
+        assert server.pages == expected, server.pages
+        saved = json.loads(sidebar.read_text())["session"]
+        assert [t["link"] for t in saved["tabs"]] == [t["link"] for t in tabs]
+        assert saved["active"] == count-(2 if server.visit else 1), saved["active"]
+        print(app.parent.name, count, round((server.ready-start)*1000), peak//1024, renderers,
+              [line for line in data.splitlines() if line.startswith("Power verified")], flush=True)
+
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("apps", type=Path, nargs="+")
+parser.add_argument("--tabs", type=int, default=100)
+parser.add_argument("--visit", action="store_true", help="visit all pages in a debug build")
+parser.add_argument("--saver", action="store_true", help="visit all pages and verify unloading in a debug build")
+parser.add_argument("--history", type=int, default=0)
+parser.add_argument("--runs", type=int, default=1)
+args = parser.parse_args()
+assert not (args.visit or args.saver) or args.tabs >= 15
+assert 1 <= args.tabs <= 1000 and 0 <= args.history <= 500000 and 1 <= args.runs <= 20
+with ThreadingHTTPServer(("127.0.0.1", 0), Site) as site:
+    threading.Thread(target=site.serve_forever, daemon=True).start()
+    print("build tabs callback_ms peak_RSS_MiB peak_renderers metrics")
+    for i in range(args.runs):
+        for app in (args.apps if i % 2 == 0 else reversed(args.apps)):
+            run(app.resolve(), site, args.tabs, args.history)
+    site.shutdown()
