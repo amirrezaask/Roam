@@ -709,6 +709,10 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
     NSArray<NSString *> *_order;
     NSDictionary *_model;
     BOOL _following, _layingOut, _scrolling;
+    CADisplayLink *_jumpLink;
+    NSString *_jumpKey;
+    CGFloat _jumpStart;
+    CFTimeInterval _jumpTime, _jumpDuration;
 }
 + (BOOL)exerciseHistory {
     PlyAgentTimeline *view=[[self alloc] initWithFrame:NSMakeRect(0,0,760,560)];
@@ -749,6 +753,13 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
             if (done && row.responseButtons.count!=3) return NO;
         }
     }
+    view->_jumpStart=400;
+    [view advanceJump:.5];
+    if (NSMinY(view->_scroll.contentView.bounds)<=400 || view->_following) return NO;
+    [view advanceJump:1];
+    if (!view->_following || !view->_latest.hidden) return NO;
+    [view navigateToPrompt:@"message:0/q"];
+    if (view->_following || NSMinY(view->_scroll.contentView.bounds)>3) return NO;
     [samples sortUsingSelector:@selector(compare:)];
     fprintf(stderr,"M11 100-turn native append median %.3f ms p95 %.3f ms\n",samples[10].doubleValue,samples[18].doubleValue);
     return YES;
@@ -808,7 +819,7 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
     _latest.bordered = YES;
     _latest.hidden = YES;
     __weak typeof(self) weakSelf = self;
-    _latest.invoke = ^{ [weakSelf scrollToEnd]; };
+    _latest.invoke = ^{ [weakSelf navigateToPrompt:nil]; };
     [self addSubview:_latest];
     _emptyIcon = [NSImageView new];
     _emptyIcon.image = [NSImage imageWithSystemSymbolName:@"sparkle" accessibilityDescription:nil];
@@ -832,16 +843,50 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
     return self;
 }
 - (void)dealloc { [NSNotificationCenter.defaultCenter removeObserver:self]; }
-- (void)jump:(PlyChatTick *)sender {
-    if (sender.tag<0 || (NSUInteger)sender.tag>=_prompts.count) return;
-    CGFloat target=MAX(0,NSMinY(_prompts[sender.tag].frame)-14);
-    _following=target+NSHeight(_scroll.contentView.bounds)>=NSHeight(_document.bounds);
-    [self scrollToY:target];
-    _latest.hidden=_following;
+- (void)cancelJump {
+    [_jumpLink invalidate];
+    _jumpLink=nil;
+    _jumpKey=nil;
+}
+- (void)viewWillMoveToWindow:(NSWindow *)window {
+    if (window!=self.window) [self cancelJump];
+    [super viewWillMoveToWindow:window];
+}
+- (void)advanceJump:(CFTimeInterval)progress {
+    CGFloat end=MAX(0, NSHeight(_document.bounds)-NSHeight(_scroll.contentView.bounds));
+    // Resolve the destination again as text streams or wraps during navigation.
+    PlyTLRow *row=_jumpKey ? _rows[_jumpKey] : nil;
+    if (_jumpKey && !row) { [self cancelJump]; return; }
+    CGFloat goal=row ? MIN(end,MAX(0,NSMinY(row.frame)-14)) : end;
+    CGFloat remaining=1-MIN(1,MAX(0,progress));
+    [self scrollToY:goal+(_jumpStart-goal)*remaining*remaining*remaining];
+    _following=remaining==0 && goal==end;
+    _latest.hidden=_following || !row;
+    if (!remaining) [self cancelJump];
     [self positionTicks];
 }
+- (void)jumpFrame:(CADisplayLink *)link {
+    if (_jumpLink!=link) return;
+    CGFloat progress=(link.targetTimestamp-_jumpTime)/_jumpDuration;
+    [self advanceJump:plyChatMotion()>0 && self.window.visible ? progress : 1];
+}
+- (void)navigateToPrompt:(NSString *)key {
+    [self cancelJump];
+    _jumpKey=key;
+    _jumpStart=NSMinY(_scroll.contentView.bounds);
+    _jumpTime=CACurrentMediaTime();
+    _jumpDuration=plyChatMotion();
+    if (!_jumpDuration || !self.window.visible) { [self advanceJump:1]; return; }
+    _following=NO;
+    _jumpLink=[self displayLinkWithTarget:self selector:@selector(jumpFrame:)];
+    [_jumpLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+}
+- (void)jump:(PlyChatTick *)sender {
+    if (sender.tag<0 || (NSUInteger)sender.tag>=_prompts.count) return;
+    [self navigateToPrompt:_prompts[sender.tag].descriptor[@"id"]];
+}
 - (void)positionTicks {
-    CGFloat h=NSHeight(self.bounds),w=NSWidth(self.bounds);
+    CGFloat h=MAX(0,NSHeight(self.bounds)-self.bottomOverlap),w=NSWidth(self.bounds);
     NSUInteger capacity=h>40 && w>=600 && _prompts.count>1 ? (NSUInteger)((h-40)/14) : 0;
     NSUInteger count=MIN(capacity,_prompts.count);
     NSUInteger current=0;
@@ -861,12 +906,15 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
             [_ticks addObject:tick];
         }
         PlyChatTick *tick=_ticks[i];
-        tick.frame=NSMakeRect(w>1030?10:0,round((h-count*14)/2)+i*14,19,14);
+        CGFloat left=MAX(0,MIN(10,floor((w-plyChatColumn(w))/2)-19));
+        NSRect frame=NSMakeRect(left,round((h-count*14)/2)+i*14,MIN(19,floor((w-plyChatColumn(w))/2)),14);
+        if (!NSEqualRects(tick.frame,frame)) tick.frame=frame;
         tick.tag=start+i;
-        tick.state=tick.tag==(NSInteger)current;
+        if (tick.state!=(tick.tag==(NSInteger)current)) tick.state=tick.tag==(NSInteger)current;
         NSString *body=_prompts[start+i].descriptor[@"body"];
         if(body.length>120)body=[body substringWithRange:[body rangeOfComposedCharacterSequencesForRange:NSMakeRange(0,120)]];
-        tick.toolTip=tick.accessibilityLabel=body.length?body:@"Attachment";
+        NSString *label=body.length?body:@"Attachment";
+        if (![tick.toolTip isEqual:label]) tick.toolTip=tick.accessibilityLabel=label;
     }
 }
 - (void)richChanged:(NSNotification *)note {
@@ -878,10 +926,11 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
 }
 - (void)clipChanged:(NSNotification *)note {
     if (_layingOut || _scrolling) return;
+    [self cancelJump];
     CGFloat distance = NSHeight(_document.bounds) - NSMaxY(_scroll.contentView.bounds);
     _following = distance < 36;
     [self positionTicks];
-    _latest.hidden = _following || !_order.count;
+    _latest.hidden = _following || !_order.count || (_jumpLink && !_jumpKey);
 }
 - (NSDictionary *)anchor {
     CGFloat top = NSMinY(_scroll.contentView.bounds);
@@ -904,12 +953,6 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
     [clip scrollToPoint:origin];
     [_scroll reflectScrolledClipView:clip];
     _scrolling = NO;
-}
-- (void)scrollToEnd {
-    _following = YES;
-    [self scrollToY:NSHeight(_document.bounds)];
-    _latest.hidden = YES;
-    [self positionTicks];
 }
 - (void)placeRowsWithAnchor:(NSDictionary *)anchor {
     if (_layingOut) return;
@@ -939,10 +982,10 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
             previous ? NSMinY(previous.frame) + [anchor[@"previousOffset"] doubleValue] : [anchor[@"top"] doubleValue];
         [self scrollToY:target];
         // Collapsing work or enlarging the viewport may reveal the end.
-        _following=NSHeight(_document.bounds)-NSMaxY(_scroll.contentView.bounds)<2;
+        _following=!_jumpLink && NSHeight(_document.bounds)-NSMaxY(_scroll.contentView.bounds)<2;
     }
     [self positionTicks];
-    _latest.hidden = _following || !_order.count;
+    _latest.hidden = _following || !_order.count || (_jumpLink && !_jumpKey);
     _layingOut = NO;
 }
 - (void)resizeSubviewsWithOldSize:(NSSize)oldSize {
@@ -986,6 +1029,7 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
     return state ? state.boolValue : fallback;
 }
 - (void)toggle:(NSString *)key {
+    [self cancelJump];
     // A disclosure is an explicit reading action. Keep it under the pointer.
     NSRect oldFrame = _rows[key].frame;
     CGFloat offset = NSMinY(oldFrame)-NSMinY(_scroll.contentView.bounds);
@@ -1338,6 +1382,7 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
     }
     BOOL submitted=[model[@"submission"] unsignedLongLongValue]>[_model[@"submission"] unsignedLongLongValue];
     if (submitted) _following=YES;
+    if (submitted || ![_model[@"key"] isEqual:key]) [self cancelJump];
     BOOL unchanged=!submitted;
     for (NSString *field in @[@"preview",@"turns",@"fontScale",@"cwd",@"key",@"running",@"requests",@"queue",@"paused",@"state"]) {
         id before=_model[field] ?: NSNull.null, after=model[field] ?: NSNull.null;
