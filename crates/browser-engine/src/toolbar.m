@@ -15,6 +15,13 @@
 }
 @end
 
+// Send stable tab identifiers back to Rust, never transient segment indices.
+@interface PlyTabs : NSSegmentedControl
+@property(copy) NSArray *items;
+- (NSRect)tabRect:(NSInteger)i;
+@end
+static PlyTabs *tabStrip;
+
 @interface PlyTabClose : PlyToolButton
 @property NSTrackingArea *row;
 @property BOOL selectedTab, horizontal;
@@ -23,7 +30,8 @@
 - (void)closeTab:(id)sender { emit(98, self.tag, 0); }
 - (void)setRowHovered:(BOOL)inside {
     BOOL visible = inside || (!self.horizontal && self.selectedTab);
-    if (self.horizontal && self.hidden == visible) self.superview.subviews.firstObject.needsDisplay = YES;
+    if (self.horizontal && self.hidden == visible)
+        [tabStrip setNeedsDisplayInRect:[tabStrip convertRect:self.row.rect fromView:self.superview]];
     if (visible && self.hidden)
         animate(self.layer, @"opacity", @0, @1, duration * 0.4);
     self.hidden = !visible;
@@ -91,10 +99,6 @@ static PlyTabClose *closeAtPoint(NSPoint windowPoint) {
     return nil;
 }
 
-// Send stable tab identifiers back to Rust, never transient segment indices.
-@interface PlyTabs : NSSegmentedControl
-@property(copy) NSArray *items;
-@end
 @implementation PlyTabs
 // Keep AppKit's segmented tracking, keyboard navigation and accessibility.
 // Its stock bezel adds horizontal gutters and caps the visible height at 28.
@@ -114,22 +118,27 @@ static PlyTabClose *closeAtPoint(NSPoint windowPoint) {
         NSForegroundColorAttributeName:NSColor.labelColor, NSParagraphStyleAttributeName:style};
     for (NSInteger i = 0; i < self.segmentCount; i++) {
         NSRect rect = [self tabRect:i];
+        if (!NSIntersectsRect(rect, dirty)) continue;
         BOOL active = self.selectedSegment == i;
-        BOOL hovered = !closers[self.items[i][0]].hidden;
+        PlyTabClose *close = closers[self.items[i][0]];
+        BOOL hovered = close && !close.hidden;
         NSBezierPath *pill = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(rect, 2, 2)
                                                             xRadius:14 yRadius:14];
         if (active) {
             [NSGraphicsContext saveGraphicsState];
             NSShadow *shadow = [NSShadow new];
-            shadow.shadowBlurRadius = 2;
+            shadow.shadowBlurRadius = 1.5;
             shadow.shadowOffset = NSMakeSize(0, -0.5);
-            shadow.shadowColor = [NSColor colorWithWhite:0 alpha:0.25];
+            shadow.shadowColor = [NSColor colorWithWhite:0 alpha:darkUI ? 0.25 : 0.17];
             [shadow set];
             NSColor *face = darkUI ? [NSColor colorWithWhite:0.33 alpha:1] :
                 [NSColor colorWithSRGBRed:245./255 green:246./255 blue:249./255 alpha:1];
             [face setFill];
             [pill fill];
             [NSGraphicsContext restoreGraphicsState];
+            NSColor *glow = [NSColor colorWithWhite:1 alpha:darkUI ? 0.04 : 0.32];
+            NSGradient *edge = [[NSGradient alloc] initWithColors:@[glow, NSColor.clearColor, glow]];
+            [edge drawInBezierPath:pill angle:90];
             [[NSColor colorWithWhite:1 alpha:darkUI ? 0.13 : 0.85] setStroke];
             [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(rect, 2.5, 2.5)
                                              xRadius:13.5 yRadius:13.5] stroke];
@@ -139,7 +148,7 @@ static PlyTabClose *closeAtPoint(NSPoint windowPoint) {
         }
         if (i && !active && self.selectedSegment != i - 1) {
             [[NSColor colorWithWhite:darkUI ? 1 : 0 alpha:darkUI ? 0.12 : 0.05] setFill];
-            NSRectFill(NSMakeRect(NSMinX(rect), 8, 1, 16));
+            NSRectFillUsingOperation(NSMakeRect(NSMinX(rect), 8, 1, 16), NSCompositingOperationSourceOver);
         }
         NSString *title = [self labelForSegment:i];
         NSSize size = [title sizeWithAttributes:attrs];
@@ -177,7 +186,6 @@ static PlyTabClose *closeAtPoint(NSPoint windowPoint) {
 @end
 
 static NSMutableDictionary<NSNumber *, NSButton *> *tools;
-static PlyTabs *tabStrip;
 static NSTextField *privateLabel;
 static NSView *bar, *tabRow;
 static NSDictionary *lastSnapshot;

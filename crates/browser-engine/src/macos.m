@@ -1726,7 +1726,38 @@ bool ply_check_browser_menus(void) {
     return event.code == 1;
 }
 
+// Render eight unevenly divided tabs and sample the track away from text.
+static BOOL checkCrowdedStrip(void) {
+    PlyTabs *strip = [[PlyTabs alloc] initWithFrame:NSMakeRect(0, 0, 1181, 32)];
+    strip.segmentCount = 8;
+    NSMutableArray *tabs = [NSMutableArray array];
+    CGFloat edge = 0;
+    for (NSInteger i = 0; i < strip.segmentCount; i++) {
+        NSRect rect = [strip tabRect:i];
+        if (NSMinX(rect) != edge || fabs(NSWidth(rect) - 147.625) >= 1) return NO;
+        edge = NSMaxX(rect);
+        [tabs addObject:@[@(-1 - i)]];
+        [strip setLabel:i % 2 ? @"A long tab title that needs truncation" : @"New Tab" forSegment:i];
+    }
+    strip.items = tabs;
+    strip.selectedSegment = 4;
+    NSBitmapImageRep *image = [strip bitmapImageRepForCachingDisplayInRect:strip.bounds];
+    [strip cacheDisplayInRect:strip.bounds toBitmapImageRep:image];
+    CGFloat scale = image.pixelsWide / NSWidth(strip.bounds);
+    NSColor *(^sample)(NSInteger, CGFloat) = ^NSColor *(NSInteger index, CGFloat inset) {
+        return [image colorAtX:floor((NSMinX([strip tabRect:index]) + inset) * scale)
+                            y:image.pixelsHigh / 2];
+    };
+    NSColor *track = sample(1, 5);
+    return edge == NSWidth(strip.bounds) && track && ![track isEqual:sample(1, 0)] &&
+           [track isEqual:sample(5, 0)] && ![track isEqual:sample(4, 6)];
+}
+
 bool ply_check_tab_close(void) {
+    if (!tabStrip.hidden && !checkCrowdedStrip()) {
+        NSLog(@"Crowded tab strip rendering failed");
+        return false;
+    }
     if (!tabStrip.hidden && (![tabStrip imageForSegment:0] || [tabStrip imageForSegment:0].isTemplate)) {
         NSLog(@"Missing horizontal favicon");
         return false;
