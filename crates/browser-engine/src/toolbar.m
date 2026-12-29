@@ -17,12 +17,13 @@
 
 @interface PlyTabClose : PlyToolButton
 @property NSTrackingArea *row;
-@property BOOL selectedTab;
+@property BOOL selectedTab, horizontal;
 @end
 @implementation PlyTabClose
 - (void)closeTab:(id)sender { emit(98, self.tag, 0); }
 - (void)setRowHovered:(BOOL)inside {
-    BOOL visible = self.selectedTab || inside;
+    BOOL visible = inside || (!self.horizontal && self.selectedTab);
+    if (self.horizontal && self.hidden == visible) self.superview.subviews.firstObject.needsDisplay = YES;
     if (visible && self.hidden)
         animate(self.layer, @"opacity", @0, @1, duration * 0.4);
     self.hidden = !visible;
@@ -47,7 +48,6 @@ static void placeClose(NSView *parent, NSRect row, NSArray *tab) {
         button.title = @"";
         button.imagePosition = NSImageOnly;
         button.imageScaling = NSImageScaleProportionallyDown;
-        button.image = [NSImage imageWithSystemSymbolName:@"xmark.circle.fill" accessibilityDescription:@"Close Tab"];
         button.contentTintColor = NSColor.secondaryLabelColor;
         button.target = button;
         button.action = @selector(closeTab:);
@@ -66,9 +66,12 @@ static void placeClose(NSView *parent, NSRect row, NSArray *tab) {
             owner:button userInfo:nil];
         [parent addTrackingArea:button.row];
         BOOL vertical = parent == root();
+        button.horizontal = !vertical;
+        button.image = [NSImage imageWithSystemSymbolName:vertical ? @"xmark.circle.fill" : @"xmark"
+                               accessibilityDescription:@"Close Tab"];
         button.symbolConfiguration = [NSImageSymbolConfiguration
-            configurationWithPointSize:vertical ? 17 : 15 weight:NSFontWeightRegular];
-        [button setFrameOrigin:NSMakePoint(round(NSMaxX(row)) - (vertical ? 30 : 28), round(NSMidY(row))-11)];
+            configurationWithPointSize:vertical ? 17 : 10 weight:NSFontWeightRegular];
+        [button setFrameOrigin:NSMakePoint(vertical ? round(NSMaxX(row)) - 30 : NSMinX(row) + 4, round(NSMidY(row))-11)];
     }
     NSPoint mouse = [parent convertPoint:parent.window.mouseLocationOutsideOfEventStream fromView:nil];
     [button setRowHovered:parent.window.keyWindow && NSPointInRect(mouse, row)];
@@ -88,27 +91,69 @@ static PlyTabClose *closeAtPoint(NSPoint windowPoint) {
     return nil;
 }
 
-// Reserve equal margins so showing the close control never shifts the title.
-static NSString *tabTitle(NSString *title, CGFloat available, NSFont *font) {
-    NSDictionary *attrs = @{NSFontAttributeName:font};
-    if ([title sizeWithAttributes:attrs].width <= available) return title;
-    NSMutableString *label = [NSMutableString string];
-    CGFloat limit = available - [@"…" sizeWithAttributes:attrs].width;
-    [title enumerateSubstringsInRange:NSMakeRange(0, title.length)
-        options:NSStringEnumerationByComposedCharacterSequences
-        usingBlock:^(NSString *part, __unused NSRange range, __unused NSRange enclosing, BOOL *stop) {
-            if ([[label stringByAppendingString:part] sizeWithAttributes:attrs].width > limit)
-                *stop = YES;
-            else [label appendString:part];
-        }];
-    return [label stringByAppendingString:@"…"];
-}
-
 // Send stable tab identifiers back to Rust, never transient segment indices.
 @interface PlyTabs : NSSegmentedControl
 @property(copy) NSArray *items;
 @end
 @implementation PlyTabs
+// Keep AppKit's segmented tracking, keyboard navigation and accessibility.
+// Its stock bezel adds horizontal gutters and caps the visible height at 28.
+- (NSRect)tabRect:(NSInteger)i {
+    CGFloat step = NSWidth(self.bounds) / self.segmentCount;
+    CGFloat x = round(i * step);
+    return NSMakeRect(x, 0, round((i + 1) * step) - x, NSHeight(self.bounds));
+}
+- (void)drawRect:(NSRect)dirty {
+    NSColor *track = darkUI ? [NSColor colorWithWhite:1 alpha:0.085] :
+        [NSColor colorWithSRGBRed:219./255 green:219./255 blue:222./255 alpha:1];
+    [track setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:16 yRadius:16] fill];
+    NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
+    style.lineBreakMode = NSLineBreakByTruncatingTail;
+    NSDictionary *attrs = @{NSFontAttributeName:[NSFont systemFontOfSize:13],
+        NSForegroundColorAttributeName:NSColor.labelColor, NSParagraphStyleAttributeName:style};
+    for (NSInteger i = 0; i < self.segmentCount; i++) {
+        NSRect rect = [self tabRect:i];
+        BOOL active = self.selectedSegment == i;
+        BOOL hovered = !closers[self.items[i][0]].hidden;
+        NSBezierPath *pill = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(rect, 2, 2)
+                                                            xRadius:14 yRadius:14];
+        if (active) {
+            [NSGraphicsContext saveGraphicsState];
+            NSShadow *shadow = [NSShadow new];
+            shadow.shadowBlurRadius = 2;
+            shadow.shadowOffset = NSMakeSize(0, -0.5);
+            shadow.shadowColor = [NSColor colorWithWhite:0 alpha:0.25];
+            [shadow set];
+            NSColor *face = darkUI ? [NSColor colorWithWhite:0.33 alpha:1] :
+                [NSColor colorWithSRGBRed:245./255 green:246./255 blue:249./255 alpha:1];
+            [face setFill];
+            [pill fill];
+            [NSGraphicsContext restoreGraphicsState];
+            [[NSColor colorWithWhite:1 alpha:darkUI ? 0.13 : 0.85] setStroke];
+            [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(rect, 2.5, 2.5)
+                                             xRadius:13.5 yRadius:13.5] stroke];
+        } else if (hovered) {
+            [[NSColor colorWithWhite:1 alpha:darkUI ? 0.08 : 0.33] setFill];
+            [pill fill];
+        }
+        if (i && !active && self.selectedSegment != i - 1) {
+            [[NSColor colorWithWhite:darkUI ? 1 : 0 alpha:darkUI ? 0.12 : 0.05] setFill];
+            NSRectFill(NSMakeRect(NSMinX(rect), 8, 1, 16));
+        }
+        NSString *title = [self labelForSegment:i];
+        NSSize size = [title sizeWithAttributes:attrs];
+        CGFloat width = MIN(ceil(size.width), NSWidth(rect) - 48);
+        CGFloat x = round(NSMidX(rect) - (width + 20) / 2);
+        // Long titles make room for the hover control without moving the text.
+        if (!hovered || x >= NSMinX(rect) + 26) {
+            [[self imageForSegment:i] drawInRect:NSMakeRect(x, 8, 16, 16) fromRect:NSZeroRect
+                operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
+        }
+        [title drawInRect:NSMakeRect(x + 20, round((32 - size.height) / 2), width, ceil(size.height))
+            withAttributes:attrs];
+    }
+}
 - (void)selectTab:(id)sender {
     NSInteger i = self.selectedSegment;
     if (i >= 0 && (NSUInteger)i < self.items.count)
@@ -265,8 +310,7 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
         tabStrip.segmentDistribution = NSSegmentDistributionFillEqually;
         tabStrip.controlSize = NSControlSizeLarge;
         tabStrip.autoresizingMask = view.isFlipped ? NSViewMaxYMargin : NSViewMinYMargin;
-        tabStrip.segmentStyle = NSSegmentStyleTexturedRounded;
-        tabStrip.selectedSegmentBezelColor = NSColor.controlColor;
+        tabStrip.segmentStyle = NSSegmentStyleSeparated;
         privateLabel = [NSTextField labelWithString:@"Private"];
         privateLabel.textColor = NSColor.systemPurpleColor;
         privateLabel.font = [NSFont systemFontOfSize:12 weight:NSFontWeightSemibold];
@@ -439,14 +483,13 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
     CGFloat y = parent.isFlipped ? top : NSHeight(parent.bounds) - top - height;
     tabRow.frame = NSMakeRect(0, y, w, height);
     if (tabStrip.superview != tabRow) [tabRow addSubview:tabStrip];
-    CGFloat width = w - 12;
-    tabStrip.frame = NSMakeRect(6, (height - 32) / 2, width, 32);
-    CGFloat segment = width / tabs.count;
+    tabStrip.frame = NSMakeRect(0, height - 32, w, 32);
+    tabStrip.needsDisplay = YES;
     tabStrip.items = tabs;
     tabStrip.segmentCount = tabs.count;
     for (NSUInteger i = 0; i < tabs.count; i++) {
         NSArray *tab = tabs[i];
-        placeClose(tabRow, NSMakeRect(6 + i * segment, NSMinY(tabStrip.frame), segment, 32), tab);
+        placeClose(tabRow, NSOffsetRect([tabStrip tabRect:i], 0, NSMinY(tabStrip.frame)), tab);
         NSImage *icon = nil;
         if (tab[4] != NSNull.null) {
             for (PlyTile *tile in canvas.subviews)
@@ -458,9 +501,8 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
         if (!icon) icon = [NSImage imageWithSystemSymbolName:tab[3] accessibilityDescription:nil];
         [tabStrip setImage:icon forSegment:i];
         [tabStrip setImageScaling:NSImageScaleProportionallyDown forSegment:i];
-        [tabStrip setLabel:tabTitle(tab[1], segment - 82, tabStrip.font) forSegment:i];
+        [tabStrip setLabel:tab[1] forSegment:i];
         [tabStrip setToolTip:tab[1] forSegment:i];
-        [tabStrip setWidth:floor(width / tabs.count) - 5 forSegment:i];
         if ([tab[2] boolValue])
             tabStrip.selectedSegment = i;
     }

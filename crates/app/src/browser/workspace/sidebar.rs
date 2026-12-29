@@ -731,7 +731,7 @@ mod tests {
         ws.active = 3;
         ws.panes.insert(12, Pane::browser(Navigation::default()));
         ws.tab_mut().insert(12, Right);
-        assert_eq!(ws.chrome_height(), 92.);
+        assert_eq!(ws.chrome_height(), 88.);
         assert_eq!(ws.sidebar_width(1180.), 0.);
         assert_eq!(ws.members(), [0, 1, 2, 3]);
         assert!(ws.picker_items().iter().all(|s| !s.contains("Group")));

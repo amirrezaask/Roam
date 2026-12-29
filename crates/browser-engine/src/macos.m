@@ -1375,7 +1375,7 @@ void ply_monitor(void) {
       if (event.type == NSEventTypeLeftMouseDown && !(mods & NSEventModifierFlagControl) &&
           (!address || address.anchored) && event.window == view.window) {
           PlyTabClose *button = closeAtPoint(event.locationInWindow);
-          if (button && !button.selectedTab) {
+          if (button && (button.horizontal || !button.selectedTab)) {
               // NSWindow may have cached the row before the tracking-area enter.
               // Capture by identity so dragging out or removing the tab cancels.
               pressedClose = button;
@@ -1653,8 +1653,8 @@ bool ply_check_address(void) {
         NSDictionary *model = [NSJSONSerialization JSONObjectWithData:lastToolbar options:0 error:nil];
         NSRect row = [tabStrip convertRect:tabStrip.bounds toView:shell];
         CGFloat top = shell.isFlipped ? NSMinY(row) : NSHeight(shell.bounds) - NSMaxY(row);
-        if (top < 52 || top + NSHeight(row) > 92 || NSMinX(row) > 10 ||
-            NSWidth(row) < [model[@"width"] doubleValue] - 20) return false;
+        if (top != 52 || NSHeight(row) != 32 || NSMinX(row) != 0 ||
+            NSWidth(row) != [model[@"width"] doubleValue]) return false;
     }
     for (NSButton *button in tools.allValues) {
         if (button.hiddenOrHasHiddenAncestor) continue;
@@ -1737,7 +1737,8 @@ bool ply_check_tab_close(void) {
     for (PlyTabClose *button in closers.allValues) {
         selected += button.selectedTab;
         [button setRowHovered:NO];
-        if (button.hidden == button.selectedTab) return false;
+        if (button.hidden != (button.horizontal || !button.selectedTab)) return false;
+        if (button.horizontal && NSMinX(button.frame) != NSMinX(button.row.rect) + 4) return false;
         NSPoint windowPoint = [button convertPoint:NSMakePoint(11, 11) toView:nil];
         if (closeAtPoint(windowPoint) != button) return false;
         NSView *shell = root();

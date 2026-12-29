@@ -21,7 +21,7 @@ fn address_label(value: &str) -> String {
 
 impl Workspace {
     pub(in crate::browser) fn chrome_height(&self) -> f32 {
-        BAR + if self.horizontal() { 40. } else { 0. }
+        BAR + if self.horizontal() { 36. } else { 0. }
     }
     pub(in crate::browser) fn horizontal(&self) -> bool {
         self.prefs.look.tabs == "Horizontal"
@@ -133,9 +133,7 @@ impl Window {
                 .iter()
                 .position(|&i| ws.tabs[i].key == active.key)
                 .unwrap_or_default();
-            let count = members
-                .len()
-                .min(((w - 12.) / 116.).floor().max(1.) as usize);
+            let count = members.len().min((w / 116.).floor().max(1.) as usize);
             let start = index.saturating_sub(count / 2).min(members.len() - count);
             for &i in members.iter().skip(start).take(count) {
                 let t = &ws.tabs[i];
