@@ -575,6 +575,30 @@ static BOOL plyPickerRender(PlyAgentComposer *c, NSString *name) {
     return [[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES];
 }
 
+static BOOL plyClickPickerButton(NSButton *button, CGFloat y) {
+    NSWindow *window=button.window;
+    NSView *root=window.contentView;
+    NSPoint location=[button convertPoint:NSMakePoint(NSMidX(button.bounds),y) toView:nil];
+    if ([root hitTest:[root.superview convertPoint:location fromView:nil]]!=button) return NO;
+    NSEvent *(^click)(NSEventType)=^(NSEventType type) {
+        return [NSEvent mouseEventWithType:type location:location modifierFlags:0
+            timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber context:nil
+            eventNumber:0 clickCount:1 pressure:type==NSEventTypeLeftMouseDown ? 1 : 0];
+    };
+    NSEvent *down=click(NSEventTypeLeftMouseDown);
+    // AppKit may consume the up in a nested tracking loop or in the next
+    // dispatch. Posted events can be copied, so match the window and point.
+    [NSApp postEvent:click(NSEventTypeLeftMouseUp) atStart:YES];
+    [NSApp sendEvent:down];
+    NSEvent *up=[NSApp nextEventMatchingMask:NSEventMaskLeftMouseUp untilDate:NSDate.distantPast
+        inMode:NSDefaultRunLoopMode dequeue:NO];
+    if (up.window==window && NSEqualPoints(up.locationInWindow,location)) {
+        [NSApp sendEvent:[NSApp nextEventMatchingMask:NSEventMaskLeftMouseUp untilDate:NSDate.distantPast
+                          inMode:NSDefaultRunLoopMode dequeue:YES]];
+    }
+    return !button.highlighted;
+}
+
 static BOOL plyCheckModelPicker(PlyAgentComposer *c) {
     NSDictionary *saved=c.state.copy;
     NSMutableDictionary *sample=saved.mutableCopy;
@@ -592,7 +616,6 @@ static BOOL plyCheckModelPicker(PlyAgentComposer *c) {
     sample[@"effort"]=@"low";
     [c apply:sample];
     NSWindow *panel=c.effortPopover;
-    NSView *root=panel.contentView;
     NSScrollerStyle originalStyle=c.modelListScroll.scrollerStyle;
     NSAppearance *originalAppearance=panel.appearance;
     void (^submit)(NSDictionary *)=c.submit;
@@ -608,18 +631,19 @@ static BOOL plyCheckModelPicker(PlyAgentComposer *c) {
             ok &= plyCheckButtonFeedback(button);
         if (!c.speedToggle.enabled || ![c.chooseModel.accessibilityLabel containsString:@"Light"] ||
             ![c.chooseModel.accessibilityLabel containsString:c.chooseModel.title]) ok=NO;
-        NSPoint point=[c.chooseModel convertPoint:NSMakePoint(NSMidX(c.chooseModel.bounds),y.doubleValue) toView:root.superview];
-        if ([root hitTest:point]!=c.chooseModel) { ok=NO; break; }
         c.chooseModel.hovered=YES;
         ok &= plyPickerRender(c,@"effort-hover");
         [c.chooseModel highlight:YES];
         ok &= plyPickerRender(c,@"effort-pressed");
         [c.chooseModel highlight:NO];
         c.chooseModel.hovered=NO;
-        [c.chooseModel performClick:nil];
         PlyModelList *list=c.modelList;
-        if (c.modelContent.hidden || list.subviews.count!=models.count ||
-            panel.firstResponder!=list.subviews.firstObject) { ok=NO; break; }
+        if (!plyClickPickerButton(c.chooseModel,y.doubleValue) || c.modelContent.hidden ||
+            list.subviews.count!=models.count || panel.firstResponder!=list.subviews.firstObject) {
+            fprintf(stderr,"M11 model picker did not open at y=%.0f\n",y.doubleValue);
+            ok=NO;
+            break;
+        }
         NSClipView *clip=c.modelListScroll.contentView;
         ok &= plyPickerRender(c,@"models-selected");
         NSScroller *scroller=c.modelListScroll.verticalScroller;
@@ -663,7 +687,13 @@ static BOOL plyCheckModelPicker(PlyAgentComposer *c) {
         } else {
             [list pointAtWindowPosition:NSMakePoint(-1,-1)];
             if (list.activeRow) ok=NO;
-            [c.modelBack performClick:nil];
+            if (!plyClickPickerButton(c.modelBack,16) || !c.modelContent.hidden) { ok=NO; break; }
+            // The space between the two labels belongs to the same button.
+            if (!plyClickPickerButton(c.chooseModel,28) || c.modelContent.hidden ||
+                !plyClickPickerButton((NSButton *)list.subviews[4],17) ||
+                ![selection[@"model"] isEqual:models[4][@"id"]]) ok=NO;
+            selection=nil;
+            [c apply:sample];
         }
         if (!c.modelContent.hidden || c.effortContent.hidden) ok=NO;
     }
@@ -783,7 +813,8 @@ bool ply_agent_probe(int pane,int code) {
         [c adjustEffort:c.persistentButton];
         if(![c.chooseModel.effort isEqual:@"Persistent"]) return false;
         [c adjustEffort:c.resetEffort];
-        if(![c.chooseModel.effort isEqual:@"Medium"]) return false;
+        if(![c.chooseModel.effort isEqual:@"Medium"] || c.resetEffort.enabled ||
+           !plyCheckButtonFeedback(c.resetEffort)) return false;
         // Exercise the real popover hit target and verify preview vs commit.
         PlyEffortSlider *slider=c.effortSlider;
         NSWindow *window=slider.window;
