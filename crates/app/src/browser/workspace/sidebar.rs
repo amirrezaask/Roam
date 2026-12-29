@@ -760,6 +760,20 @@ mod tests {
         assert_eq!(ws.tabs[ws.active].group, Some(10));
     }
     #[test]
+    fn single_browser_keeps_its_viewport_when_other_tabs_open() {
+        let mut ws = workspace();
+        let area = ws.area.get();
+        let layout = ws.page_layout(area);
+        assert_eq!(layout.len(), 1);
+        assert!(!ws.has_headers(layout.len()));
+        let r = layout[0].1;
+        assert_eq!((r.x, r.y, r.w, r.h), (area.x, area.y, area.w, area.h));
+        ws.transfer(2);
+        assert_eq!(ws.id(), 0);
+        assert!(ws.has_headers(ws.page_layout(area).len()));
+        assert_eq!(ws.tab().ids().collect::<Vec<_>>(), [2, 0]);
+    }
+    #[test]
     fn sidebar_hits_follow_density_and_scroll() {
         let mut ws = workspace();
         for density in ["Compact", "Regular", "Relaxed"] {

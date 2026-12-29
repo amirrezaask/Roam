@@ -122,6 +122,22 @@ impl Workspace {
     fn tab(&self) -> &Canvas {
         &self.tabs[self.active]
     }
+    // A standalone page always owns the full content area, independent of
+    // sibling tabs. Use the same geometry for pointer dispatch and presentation.
+    fn page_layout(&self, area: Rect) -> Vec<(Id, Rect)> {
+        if self.tab().ids().nth(1).is_none() && self.panes[&self.id()].kind() == PaneKind::Browser {
+            vec![(self.id(), area)]
+        } else {
+            self.tab().layout(area, self.gap)
+        }
+    }
+    fn has_headers(&self, count: usize) -> bool {
+        count > 1
+            || (self.panes[&self.id()].kind() != PaneKind::Browser
+                && !self.horizontal()
+                && self.tabs.len() > 1
+                && !self.tab().zoom)
+    }
     fn tab_mut(&mut self) -> &mut Canvas {
         &mut self.tabs[self.active]
     }
@@ -434,7 +450,7 @@ impl Window {
                         self.ws.side.hover() && !self.ws.horizontal(),
                         self.duration(),
                     );
-                    self.arrange_native_tiles(&self.ws.tab().layout(area, self.ws.gap));
+                    self.arrange_native_tiles(&self.ws.page_layout(area));
                     self.toolbar(area.w + rail);
                 }
             }
@@ -605,7 +621,7 @@ impl Window {
         if matches!(code, 83 | 84) && self.ws.drag.is_none() {
             return false;
         }
-        let rects = self.ws.tab().layout(a, g);
+        let rects = self.ws.page_layout(a);
         let hit = rects.iter().copied().find(|(_, r)| r.contains(x, y));
         let id = self.ws.id();
         match code {
@@ -616,13 +632,7 @@ impl Window {
                     self.ws.tab_mut().focus(to);
                     self.ws.tab_mut().overview = false;
                     self.select(tx);
-                    if !grid
-                        && (rects.len() > 1
-                            || (!self.ws.horizontal()
-                                && self.ws.tabs.len() > 1
-                                && !self.ws.tab().zoom))
-                        && fits_header(r)
-                        && y < r.y + 31.
+                    if !grid && self.ws.has_headers(rects.len()) && fits_header(r) && y < r.y + 31.
                     {
                         let right = r.x + r.w - x;
                         if right < 30. {
@@ -758,7 +768,7 @@ impl Window {
         if !ws.horizontal() {
             root = ws.sidebar(root, w, h, d);
         }
-        let rects = tab.layout(area, ws.gap);
+        let rects = ws.page_layout(area);
         if let Some(Drag::Divider(to, vertical, _, _)) = ws.drag
             && let Some((_, r)) = rects.iter().find(|(i, _)| *i == to)
         {
@@ -804,7 +814,7 @@ impl Window {
     fn arrange_native_tiles(&self, rects: &[(Id, Rect)]) {
         let ws = &self.ws;
         let tab = ws.tab();
-        let header = rects.len() > 1 || (!ws.horizontal() && ws.tabs.len() > 1 && !tab.zoom);
+        let header = ws.has_headers(rects.len());
         for (&id, pane) in &ws.panes {
             let pos = rects.iter().find(|(i, _)| *i == id);
             let mut r = pos.map(|p| p.1).unwrap_or_default();
@@ -847,9 +857,7 @@ impl Window {
         }
     }
     pub(super) fn single(&self) -> bool {
-        self.ws.tab().zoom
-            || ((self.ws.horizontal() || self.ws.tabs.len() == 1)
-                && self.ws.tab().ids().nth(1).is_none())
+        self.ws.tab().zoom || self.ws.tab().ids().nth(1).is_none()
     }
 }
 

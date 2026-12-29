@@ -172,6 +172,7 @@ static void drawHover(NSPoint center, CGFloat diameter, BOOL pressed) {
 // The wrapper can change windows without removing CEF's own view from its parent.
 // Removing the CEF view itself would initiate browser shutdown.
 @interface PlyTile : NSView <NSWindowDelegate>
+@property NSUInteger hideEpoch;
 @property NSString *domain;
 @property NSImage *icon;
 @property BOOL selected, blank, grid, header;
@@ -554,14 +555,15 @@ void ply_layout(void *handle, const float *r, int flags, int radius, int hint) {
             [tile.layer removeAnimationForKey:@"ply.lift"];
             tile.layer.zPosition = 1;
             fade(tile, 0, duration * 0.52);
-            // Do not hide a tile that was brought back during the fade.
+            // Ignore stale completions if the user switches away, back and away again.
+            NSUInteger epoch = ++tile.hideEpoch;
             __weak PlyTile *weakTile = tile;
             if (duration && tile.placed) {
                 dispatch_after(
                     dispatch_time(DISPATCH_TIME_NOW, (int64_t)(duration * 0.55 * NSEC_PER_SEC)),
                     dispatch_get_main_queue(), ^{
                       PlyTile *view = weakTile;
-                      if (view.concealed)
+                      if (view.concealed && view.hideEpoch == epoch)
                           view.hidden = YES;
                     });
             } else
@@ -573,6 +575,7 @@ void ply_layout(void *handle, const float *r, int flags, int radius, int hint) {
     if (arriving && [child isKindOfClass:PlyTerminal.class]) ghostty_surface_set_occlusion(((PlyTerminal *)child).surface,true);
     tile.placed = YES;
     tile.concealed = NO;
+    BOOL wasHidden = tile.hidden;
     tile.hidden = NO;
     BOOL selected = flags & 2, blank = flags & 4, grid = flags & 8, header = flags & 16;
     CGFloat w = round(r[0] + r[2]) - round(r[0]), h = round(r[1] + r[3]) - round(r[1]);
@@ -604,17 +607,23 @@ void ply_layout(void *handle, const float *r, int flags, int radius, int hint) {
         if (changed || !tile.dragging)
             [layer removeAnimationForKey:@"ply.transform"];
     } else if (arriving) {
-        CGRect dest = layer.frame;
-        moveFrom(layer, CGRectInset(dest, dest.size.width * 0.035, dest.size.height * 0.035),
-                 duration);
+        // Tab switches keep text at native scale. Reserve zoom for split layout changes.
+        if (header) {
+            CGRect dest = layer.frame;
+            moveFrom(layer, CGRectInset(dest, dest.size.width * 0.035, dest.size.height * 0.035),
+                     duration);
+        } else {
+            [layer removeAnimationForKey:@"ply.transform"];
+        }
     } else if (changed || canvasShift || released) {
         moveFrom(layer, old, duration);
     }
     if (arriving || dragging != tile.dragging || selected != tile.selected) {
         CGFloat alpha = dragging ? 0.63 : selected ? 1 : 0.90;
         if (arriving) {
+            CGFloat from = wasHidden ? 0 : layer.presentationLayer.opacity;
             tile.alphaValue = alpha;
-            animate(layer, @"opacity", @0, @(alpha), duration * 0.7);
+            animate(layer, @"opacity", @(from), @(alpha), duration * (header ? 0.7 : 0.38));
         } else
             fade(tile, alpha, duration * 0.62);
         layer.zPosition = dragging ? 25 : selected ? 12 : 10;

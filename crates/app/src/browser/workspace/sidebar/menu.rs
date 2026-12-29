@@ -56,6 +56,10 @@ impl Window {
                             .iter()
                             .map(|g| format!("Move to {}", g.name)),
                     );
+                } else if k != self.ws.tabs[self.ws.active].key
+                    && self.focused_kind() == PaneKind::Browser
+                {
+                    v.push("Move Current Page Here as Split".into());
                 }
                 v
             }
@@ -120,7 +124,18 @@ impl Window {
         if !TAB_GROUPS {
             match row {
                 Row::Add | Row::Group(_) => return,
-                Row::Tab(_) if i >= 4 => return,
+                Row::Tab(k) if i >= 4 => {
+                    if i == 4
+                        && self.focused_kind() == PaneKind::Browser
+                        && let Some(target) = self.ws.index(k)
+                    {
+                        self.ws.transfer(target);
+                        self.ws.reveal();
+                        self.select(tx);
+                        self.ws.persist();
+                    }
+                    return;
+                }
                 // Options skips New Group and the saved-group section.
                 Row::Options if i >= 7 => {
                     if let Some(&(_, action)) = LIBRARY_ACTIONS.get(i - 7) {
