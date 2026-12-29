@@ -34,20 +34,7 @@ if [[ "$identity" != - ]]; then
     flags+=(--timestamp --options runtime)
     suffix=
 fi
-fw="$contents/Frameworks/Chromium Embedded Framework.framework"
-for library in "$fw"/Libraries/*.dylib; do
-    codesign "${flags[@]}" "$library"
-done
-codesign "${flags[@]}" "$fw"
-for helper in "$contents"/Frameworks/*.app; do
-    if [[ "$helper" == *" (Renderer).app" ]]; then
-        codesign "${flags[@]}" --entitlements scripts/renderer.plist "$helper"
-    else
-        codesign "${flags[@]}" "$helper"
-    fi
-done
-codesign "${flags[@]}" "$app"
-codesign --verify --deep --strict --verbose=2 "$app"
+scripts/sign-app "$app" "${flags[@]}"
 if [[ "${1:-}" == --app-only ]]; then
     check_release_closed
     dest="$CARGO_TARGET_DIR/dist/Ply.app"

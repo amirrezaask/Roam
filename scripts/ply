@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the local, unsigned development bundle. No installation or profile reuse.
+# Build the local, ad hoc signed development bundle.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
@@ -61,6 +61,9 @@ fi
 for role in '' GPU Renderer Plugin Alerts; do
     bundle "$fw" "Ply Helper${role:+ ($role)}" ply-helper ".helper${role:+.$role}" true
 done
-if [[ "$profile" == debug && "${1:-}" != "--build-only" ]]; then
+if [[ "$profile" == debug ]]; then
+    # The linker signature covers only the executable. Keychain checks the bundle.
+    scripts/sign-app "$bin/Ply.app" --force --sign -
+    if [[ "${1:-}" == "--build-only" ]]; then exit 0; fi
     exec "$bin/Ply.app/Contents/MacOS/Ply" "$@"
 fi

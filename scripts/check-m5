@@ -25,6 +25,7 @@ def snapshot():
 
 subprocess.run(["scripts/ply", "--build-only"], check=True)
 exe = Path(os.getenv("CARGO_TARGET_DIR", "target")) / "debug/Ply.app/Contents/MacOS/Ply"
+subprocess.run(["codesign", "--verify", "--deep", "--strict", exe.parents[2]], check=True)
 with tempfile.TemporaryDirectory() as temp, HTTPServer(("127.0.0.1", 0), Site) as server:
     root = Path(temp)
     threading.Thread(target=server.serve_forever, daemon=True).start()

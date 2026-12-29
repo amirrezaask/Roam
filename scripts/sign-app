@@ -1,0 +1,21 @@
+#!/bin/bash
+# Sign nested code before sealing the outer bundle.
+set -euo pipefail
+app="$1"
+shift
+contents="$app/Contents"
+flags=("$@")
+fw="$contents/Frameworks/Chromium Embedded Framework.framework"
+for library in "$fw"/Libraries/*.dylib; do
+    codesign "${flags[@]}" "$library"
+done
+codesign "${flags[@]}" "$fw"
+for helper in "$contents"/Frameworks/*.app; do
+    if [[ "$helper" == *" (Renderer).app" ]]; then
+        codesign "${flags[@]}" --entitlements scripts/renderer.plist "$helper"
+    else
+        codesign "${flags[@]}" "$helper"
+    fi
+done
+codesign "${flags[@]}" "$app"
+codesign --verify --deep --strict --verbose=2 "$app"
