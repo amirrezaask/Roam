@@ -1477,6 +1477,26 @@ static BOOL checkHover(PlyHover *hover) {
     return ![[idle colorAtX:x y:y] isEqual:[over colorAtX:x y:y]] &&
             [[idle colorAtX:1 y:1] isEqual:[over colorAtX:1 y:1]];
 }
+bool ply_check_address(void) {
+    NSView *shell = root();
+    [shell layoutSubtreeIfNeeded];
+    [address layoutSubtreeIfNeeded];
+    if (!address.anchored || location.hidden || !address.field.currentEditor ||
+        address.window.firstResponder != address.field.currentEditor) return false;
+    NSRect target = [address convertRect:location.bounds fromView:location];
+    NSRect field = address.field.frame;
+    if (NSWidth(field) < 90 || !NSContainsRect(target, field) ||
+        NSMinY(field) < 0 || NSMaxY(field) > 52) return false;
+    for (NSButton *button in tools.allValues) {
+        if (button.hiddenOrHasHiddenAncestor) continue;
+        NSRect rect = [address convertRect:button.bounds fromView:button];
+        if (NSIntersectsRect(rect, field)) return false;
+    }
+    NSPoint middle = NSMakePoint(NSMidX(field), NSMidY(field));
+    NSView *hit = [shell hitTest:[address convertPoint:middle toView:shell.superview]];
+    return hit == address.field || [hit isDescendantOf:address.field] || hit == address.field.currentEditor;
+}
+
 bool ply_check_tab_close(void) {
     [root() layoutSubtreeIfNeeded];
     if (closers.count != 2) return false;

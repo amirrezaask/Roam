@@ -191,19 +191,6 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         && error.is_none();
 
     let mut root = el().w_full().h_full().fill(t.bg);
-    if s.nav.loading {
-        let progress = f32::from(s.nav.progress) / 100.;
-        root = root.child(
-            el().key("page-progress")
-                .absolute(0., BAR - 2.)
-                .size(w * progress, 2.)
-                .radius(1.)
-                .fill(s.ws.prefs.accent())
-                .frame_motion(ease(d * 0.7))
-                .transition(rune::Transition::opacity())
-                .transition_motion(ease(d * 0.35), ease(d * 0.65)),
-        );
-    }
     if let Some(reason) = error {
         root = root.child(
             text(reason)

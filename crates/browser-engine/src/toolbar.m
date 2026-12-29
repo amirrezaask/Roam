@@ -185,6 +185,42 @@ static void tool(NSView *view, NSInteger code, NSString *symbol, NSString *title
     button.enabled = enabled;
     button.hidden = NO;
 }
+// Keep progress attached to the focused location rather than spanning unrelated panes.
+static void updateProgress(NSView *context, NSDictionary *model) {
+    static CALayer *line;
+    static NSInteger pane = -1;
+    BOOL loading = [model[@"browser"] boolValue] && [model[@"loading"] boolValue];
+    if (!loading && !line) return;
+    if (!line) {
+        line = [CALayer layer];
+        line.cornerRadius = 1;
+        line.anchorPoint = CGPointMake(0, 0.5);
+        context.wantsLayer = YES;
+        [context.layer addSublayer:line];
+    }
+    NSInteger next = [model[@"paneID"] integerValue];
+    CGFloat available = MAX(0, NSWidth(context.bounds) - 32);
+    CGFloat fraction = MAX(0.04, MIN(1, [model[@"progress"] doubleValue] / 100));
+    BOOL reset = next != pane || line.opacity == 0;
+    CALayer *presentation = line.presentationLayer ?: line;
+    CGFloat old = reset ? 0 : presentation.bounds.size.width;
+    CGFloat width = loading ? available * fraction : available;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    line.backgroundColor = (accent ?: NSColor.controlAccentColor).CGColor;
+    line.position = CGPointMake(16, context.isFlipped ? 34 : 2);
+    line.bounds = CGRectMake(0, 0, width, 2);
+    line.opacity = loading ? 1 : 0;
+    [CATransaction commit];
+    if (loading || !reset)
+        animate(line, @"bounds.size.width", @(old), @(width), duration * 0.48);
+    if (!loading && !reset)
+        animate(line, @"opacity", @1, @0, duration * 0.75);
+    else if (loading || next != pane || !duration)
+        [line removeAnimationForKey:@"ply.opacity"];
+    pane = next;
+}
+
 void ply_toolbar(const unsigned char *bytes, size_t n) {
     NSData *data = [NSData dataWithBytesNoCopy:(void *)bytes length:n freeWhenDone:NO];
     if (snapshot == lastSnapshot && [lastToolbar isEqualToData:data])
@@ -301,6 +337,7 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
         }
     }
     NSView *context = capsule(1, start, contextWidth);
+    updateProgress(context, m);
     location.hidden = !browser;
     if (agent) {
         tool(context,134,@"square.and.pencil",@"New Conversation",2,YES);

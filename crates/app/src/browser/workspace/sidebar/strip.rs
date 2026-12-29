@@ -181,7 +181,7 @@ impl Window {
             "terminal":self.focused_kind()==PaneKind::Terminal,"directory":self.engine.terminal_value(self.ws.id(),3),"shell":self.engine.terminal_value(self.ws.id(),8),
             "metal":self.focused_kind()==PaneKind::Metal,"browser":self.focused_kind()==PaneKind::Browser,"zoom":self.zoomed(),
             "address":address_label(&self.nav.url),"sidebar":ws.sidebar_width(w),"rightSidebar":ws.side.right(),
-            "back":self.nav.back,"forward":self.nav.forward,"loading":self.nav.loading,
+            "back":self.nav.back,"forward":self.nav.forward,"loading":self.nav.loading,"progress":self.nav.progress,
         });
         self.engine.toolbar(&model.to_string());
     }

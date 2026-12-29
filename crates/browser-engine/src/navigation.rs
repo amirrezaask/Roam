@@ -109,6 +109,7 @@ unsafe extern "C" {
     fn ply_link_modifier() -> i32;
     fn ply_check_close();
     fn ply_check_tab_close() -> bool;
+    fn ply_check_address() -> bool;
     fn ply_agent_command(id: i32, code: i32);
     fn ply_check_restore() -> bool;
     fn ply_check_hover() -> bool;
@@ -506,6 +507,13 @@ impl Engine {
         if let Some(i) = self.pages.iter().position(|p| p.id == id) {
             self.click(i, x, y);
         }
+    }
+    pub fn check_address(&self) {
+        // SAFETY: the isolated browser fixture owns the live AppKit window on the main thread.
+        assert!(
+            unsafe { ply_check_address() },
+            "address field placement or focus failed"
+        );
     }
     pub fn check_tab_close(&self) {
         // SAFETY: the isolated M3 fixture owns the live AppKit controls on the main thread.

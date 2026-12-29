@@ -38,15 +38,26 @@ impl Window {
         assert_eq!(self.ws.tabs.len(), 2);
         for layout in ["Horizontal", "Vertical"] {
             self.ws.prefs.look.tabs = layout.into();
-            self.toolbar(1050.);
+            self.perform(Action::Address, tx);
+            let draft = self.engine.address_text().unwrap();
+            for w in [540., 610., 779., 780., 899., 900., 1050.] {
+                self.toolbar(w);
+                self.engine.check_address();
+                assert_eq!(self.engine.address_text().unwrap(), draft);
+            }
+            self.perform(Action::Page, tx);
             self.engine.check_tab_close();
         }
         let background = self.ws.tabs[self.ws.active].key;
         self.activate(1 - self.ws.active, tx);
         let focus = self.ws.id();
+        self.perform(Action::Address, tx);
+        let draft = self.engine.address_text().unwrap();
         self.side_input(98, background as f32, 0., tx);
         assert_eq!(self.ws.id(), focus);
         assert_eq!(self.ws.tabs.len(), 1);
+        assert_eq!(self.engine.address_text().unwrap(), draft);
+        self.perform(Action::Page, tx);
         self.side_input(98, background as f32, 0., tx);
         assert_eq!(self.ws.id(), focus);
         self.command(17, tx);
