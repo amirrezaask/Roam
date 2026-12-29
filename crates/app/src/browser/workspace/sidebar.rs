@@ -786,6 +786,38 @@ mod tests {
         assert_eq!(ws.tab().ids().collect::<Vec<_>>(), [2, 0]);
     }
     #[test]
+    fn tab_icons_follow_content_even_for_favorites_and_blank_splits() {
+        let mut ws = workspace();
+        ws.tabs[0].favorite = true;
+        ws.tabs[0].pinned = true;
+        ws.panes.insert(
+            0,
+            Pane::browser(Navigation {
+                url: "https://example.test/".into(),
+                ..Default::default()
+            }),
+        );
+        assert_eq!(ws.tab_icon(&ws.tabs[0]).symbol, "star");
+        ws.side.icons.insert(0, rune::Pixels::new());
+        ws.panes.insert(12, Pane::browser(Navigation::default()));
+        ws.tab_mut().insert(12, Right);
+        assert_eq!(ws.tab_icon(&ws.tabs[0]).favicon, Some(0));
+        ws.panes.insert(12, Pane::Terminal("Shell".into()));
+        let terminal = ws.tab_icon(&ws.tabs[0]);
+        assert_eq!(terminal.symbol, "terminal");
+        assert_eq!(terminal.favicon, None);
+        ws.panes.insert(
+            12,
+            Pane::Agent {
+                title: "Agent".into(),
+                state: String::new(),
+            },
+        );
+        let agent = ws.tab_icon(&ws.tabs[0]);
+        assert_eq!(agent.symbol, "sparkles");
+        assert_eq!(agent.favicon, None);
+    }
+    #[test]
     fn blank_split_keeps_the_other_page_title_until_it_navigates() {
         let mut ws = workspace();
         let page = |title: &str| {

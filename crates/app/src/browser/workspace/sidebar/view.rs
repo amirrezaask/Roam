@@ -11,13 +11,48 @@ glyph!(
     PAGE,
     "M4 3H16Q18 3 18 5V15Q18 17 16 17H4Q2 17 2 15V5Q2 3 4 3M2 7H18"
 );
+glyph!(
+    TERMINAL,
+    "M4 3H16Q18 3 18 5V15Q18 17 16 17H4Q2 17 2 15V5Q2 3 4 3M5.5 7L8.5 10L5.5 13M10.5 13H14.5"
+);
+glyph!(
+    AGENT,
+    "M8 4Q8.8 10.2 14 11Q8.8 11.8 8 18Q7.2 11.8 2 11Q7.2 10.2 8 4ZM15 1.5Q15.5 4.5 18.5 5Q15.5 5.5 15 8.5Q14.5 5.5 11.5 5Q14.5 4.5 15 1.5Z"
+);
 glyph!(ADD, "M3 10H17M10 3V17");
 glyph!(EXPAND, "M5 8L10 13L15 8");
 glyph!(PIN, "M7 3H13L12 8L16 12H4L8 8ZM10 12V18");
 glyph!(HEART, "M10 17L3 10C-1 4 6 0 10 6C14 0 21 4 17 10Z");
 pub(super) const ICONS: [&rune::Icon; 4] = [&FOLDER, &STAR, &HEART, &TOOLS];
 
+// Both layouts take their icon from the same pane that supplies the tab title.
+pub(super) struct TabIcon {
+    pub(super) favicon: Option<Id>,
+    pub(super) symbol: &'static str,
+    glyph: &'static rune::Icon,
+}
+
 impl Workspace {
+    pub(super) fn tab_icon(&self, tab: &Tab) -> TabIcon {
+        let id = self.tab_label_pane(tab);
+        let kind = self.panes[&id].kind();
+        let (symbol, glyph) = match kind {
+            PaneKind::Terminal => ("terminal", &TERMINAL),
+            PaneKind::Agent => ("sparkles", &AGENT),
+            PaneKind::Inspector => ("chevron.left.forwardslash.chevron.right", &TOOLS),
+            _ if tab.favorite => ("star", &STAR),
+            _ if tab.pinned => ("pin.fill", &PIN),
+            _ => ("globe", &PAGE),
+        };
+        let favicon =
+            (kind == PaneKind::Browser && self.side.icons.contains_key(&id)).then_some(id);
+        TabIcon {
+            favicon,
+            symbol,
+            glyph,
+        }
+    }
+
     pub(in crate::browser::workspace) fn sidebar(
         &self,
         mut root: El,
@@ -119,10 +154,8 @@ impl Workspace {
                 Row::Tab(k) => {
                     let t = &self.tabs[self.index(k).unwrap()];
                     active_row = active.key == k;
-                    let pane = self.tab_label_pane(t);
-                    if !t.pinned {
-                        pixels = self.side.icons.get(&pane);
-                    }
+                    let icon = self.tab_icon(t);
+                    pixels = icon.favicon.and_then(|id| self.side.icons.get(&id));
                     if let Some(g) = t.visible_group().and_then(|id| self.group(id)) {
                         indent = 30.;
                         color = tok::accent(g.color % 6, self.prefs.dark).alpha(0.82);
@@ -131,18 +164,7 @@ impl Workspace {
                     if count > 1 {
                         accessory = count.to_string()
                     }
-                    (
-                        self.label(t),
-                        Some(if t.favorite {
-                            &STAR
-                        } else if t.pinned {
-                            &PIN
-                        } else if self.panes[&pane].kind() == PaneKind::Inspector {
-                            &TOOLS
-                        } else {
-                            &PAGE
-                        }),
-                    )
+                    (self.label(t), Some(icon.glyph))
                 }
                 _ => continue,
             };

@@ -134,7 +134,6 @@ static NSString *tabTitle(NSString *title, CGFloat available, NSFont *font) {
 static NSMutableDictionary<NSNumber *, NSButton *> *tools;
 static PlyTabs *tabStrip;
 static NSTextField *privateLabel;
-static NSData *lastToolbar;
 static NSView *bar;
 static NSDictionary *lastSnapshot;
 // Keep controls in shared glass surfaces. A separate bezel per symbol
@@ -449,11 +448,19 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
     for (NSUInteger i = 0; i < tabs.count; i++) {
         NSArray *tab = tabs[i];
         placeClose(strip, NSMakeRect(3 + i * segment, 2, segment, 32), tab);
-        CGFloat available = segment - 60 - ([tab[3] boolValue] ? 22 : 0);
-        [tabStrip setLabel:tabTitle(tab[1], available, tabStrip.font) forSegment:i];
+        NSImage *icon = nil;
+        if (tab[4] != NSNull.null) {
+            for (PlyTile *tile in canvas.subviews)
+                if (tile.pane == [tab[4] intValue]) {
+                    icon = tile.icon;
+                    break;
+                }
+        }
+        if (!icon) icon = [NSImage imageWithSystemSymbolName:tab[3] accessibilityDescription:nil];
+        [tabStrip setImage:icon forSegment:i];
+        [tabStrip setImageScaling:NSImageScaleProportionallyDown forSegment:i];
+        [tabStrip setLabel:tabTitle(tab[1], segment - 82, tabStrip.font) forSegment:i];
         [tabStrip setToolTip:tab[1] forSegment:i];
-        [tabStrip setImage:[tab[3] boolValue] ? [NSImage imageWithSystemSymbolName:@"pin.fill"
-                              accessibilityDescription:@"Pinned"] : nil forSegment:i];
         [tabStrip setWidth:floor(width / tabs.count) - 5 forSegment:i];
         if ([tab[2] boolValue])
             tabStrip.selectedSegment = i;

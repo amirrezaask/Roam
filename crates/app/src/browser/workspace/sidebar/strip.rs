@@ -147,7 +147,14 @@ impl Window {
             let start = index.saturating_sub(count / 2).min(members.len() - count);
             for &i in members.iter().skip(start).take(count) {
                 let t = &ws.tabs[i];
-                tabs.push((t.key, ws.label(t), t.key == active.key, t.pinned));
+                let icon = ws.tab_icon(t);
+                tabs.push((
+                    t.key,
+                    ws.label(t),
+                    t.key == active.key,
+                    icon.symbol,
+                    icon.favicon,
+                ));
             }
         } else if ws.side.visible && !ws.side.busy() {
             let width = ws.side.width(w);

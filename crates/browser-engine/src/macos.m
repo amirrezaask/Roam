@@ -6,6 +6,7 @@
 static void emit(int code, float x, float y);
 static NSView *root(void);
 static NSGlassEffectView *restoreGlass;
+static NSData *lastToolbar;
 static BOOL paneZoom, multiplePanes, canDetach;
 static int activePane;
 static void paneItem(NSMenu *menu, int pane, int code, NSString *title, NSString *icon);
@@ -466,7 +467,10 @@ void ply_label(void *handle, const unsigned char *bytes, size_t n, const unsigne
                size_t len) {
     PlyTile *tile = (PlyTile *)((__bridge NSView *)handle).superview;
     tile.domain = [[NSString alloc] initWithBytes:bytes length:n encoding:NSUTF8StringEncoding];
+    // A site may replace its favicon without changing the title or pane ID.
+    if (len || tile.icon) lastToolbar = nil;
     tile.icon = len ? [[NSImage alloc] initWithData:[NSData dataWithBytes:png length:len]] : nil;
+    if (tile.icon) tile.icon.size = NSMakeSize(16, 16);
     tile.needsDisplay = YES;
 }
 void ply_float(void *handle, bool floating) {
@@ -1715,6 +1719,10 @@ bool ply_check_browser_menus(void) {
 }
 
 bool ply_check_tab_close(void) {
+    if (!tabStrip.hidden && (![tabStrip imageForSegment:0] || [tabStrip imageForSegment:0].isTemplate)) {
+        NSLog(@"Missing horizontal favicon");
+        return false;
+    }
     [root() layoutSubtreeIfNeeded];
     if (closers.count != 2 || !checkAction(location, 1, 0)) return false;
     NSUInteger selected = 0;
