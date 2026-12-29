@@ -794,6 +794,7 @@ impl Window {
         ws.area.set(area);
         self.engine.canvas(
             width,
+            ws.chrome_height(),
             ws.side.right(),
             ws.side.hover() && !ws.horizontal(),
             d,
@@ -872,6 +873,7 @@ impl Window {
         let rail = self.ws.rail_width();
         self.engine.canvas(
             rail,
+            self.ws.chrome_height(),
             self.ws.side.right(),
             self.ws.side.hover() && !self.ws.horizontal(),
             self.duration(),

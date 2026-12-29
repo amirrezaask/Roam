@@ -416,10 +416,11 @@ void ply_depart(void *handle) {
     animate(tile.layer, @"transform.scale", @1, @0.93, duration * 0.56);
 }
 
-static CGFloat railWidth;
+static CGFloat railWidth, chromeHeight = 52;
 static BOOL railRight, railHover, nearEdge;
-void ply_canvas(float width, bool right, bool hover, float seconds) {
+void ply_canvas(float width, float top, bool right, bool hover, float seconds) {
     railWidth = width;
+    chromeHeight = top;
     railRight = right;
     railHover = hover;
     CGFloat left = right ? 0 : width;
@@ -427,9 +428,9 @@ void ply_canvas(float width, bool right, bool hover, float seconds) {
     canvasShift = canvas.frame.origin.x - left;
     NSView *parent = root();
     NSRect frame = NSMakeRect(left, 0, parent.bounds.size.width - width, parent.bounds.size.height);
-    frame.size.height -= 52;
+    frame.size.height -= top;
     if (parent.isFlipped)
-        frame.origin.y = 52;
+        frame.origin.y = top;
     if (!NSEqualRects(frame, canvas.frame))
         canvas.frame = frame;
 }
@@ -440,7 +441,7 @@ void *ply_tile(int pane) {
         canvas.layer.masksToBounds = YES;
         canvas.layer.zPosition = 10;
         [root() addSubview:canvas];
-        ply_canvas(railWidth, railRight, railHover, duration);
+        ply_canvas(railWidth, chromeHeight, railRight, railHover, duration);
     }
     PlyTile *tile = [[PlyTile alloc] initWithFrame:NSMakeRect(0, 0, 1, 1)];
     tile.pane = pane;
@@ -633,7 +634,7 @@ void ply_layout(void *handle, const float *r, int flags, int radius, int hint) {
     BOOL selected = flags & 2, blank = flags & 4, grid = flags & 8, header = flags & 16;
     CGFloat w = round(r[0] + r[2]) - round(r[0]), h = round(r[1] + r[3]) - round(r[1]);
     CGFloat y =
-        tile.superview.isFlipped ? round(r[1]) : root().bounds.size.height - round(r[1]) - h;
+        tile.superview.isFlipped ? round(r[1]) - chromeHeight : root().bounds.size.height - round(r[1]) - h;
     NSRect frame = NSMakeRect(round(r[0]) - canvas.frame.origin.x, y, w, h);
     BOOL resized = !NSEqualSizes(frame.size, tile.frame.size);
     BOOL changed = !NSEqualRects(frame, tile.frame);
@@ -1432,10 +1433,10 @@ void ply_monitor(void) {
           NSPoint p = [view convertPoint:event.locationInWindow fromView:nil];
           CGFloat y = view.isFlipped ? p.y : view.bounds.size.height - p.y;
           CGFloat edge = railRight ? view.bounds.size.width - p.x : p.x;
-          BOOL inRail = edge < railWidth && y >= 52;
+          BOOL inRail = edge < railWidth && y >= chromeHeight;
           if (event.type == NSEventTypeMouseMoved) {
               if (railHover) {
-                  BOOL near = y >= 52 && edge < MAX(railWidth + 6, 7);
+                  BOOL near = y >= chromeHeight && edge < MAX(railWidth + 6, 7);
                   if (near != nearEdge) {
                       nearEdge = near;
                       emit(near ? 85 : 86, 0, 0);
@@ -1452,7 +1453,7 @@ void ply_monitor(void) {
           if (event.type == NSEventTypeRightMouseDown ||
               (event.type == NSEventTypeLeftMouseDown && mods == NSEventModifierFlagControl)) {
               if (!inRail) {
-                  if (y < 52) return event;
+                  if (y < chromeHeight) return event;
                   NSView *hit = [view hitTest:[view.superview convertPoint:event.locationInWindow fromView:nil]];
                   // Chromium supplies its own link, edit and selection menu.
                   // A blank workspace or a tile header has no content responder.
@@ -1486,7 +1487,7 @@ void ply_monitor(void) {
                                                                  : 0;
               linkTime = event.timestamp;
               if (y < 52 && p.x < 80) return event;
-              if (y < 52)
+              if (y < chromeHeight)
                   ply_focus_shell();
               else
                   emit(event.clickCount == 2 ? 82 : 81, p.x, y);
@@ -1648,6 +1649,13 @@ bool ply_check_address(void) {
     NSRect field = address.field.frame;
     if (NSWidth(field) < 90 || !NSContainsRect(target, field) ||
         NSMinY(field) < 0 || NSMaxY(field) > 52) return false;
+    if (!tabStrip.hidden) {
+        NSDictionary *model = [NSJSONSerialization JSONObjectWithData:lastToolbar options:0 error:nil];
+        NSRect row = [tabStrip convertRect:tabStrip.bounds toView:shell];
+        CGFloat top = shell.isFlipped ? NSMinY(row) : NSHeight(shell.bounds) - NSMaxY(row);
+        if (top < 52 || top + NSHeight(row) > 92 || NSMinX(row) > 10 ||
+            NSWidth(row) < [model[@"width"] doubleValue] - 20) return false;
+    }
     for (NSButton *button in tools.allValues) {
         if (button.hiddenOrHasHiddenAncestor) continue;
         NSRect rect = [address convertRect:button.bounds fromView:button];

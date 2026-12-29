@@ -195,7 +195,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
     let (w, h) = cx.window_size();
     let t = s.ws.prefs.theme();
     let error = s.nav.error.as_deref();
-    let top = BAR + if error.is_some() { 34. } else { 0. };
+    let top = s.ws.chrome_height() + if error.is_some() { 34. } else { 0. };
     let home = s.focused_kind() == PaneKind::Browser
         && (s.nav.url == HOME || s.nav.url.is_empty())
         && error.is_none();
@@ -210,7 +210,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 .transition(rune::Transition::opacity())
                 .transition_motion(ease(d), ease(d * 0.5))
                 .color(tok::accent(3, true))
-                .absolute(20., BAR + 3.),
+                .absolute(20., s.ws.chrome_height() + 3.),
         );
     }
     if home && s.single() {

@@ -134,7 +134,7 @@ static NSString *tabTitle(NSString *title, CGFloat available, NSFont *font) {
 static NSMutableDictionary<NSNumber *, NSButton *> *tools;
 static PlyTabs *tabStrip;
 static NSTextField *privateLabel;
-static NSView *bar;
+static NSView *bar, *tabRow;
 static NSDictionary *lastSnapshot;
 // Keep controls in shared glass surfaces. A separate bezel per symbol
 // produces hard seams and loses the system toolbar's continuous highlight.
@@ -240,6 +240,11 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
         bar.wantsLayer = YES;
         bar.layer.zPosition = 20;
         [parent addSubview:bar];
+        tabRow = [NSView new];
+        tabRow.autoresizingMask = bar.autoresizingMask;
+        tabRow.wantsLayer = YES;
+        tabRow.layer.zPosition = 19;
+        [parent addSubview:tabRow];
     }
     NSView *view = bar;
     BOOL bindingsChanged = lastSnapshot != snapshot;
@@ -337,13 +342,9 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
     CGFloat contextWidth = agent ? 108 : isTerminal ? (w>820 ? 268 : 108) : 36;
     if (browser) {
         CGFloat space = right - start;
-        if (horizontal && space >= 328) {
-            contextWidth = MIN(MAX(204, round(space * 0.42)), space - 124);
-        } else {
-            contextWidth = MIN(space, MAX(320, round((w - rail) * 0.46)));
-            CGFloat center = (w + ([m[@"rightSidebar"] boolValue] ? -rail : rail)) / 2;
-            start = MAX(start, MIN(right - contextWidth, round(center - contextWidth / 2)));
-        }
+        contextWidth = MIN(space, MAX(320, round((w - rail) * 0.46)));
+        CGFloat center = (w + ([m[@"rightSidebar"] boolValue] ? -rail : rail)) / 2;
+        start = MAX(start, MIN(right - contextWidth, round(center - contextWidth / 2)));
     }
     NSView *context = capsule(1, start, contextWidth);
     updateProgress(context, m);
@@ -405,24 +406,8 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
     if (activeAgents) tool(actions,136,@"waveform.circle.fill",@"Agent Activity",zoom?38:2,YES);
     if (zoom)
         tool(actions, 16, @"arrow.down.right.and.arrow.up.left", @"Unzoom Pane (toolbar)", 2, YES);
-    CGFloat left = start + contextWidth + 8;
-    CGFloat width = MIN(MAX(0, right - left - 6), 212 * tabs.count);
-    BOOL showStrip = horizontal && width >= 90;
-    if (showStrip) {
-        NSUInteger capacity = MAX(1, floor(width / 108));
-        if (capacity < tabs.count) {
-            NSUInteger active = 0;
-            for (NSArray *tab in tabs) {
-                if ([tab[2] boolValue]) break;
-                active++;
-            }
-            NSUInteger first = active > capacity/2 ? active - capacity/2 : 0;
-            tabs = [tabs subarrayWithRange:NSMakeRange(MIN(first, tabs.count-capacity), capacity)];
-        }
-    }
-    CGFloat origin = left + (right - left - width - 6) / 2;
-    NSView *strip = capsule(3, origin, showStrip ? width + 6 : 0);
-    NSArray *rows = horizontal ? (showStrip ? tabs : @[]) : m[@"rail"];
+    tabRow.hidden = !horizontal;
+    NSArray *rows = horizontal ? tabs : m[@"rail"];
     NSMutableSet *unused = [NSMutableSet setWithArray:closers.allKeys];
     for (NSArray *tab in rows) [unused removeObject:tab[0]];
     for (NSNumber *key in unused) {
@@ -431,8 +416,8 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
         [button removeFromSuperview];
         [closers removeObjectForKey:key];
     }
-    tabStrip.hidden = !showStrip;
-    if (!showStrip) {
+    tabStrip.hidden = !horizontal;
+    if (!horizontal) {
         for (NSArray *tab in rows) {
             CGFloat y = [tab[4] doubleValue], h = [tab[6] doubleValue];
             if (!parent.isFlipped) y = NSHeight(parent.bounds) - y - h;
@@ -440,14 +425,18 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
         }
         return;
     }
-    if (tabStrip.superview != strip) [strip addSubview:tabStrip];
-    tabStrip.frame = NSMakeRect(3, 2, width, 32);
+    CGFloat top = NSHeight(bar.bounds), height = [m[@"chromeHeight"] doubleValue] - top;
+    CGFloat y = parent.isFlipped ? top : NSHeight(parent.bounds) - top - height;
+    tabRow.frame = NSMakeRect(0, y, w, height);
+    if (tabStrip.superview != tabRow) [tabRow addSubview:tabStrip];
+    CGFloat width = w - 12;
+    tabStrip.frame = NSMakeRect(6, (height - 32) / 2, width, 32);
     CGFloat segment = width / tabs.count;
     tabStrip.items = tabs;
     tabStrip.segmentCount = tabs.count;
     for (NSUInteger i = 0; i < tabs.count; i++) {
         NSArray *tab = tabs[i];
-        placeClose(strip, NSMakeRect(3 + i * segment, 2, segment, 32), tab);
+        placeClose(tabRow, NSMakeRect(6 + i * segment, NSMinY(tabStrip.frame), segment, 32), tab);
         NSImage *icon = nil;
         if (tab[4] != NSNull.null) {
             for (PlyTile *tile in canvas.subviews)

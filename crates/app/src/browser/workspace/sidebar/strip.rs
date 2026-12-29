@@ -20,6 +20,9 @@ fn address_label(value: &str) -> String {
 }
 
 impl Workspace {
+    pub(in crate::browser) fn chrome_height(&self) -> f32 {
+        BAR + if self.horizontal() { 40. } else { 0. }
+    }
     pub(in crate::browser) fn horizontal(&self) -> bool {
         self.prefs.look.tabs == "Horizontal"
     }
@@ -130,20 +133,9 @@ impl Window {
                 .iter()
                 .position(|&i| ws.tabs[i].key == active.key)
                 .unwrap_or_default();
-            let available =
-                w - if self.focused_kind() == PaneKind::Browser {
-                    160.
-                } else {
-                    0.
-                } - if w < 780. { 348. } else { 572. }
-                    - if browser_engine::private_window() {
-                        72.
-                    } else {
-                        0.
-                    };
             let count = members
                 .len()
-                .min((available / 116.).floor().max(1.) as usize);
+                .min(((w - 12.) / 116.).floor().max(1.) as usize);
             let start = index.saturating_sub(count / 2).min(members.len() - count);
             for &i in members.iter().skip(start).take(count) {
                 let t = &ws.tabs[i];
@@ -182,7 +174,7 @@ impl Window {
             }
         }
         let model = serde_json::json!({
-            "paneID":ws.id(),"canReopen":!ws.closed.is_empty(),"multiple":ws.tab().ids().nth(1).is_some(),"canDetach":ws.tabs.len()>1 || ws.tab().ids().nth(1).is_some(),
+            "chromeHeight":ws.chrome_height(),"paneID":ws.id(),"canReopen":!ws.closed.is_empty(),"multiple":ws.tab().ids().nth(1).is_some(),"canDetach":ws.tabs.len()>1 || ws.tab().ids().nth(1).is_some(),
             "paneRight":ws.area.get().x+ws.area.get().w,"paneTop":ws.area.get().y,"width":w,"rail":rail,"tabs":tabs,"private":browser_engine::private_window(),
             "agent":self.focused_kind()==PaneKind::Agent,"working":self.engine.agent_count(),
             "terminal":self.focused_kind()==PaneKind::Terminal,"directory":self.engine.terminal_value(self.ws.id(),3),"shell":self.engine.terminal_value(self.ws.id(),8),

@@ -324,8 +324,8 @@ impl Workspace {
             .key("home")
             .transition(rune::Transition::opacity())
             .transition_motion(ease(d * 0.6), ease(d * 0.35))
-            .size(width, h - BAR)
-            .absolute(left, BAR)
+            .size(width, h - self.chrome_height())
+            .absolute(left, self.chrome_height())
             .frame_motion(ease(d));
         let columns = ((width - 40.) / 94.).floor().clamp(1., 8.) as usize;
         let favorites: Vec<_> = self
@@ -336,7 +336,7 @@ impl Workspace {
             .filter(|(_, _, url)| url != HOME)
             .take(columns)
             .collect();
-        let center = (h - BAR) * 0.46;
+        let center = (h - self.chrome_height()) * 0.46;
         let width_used = favorites.len() as f32 * 94.;
         let x = ((width - width_used) / 2.).round();
         if !favorites.is_empty() {

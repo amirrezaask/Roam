@@ -127,7 +127,7 @@ unsafe extern "C" {
     fn ply_address_hide();
     fn ply_address_error(bytes: *const u8, n: usize);
     fn ply_address_text() -> *const std::ffi::c_char;
-    fn ply_canvas(width: f32, right: bool, hover: bool, duration: f32);
+    fn ply_canvas(width: f32, top: f32, right: bool, hover: bool, duration: f32);
     fn ply_suggestions(bytes: *const u8, n: usize);
     fn ply_results(bytes: *const u8, n: usize);
     fn ply_prompt(bytes: *const u8, n: usize);
@@ -816,9 +816,9 @@ impl Engine {
             unsafe { ply_depart(h) }
         }
     }
-    pub fn canvas(&self, width: f32, right: bool, hover: bool, duration: f32) {
+    pub fn canvas(&self, width: f32, top: f32, right: bool, hover: bool, duration: f32) {
         // SAFETY: the Rune view calls this on the main thread.
-        unsafe { ply_canvas(width, right, hover, duration) }
+        unsafe { ply_canvas(width, top, right, hover, duration) }
     }
     pub fn arrange(&self, id: usize, t: &Tile) {
         if let Some(handle) = self.handle(id) {
