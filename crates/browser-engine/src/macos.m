@@ -1664,8 +1664,8 @@ bool ply_check_address(void) {
         NSDictionary *model = [NSJSONSerialization JSONObjectWithData:lastToolbar options:0 error:nil];
         NSRect row = [tabStrip convertRect:tabStrip.bounds toView:shell];
         CGFloat top = shell.isFlipped ? NSMinY(row) : NSHeight(shell.bounds) - NSMaxY(row);
-        if (top != 52 || NSHeight(row) != 32 || NSMinX(row) != 0 ||
-            NSWidth(row) != [model[@"width"] doubleValue]) return false;
+        if (top != 52 || NSHeight(row) != 32 || NSMinX(row) != 8 ||
+            NSMaxX(row) != [model[@"width"] doubleValue] - 8) return false;
     }
     for (NSButton *button in tools.allValues) {
         if (button.hiddenOrHasHiddenAncestor) continue;

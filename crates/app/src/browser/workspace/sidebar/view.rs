@@ -113,7 +113,7 @@ impl Workspace {
         };
         for (i, &r) in rows.iter().skip(offset).take(limit).enumerate() {
             let y = self.row_y(i);
-            let mut indent = 12.;
+            let mut indent = 10.;
             let mut pixels = None;
             let mut active_row = false;
             let mut accessory = String::new();
@@ -179,7 +179,7 @@ impl Workspace {
                     self.prefs.accent().alpha(0.24)
                 } else if active_row {
                     if self.prefs.dark {
-                        theme.text.alpha(if hover { 0.19 } else { 0.16 })
+                        theme.text.alpha(if hover { 0.16 } else { 0.12 })
                     } else {
                         rune::Color::srgb(0xffffff).alpha(if hover { 0.94 } else { 0.76 })
                     }
@@ -194,7 +194,7 @@ impl Workspace {
                 .fill(fill(false));
             if active_row {
                 let edge = if self.prefs.dark {
-                    rune::Color::srgb(0xffffff).alpha(0.17)
+                    rune::Color::srgb(0x000000).alpha(0.58)
                 } else {
                     rune::Color::srgb(0x000000).alpha(0.13)
                 };
@@ -241,20 +241,21 @@ impl Workspace {
             }
             if let Some(ic) = icon {
                 item = item.child(if let Some(pixels) = pixels {
-                    el().absolute(indent, center - 9.)
-                        .size(18., 18.)
+                    el().absolute(indent, center - 10.)
+                        .size(20., 20.)
                         .pixels(pixels)
                 } else {
-                    rune::icon(ic, 18.)
-                        .absolute(indent, center - 9.)
+                    rune::icon(ic, 20.)
+                        .absolute(indent, center - 10.)
                         .color(color)
                 });
-                indent += 27.;
+                indent += 28.;
             }
             item = item.child(
                 text(label)
-                    .w(width - indent - reserve - if accessory.is_empty() { 28. } else { 54. })
-                    .truncate_fade()
+                    // Intrinsic width keeps RTL titles next to the favicon.
+                    .max_w(width - indent - reserve - if accessory.is_empty() { 28. } else { 54. })
+                    .truncate()
                     .absolute(indent, center - if heading { 7. } else { 8. })
                     .font({
                         let mut style = rune::TextStyle::new(
@@ -265,7 +266,7 @@ impl Workspace {
                             },
                             if heading {
                                 600.
-                            } else if active_row {
+                            } else if active_row || self.prefs.dark {
                                 500.
                             } else {
                                 400.

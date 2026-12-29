@@ -79,7 +79,7 @@ static void placeClose(NSView *parent, NSRect row, NSArray *tab) {
                                accessibilityDescription:@"Close Tab"];
         button.symbolConfiguration = [NSImageSymbolConfiguration
             configurationWithPointSize:vertical ? 17 : 10 weight:NSFontWeightRegular];
-        [button setFrameOrigin:NSMakePoint(vertical ? round(NSMaxX(row)) - 30 : NSMinX(row) + 4, round(NSMidY(row))-11)];
+        [button setFrameOrigin:NSMakePoint(vertical ? round(NSMaxX(row)) - 29 : NSMinX(row) + 4, round(NSMidY(row))-11)];
     }
     NSPoint mouse = [parent convertPoint:parent.window.mouseLocationOutsideOfEventStream fromView:nil];
     [button setRowHovered:parent.window.keyWindow && NSPointInRect(mouse, row)];
@@ -108,13 +108,13 @@ static PlyTabClose *closeAtPoint(NSPoint windowPoint) {
     return NSMakeRect(x, 0, round((i + 1) * step) - x, NSHeight(self.bounds));
 }
 - (void)drawRect:(NSRect)dirty {
-    NSColor *track = darkUI ? [NSColor colorWithWhite:1 alpha:0.085] :
+    NSColor *track = darkUI ? [NSColor colorWithSRGBRed:0.235 green:0.235 blue:0.235 alpha:1] :
         [NSColor colorWithSRGBRed:219./255 green:219./255 blue:222./255 alpha:1];
     [track setFill];
     [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:16 yRadius:16] fill];
     NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
     style.lineBreakMode = NSLineBreakByTruncatingTail;
-    NSDictionary *attrs = @{NSFontAttributeName:[NSFont systemFontOfSize:13],
+    NSDictionary *attrs = @{NSFontAttributeName:[NSFont systemFontOfSize:13 weight:darkUI ? NSFontWeightMedium : NSFontWeightRegular],
         NSForegroundColorAttributeName:NSColor.labelColor, NSParagraphStyleAttributeName:style};
     for (NSInteger i = 0; i < self.segmentCount; i++) {
         NSRect rect = [self tabRect:i];
@@ -129,17 +129,17 @@ static PlyTabClose *closeAtPoint(NSPoint windowPoint) {
             NSShadow *shadow = [NSShadow new];
             shadow.shadowBlurRadius = 1.5;
             shadow.shadowOffset = NSMakeSize(0, -0.5);
-            shadow.shadowColor = [NSColor colorWithWhite:0 alpha:darkUI ? 0.25 : 0.17];
+            shadow.shadowColor = [NSColor colorWithWhite:0 alpha:darkUI ? 0.85 : 0.17];
             [shadow set];
-            NSColor *face = darkUI ? [NSColor colorWithWhite:0.33 alpha:1] :
+            NSColor *face = darkUI ? [NSColor colorWithSRGBRed:0.27 green:0.27 blue:0.27 alpha:1] :
                 [NSColor colorWithSRGBRed:245./255 green:246./255 blue:249./255 alpha:1];
             [face setFill];
             [pill fill];
             [NSGraphicsContext restoreGraphicsState];
-            NSColor *glow = [NSColor colorWithWhite:1 alpha:darkUI ? 0.04 : 0.32];
+            NSColor *glow = [NSColor colorWithWhite:1 alpha:darkUI ? 0.05 : 0.32];
             NSGradient *edge = [[NSGradient alloc] initWithColors:@[glow, NSColor.clearColor, glow]];
             [edge drawInBezierPath:pill angle:90];
-            [[NSColor colorWithWhite:1 alpha:darkUI ? 0.13 : 0.85] setStroke];
+            [[NSColor colorWithWhite:1 alpha:darkUI ? 0.08 : 0.85] setStroke];
             [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(rect, 2.5, 2.5)
                                              xRadius:13.5 yRadius:13.5] stroke];
         } else if (hovered) {
@@ -491,13 +491,13 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
     CGFloat y = parent.isFlipped ? top : NSHeight(parent.bounds) - top - height;
     tabRow.frame = NSMakeRect(0, y, w, height);
     if (tabStrip.superview != tabRow) [tabRow addSubview:tabStrip];
-    tabStrip.frame = NSMakeRect(0, height - 32, w, 32);
+    tabStrip.frame = NSMakeRect(8, height - 32, w - 16, 32);
     tabStrip.needsDisplay = YES;
     tabStrip.items = tabs;
     tabStrip.segmentCount = tabs.count;
     for (NSUInteger i = 0; i < tabs.count; i++) {
         NSArray *tab = tabs[i];
-        placeClose(tabRow, NSOffsetRect([tabStrip tabRect:i], 0, NSMinY(tabStrip.frame)), tab);
+        placeClose(tabRow, [tabStrip convertRect:[tabStrip tabRect:i] toView:tabRow], tab);
         NSImage *icon = nil;
         if (tab[4] != NSNull.null) {
             for (PlyTile *tile in canvas.subviews)

@@ -189,7 +189,7 @@ impl Sidebar {
     }
     pub(super) fn width(&self, w: f32) -> f32 {
         if self.visible {
-            (w * 0.24).clamp(180., 210.)
+            (w * 400. / 1920.).round().clamp(180., 400.)
         } else {
             0.
         }
@@ -227,8 +227,8 @@ impl Sidebar {
     }
 }
 
-const RAIL_PADDING: f32 = 6.;
-const ROW_INSET: f32 = 5.;
+const RAIL_PADDING: f32 = 8.;
+const ROW_INSET: f32 = 8.;
 impl Workspace {
     pub(super) fn snapshot(&self) -> Closed {
         let t = &self.tabs[self.active];
@@ -345,7 +345,7 @@ impl Workspace {
         rows
     }
     fn capacity(&self) -> usize {
-        ((self.area.get().h - 2. * RAIL_PADDING) / self.prefs.row())
+        ((self.area.get().h - RAIL_PADDING - 4.) / self.prefs.row())
             .floor()
             .max(1.) as usize
     }
@@ -888,6 +888,10 @@ mod tests {
     #[test]
     fn right_rail_and_left_rail_hit_same_rows() {
         let mut ws = workspace();
+        assert_eq!(ws.side.width(1920.), 400.);
+        assert_eq!(ws.side.width(1180.), 246.);
+        assert_eq!(ws.side.width(540.), 180.);
+        assert_eq!(ws.row_y(0), 60.);
         assert_eq!(ws.hit_row(44., 78.), Some(Row::Tab(0)));
         assert_eq!(ws.hit_row(220., 750.), None);
         ws.side.library.right = true;
