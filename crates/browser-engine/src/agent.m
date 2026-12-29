@@ -56,12 +56,16 @@ static void plyChatReveal(NSView *view, CGFloat dx, CGFloat dy) {
         [self mouse:[self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil] inRect:self.visibleRect];
 }
 - (void)mouseEntered:(NSEvent *)event {
-    if (event.trackingArea==_pointerArea) self.hovered=YES;
+    if (_pointerArea && event.trackingArea==_pointerArea) self.hovered=YES;
     else [super mouseEntered:event];
 }
 - (void)mouseExited:(NSEvent *)event {
-    if (event.trackingArea==_pointerArea) self.hovered=NO;
+    if (_pointerArea && event.trackingArea==_pointerArea) self.hovered=NO;
     else [super mouseExited:event];
+}
+- (void)viewDidHide {
+    [super viewDidHide];
+    self.hovered=NO;
 }
 - (void)resetCursorRects {
     [super resetCursorRects];
@@ -545,7 +549,8 @@ static BOOL plyPickerRender(PlyAgentComposer *c, NSString *name) {
     [view layoutSubtreeIfNeeded];
     NSBitmapImageRep *bitmap=[view bitmapImageRepForCachingDisplayInRect:view.bounds];
     [view cacheDisplayInRect:view.bounds toBitmapImageRep:bitmap];
-    NSString *path=[NSString stringWithFormat:@"%@/%@.png",@(directory),name];
+    NSString *mode=[view.effectiveAppearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]];
+    NSString *path=[NSString stringWithFormat:@"%@/%@%@.png",@(directory),name,[mode isEqual:NSAppearanceNameDarkAqua] ? @"-dark" : @""];
     return [[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES];
 }
 
@@ -566,8 +571,17 @@ static BOOL plyCheckModelPicker(PlyAgentComposer *c) {
     [c apply:sample];
     NSWindow *panel=c.effortPopover;
     NSView *root=panel.contentView;
+    NSScrollerStyle originalStyle=c.modelListScroll.scrollerStyle;
+    NSAppearance *originalAppearance=panel.appearance;
+    void (^submit)(NSDictionary *)=c.submit;
+    __block NSDictionary *selection=nil;
+    c.submit=^(NSDictionary *event) { if ([event[@"action"] isEqual:@"options"]) selection=event; };
     BOOL ok=YES;
     for (NSNumber *y in @[@14,@40]) {
+        BOOL overlay=y.intValue==40;
+        panel.appearance=[NSAppearance appearanceNamed:overlay ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
+        c.modelListScroll.scrollerStyle=overlay ? NSScrollerStyleOverlay : NSScrollerStyleLegacy;
+        ok &= plyPickerRender(c,@"effort");
         NSPoint point=[c.chooseModel convertPoint:NSMakePoint(NSMidX(c.chooseModel.bounds),y.doubleValue) toView:root.superview];
         if ([root hitTest:point]!=c.chooseModel) { ok=NO; break; }
         c.chooseModel.hovered=YES;
@@ -581,21 +595,43 @@ static BOOL plyCheckModelPicker(PlyAgentComposer *c) {
         if (c.modelContent.hidden || list.subviews.count!=models.count ||
             panel.firstResponder!=list.subviews.firstObject) { ok=NO; break; }
         NSClipView *clip=c.modelListScroll.contentView;
+        ok &= plyPickerRender(c,@"models-selected");
         [clip scrollToPoint:NSMakePoint(0,NSHeight(list.bounds)-NSHeight(clip.bounds))];
         [c.modelListScroll reflectScrolledClipView:clip];
         for (PlyModelRow *row in list.subviews) {
             if (!NSIntersectsRect(row.frame,list.visibleRect)) continue;
-            [list pointAt:NSMakePoint(32,NSMidY(row.frame))];
-            if (list.activeRow!=row || !row.hovered || NSMaxX(row.frame)>NSWidth(clip.bounds)) ok=NO;
+            NSPoint location=[list convertPoint:NSMakePoint(32,NSMidY(row.frame)) toView:nil];
+            [list mouseMoved:[NSEvent mouseEventWithType:NSEventTypeMouseMoved location:location modifierFlags:0
+                timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:panel.windowNumber context:nil
+                eventNumber:0 clickCount:0 pressure:0]];
+            if (list.activeRow!=row || !row.hovered || NSMaxX(row.frame)>NSWidth(clip.bounds)-(overlay ? 15 : 0)) ok=NO;
             for (PlyModelRow *other in list.subviews)
                 if (other!=row && (other.hovered || other.selectedTint)) ok=NO;
         }
         ok &= plyPickerRender(c,@"models-scrolled");
-        [list pointAt:NSMakePoint(-1,-1)];
-        if (list.activeRow) ok=NO;
-        [c.modelBack performClick:nil];
+        if (overlay) {
+            void (^key)(unsigned short,NSString *)=^(unsigned short code,NSString *chars) {
+                [panel sendEvent:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0
+                    timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:panel.windowNumber context:nil
+                    characters:chars charactersIgnoringModifiers:chars isARepeat:NO keyCode:code]];
+            };
+            key(126,@"\uf700"); // Up from the last hovered row.
+            if (list.activeRow!=list.subviews[8] || !list.activeRow.selectedTint || list.activeRow.hovered) ok=NO;
+            // A background catalog refresh can reorder models before Return.
+            sample[@"models"]=models.reverseObjectEnumerator.allObjects;
+            [c apply:sample];
+            key(36,@"\r");
+            if (![selection[@"model"] isEqual:models[8][@"id"]] || ![c.chooseModel.title isEqual:selection[@"model"]]) ok=NO;
+        } else {
+            [list pointAt:NSMakePoint(-1,-1)];
+            if (list.activeRow) ok=NO;
+            [c.modelBack performClick:nil];
+        }
         if (!c.modelContent.hidden || c.effortContent.hidden) ok=NO;
     }
+    c.submit=submit;
+    panel.appearance=originalAppearance;
+    c.modelListScroll.scrollerStyle=originalStyle;
     [c apply:saved];
     if (!ok) fprintf(stderr,"M11 picker hit testing or scroll feedback failed\n");
     else fprintf(stderr,"M11 verified both picker labels and exclusive hover across ten models\n");

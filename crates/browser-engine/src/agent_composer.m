@@ -84,7 +84,20 @@ typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
         return;
     }
     if (self.composerStyle == PlyComposerButtonIcon) {
-        [super drawRect:dirty];
+        if (self.imagePosition != NSImageOnly || !self.image) {
+            [super drawRect:dirty];
+            return;
+        }
+        [self drawInteractionWithRadius:9];
+        // Center the symbol in the full hit target. A native push button cell
+        // reserves bezel insets even when borderless and can clip the glyph.
+        NSColor *tint=self.enabled ? (self.contentTintColor ?: NSColor.labelColor) : NSColor.tertiaryLabelColor;
+        NSImage *symbol=[self.image imageWithSymbolConfiguration:
+            [NSImageSymbolConfiguration configurationWithPaletteColors:@[tint]]];
+        NSSize size=symbol.size;
+        [symbol drawInRect:NSMakeRect(NSMidX(self.bounds)-size.width/2,NSMidY(self.bounds)-size.height/2,
+                                     size.width,size.height) fromRect:NSZeroRect
+                operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
         return;
     }
     [self drawInteractionWithRadius:self.suffix ? 17 : 9];
@@ -320,12 +333,13 @@ static NSString *plyModelName(NSString *value) {
     NSRect track = NSInsetRect(self.bounds, 1, (NSHeight(self.bounds)-30)/2);
     CGFloat start = NSMinX(track)+15, end = NSMaxX(track)-15;
     CGFloat step = (end-start)/MAX(1,self.numberOfTickMarks-1);
-    CGFloat x = self.pointerTracking ? start + self.trackingFraction*(end-start) : start + self.integerValue*step;
+    CGFloat fraction=self.pointerTracking ? self.trackingFraction : self.integerValue/(CGFloat)MAX(1,self.numberOfTickMarks-1);
+    CGFloat x=start+fraction*(end-start);
     CGFloat radius=self.pointerTracking ? 19 : self.enabled && self.hovered ? 18 : 17;
     x=MIN(NSWidth(self.bounds)-radius-1,MAX(radius+1,x));
     [[NSColor.labelColor colorWithAlphaComponent:self.enabled && self.hovered ? .11 : .075] setFill];
     [[NSBezierPath bezierPathWithRoundedRect:track xRadius:15 yRadius:15] fill];
-    if (x > start) {
+    if (fraction > 0) {
         [NSColor.systemBlueColor setFill];
         [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(NSMinX(track),NSMinY(track),x-NSMinX(track),NSHeight(track))
                                          xRadius:15 yRadius:15] fill];
@@ -337,7 +351,14 @@ static NSString *plyModelName(NSString *value) {
     NSRect knob = NSMakeRect(x-radius,NSMidY(track)-radius,2*radius,2*radius);
     [NSColor.whiteColor setFill];
     NSBezierPath *path = [NSBezierPath bezierPathWithOvalInRect:knob];
+    [NSGraphicsContext saveGraphicsState];
+    NSShadow *shadow=[NSShadow new];
+    shadow.shadowColor=[NSColor.blackColor colorWithAlphaComponent:.13];
+    shadow.shadowBlurRadius=1.5;
+    shadow.shadowOffset=NSMakeSize(0,-.5);
+    [shadow set];
     [path fill];
+    [NSGraphicsContext restoreGraphicsState];
     [[NSColor.blackColor colorWithAlphaComponent:.13] setStroke];
     [path stroke];
 }
@@ -1725,7 +1746,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
         if (!active) active=row;
         row.toolTip = plyComposerString(entry[@"description"]);
         row.accessibilityLabel = [NSString stringWithFormat:@"%@%@", plyModelName(name.length ? name : identifier), selected ? @", selected" : @""];
-        row.tag = (NSInteger)[plyComposerArray(self.state[@"models"]) indexOfObjectIdenticalTo:entry];
+        row.identifier=identifier;
         row.frame = NSMakeRect(0,y,0,34);
         [self.modelList addSubview:row];
         y += 34;
@@ -1755,12 +1776,18 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     [self.effortPopover makeFirstResponder:active ?: self.modelBack];
 }
 - (void)selectModel:(NSButton *)sender {
-    NSArray *models = plyComposerArray(self.state[@"models"]);
-    if (sender.tag < 0 || (NSUInteger)sender.tag >= models.count) return;
-    NSDictionary *entry = models[(NSUInteger)sender.tag];
-    NSString *model = plyComposerString(entry[@"model"]);
-    if (!model.length) model = plyComposerString(entry[@"id"]);
-    if (!model.length) return;
+    // Options can refresh while the panel is open. Never select by stale index.
+    NSString *model=sender.identifier;
+    NSDictionary *entry=nil;
+    for (NSDictionary *candidate in plyComposerArray(self.state[@"models"])) {
+        if ([candidate[@"hidden"] boolValue]) continue;
+        NSString *identifier=plyComposerString(candidate[@"model"]);
+        if ([model isEqual:identifier.length ? identifier : candidate[@"id"]]) {
+            entry=candidate;
+            break;
+        }
+    }
+    if (!entry) { [self modelMenu:nil]; return; }
     NSString *effort = plyComposerString(self.state[@"effort"]);
     BOOL supported = NO, fast = [plyComposerArray(entry[@"additionalSpeedTiers"]) containsObject:@"fast"];
     for (NSDictionary *option in plyComposerArray(entry[@"supportedReasoningEfforts"]))
@@ -1885,7 +1912,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     self.speedToggle.enabled = self.supportsFast;
     BOOL fast = [self.state[@"fast"] boolValue];
     NSImage *bolt = [NSImage imageWithSystemSymbolName:fast ? @"bolt.fill" : @"bolt" accessibilityDescription:@"Fast mode"];
-    bolt = [bolt imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPaletteColors:@[fast ? NSColor.systemBlueColor : NSColor.secondaryLabelColor]]];
+    bolt = [bolt imageWithSymbolConfiguration:[NSImageSymbolConfiguration configurationWithPointSize:16 weight:NSFontWeightRegular]];
     self.speedToggle.image = bolt;
     self.speedToggle.contentTintColor = fast ? NSColor.systemBlueColor : NSColor.secondaryLabelColor;
     self.speedToggle.state = fast ? NSControlStateValueOn : NSControlStateValueOff;
@@ -1920,6 +1947,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     panel.opaque = NO;
     panel.backgroundColor = NSColor.clearColor;
     panel.hasShadow = YES;
+    panel.acceptsMouseMovedEvents = YES;
     panel.releasedWhenClosed = NO;
     panel.delegate = self;
     NSViewController *vc = [NSViewController new];
