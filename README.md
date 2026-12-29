@@ -20,6 +20,7 @@ scripts/check-m1              # Local redirect and scroll check, requires Python
 scripts/check-m2              # Four live panes, scrolling, state and layout checks
 scripts/check-m3              # Sidebar, tabs, palette and real link clicks
 scripts/check-m5              # Startup, local history and private isolation
+scripts/check-extensions      # Local Chrome extension and manager
 scripts/check-m6              # Filtering, cookies, site exceptions and startup traffic
 scripts/check-m7              # Git commits, startup pull and data boundaries
 scripts/check-m9              # Mixed native panes and Chromium
@@ -33,6 +34,8 @@ With a browser pane focused, press ⌘L or click the toolbar address to edit the
 Use ⌘F to find text on the current page. Return or ⌘G advances to the next match. Hold Shift to go backward. Escape closes Find.
 
 Use ⌘B to bookmark a page, ⇧⌘B to search bookmarks, ⌘Y for history, ⇧⌘N for a private window and ⌘J for downloads. See [M5 local data](docs/m5.md).
+
+For [Chrome extensions and Bitwarden](docs/extensions.md), enable **Settings → Startup → Keep website logins between launches** and restart Ply. Use **Extensions → Chrome Web Store** to install or **Manage Extensions** to load an unpacked directory.
 
 Press ⌥⌘P to review blocked requests, change site protections or add filter lists. See [M6 privacy](docs/m6.md).
 

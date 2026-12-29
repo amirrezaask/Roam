@@ -109,6 +109,14 @@ impl Window {
     }
 
     fn submit(&mut self, value: &str, tx: &mut Tx) {
+        if matches!(value.trim(), "chrome://extensions" | "chrome://extensions/") {
+            self.engine.hide_address();
+            self.editing = false;
+            tx.blur();
+            self.engine
+                .open_extensions(browser_engine::ExtensionPage::Manager);
+            return;
+        }
         match destination(value) {
             Err(e) => {
                 if !self.editing {
@@ -121,8 +129,10 @@ impl Window {
                 self.engine.hide_address();
                 self.editing = false;
                 tx.blur();
-                self.engine.navigate(self.ws.id(), &url);
-                self.engine.action(self.ws.id(), Action::Page);
+                if !self.engine.open_store_address(&url) {
+                    self.engine.navigate(self.ws.id(), &url);
+                    self.engine.action(self.ws.id(), Action::Page);
+                }
             }
         }
     }

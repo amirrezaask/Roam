@@ -7,6 +7,8 @@ mod profile;
 mod protection;
 pub use profile::{data_dir, private_window};
 mod downloads;
+mod extensions;
+pub use extensions::ExtensionPage;
 mod navigation;
 use cef::{args::Args, library_loader::LibraryLoader, *};
 pub use navigation::{Action, Input, Navigation, Placement, Tile};
@@ -205,6 +207,7 @@ pub struct Engine {
     live: bool,
     surfaces: std::collections::BTreeMap<usize, std::ptr::NonNull<std::ffi::c_void>>,
     context: Option<RequestContext>,
+    extension_windows: extensions::Windows,
     pages: Vec<Page>,
     retiring: Vec<Arc<Shared>>,
     offscreen: bool,
@@ -235,7 +238,10 @@ impl Engine {
             external_message_pump: 1,
             command_line_args_disabled: live.into(),
             windowless_rendering_enabled: offscreen.into(),
-            cache_path: if temporary {
+            // Exercise a regular Chromium profile inside the disposable M0 test directory.
+            cache_path: if temporary
+                && (live || std::env::var_os("PLY_EXTENSION_FIXTURE").is_none())
+            {
                 CefString::default()
             } else {
                 path.clone()
@@ -263,6 +269,7 @@ impl Engine {
             surfaces: Default::default(),
             agents: Default::default(),
             context: None,
+            extension_windows: Default::default(),
             pages: Vec::new(),
             retiring: Vec::new(),
             offscreen,
@@ -304,6 +311,7 @@ impl Engine {
         eprintln!("probe window {number} scale {}", scale());
         if self.live {
             self.open_web_page(0);
+            self.offer_bitwarden();
             return;
         }
         for index in 0..2 {
@@ -354,6 +362,16 @@ impl Engine {
         }
     }
     pub fn probe_extension(&self, id: &str) {
+        if !self.live
+            && let Ok(port) = std::env::var("PLY_EXTENSION_FIXTURE")
+            && let Ok(port) = port.parse::<u16>()
+            && let Some(frame) = self.pages.get(1).and_then(|p| p.browser.main_frame())
+        {
+            assert!(self.extension_windows.open(ExtensionPage::Manager.url()));
+            frame.load_url(Some(&CefString::from(
+                format!("http://127.0.0.1:{port}/").as_str(),
+            )));
+        }
         if id.len() == 32
             && id.bytes().all(|c| (b'a'..=b'p').contains(&c))
             && let Some(frame) = self.pages.first().and_then(|p| p.browser.main_frame())
@@ -462,6 +480,7 @@ impl Engine {
             return;
         }
         self.stopped = true;
+        self.extension_windows.close();
         self.agents.shutdown();
         while let Some(&id) = self.surfaces.keys().next() {
             self.close_pane(id);
@@ -500,10 +519,11 @@ impl Engine {
             }
         }
         let start = Instant::now();
-        while self
-            .retiring
-            .iter()
-            .any(|p| !p.closed.load(Ordering::Acquire))
+        while !self.extension_windows.empty()
+            || self
+                .retiring
+                .iter()
+                .any(|p| !p.closed.load(Ordering::Acquire))
             || self
                 .pages
                 .iter()

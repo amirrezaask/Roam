@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+"""Exercise a local MV3 popup and content script in Alloy alongside the Chrome manager."""
+import hashlib
+from http.server import BaseHTTPRequestHandler, HTTPServer
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import threading
+from local_fixture import launch
+
+
+class Site(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        self.wfile.write(b"<title>Waiting for content script</title>")
+
+
+os.chdir(Path(__file__).resolve().parents[1])
+subprocess.run(["scripts/ply", "--build-only"], check=True)
+exe = Path(os.getenv("CARGO_TARGET_DIR", "target")) / "debug/Ply.app/Contents/MacOS/Ply"
+with tempfile.TemporaryDirectory() as temp, HTTPServer(("127.0.0.1", 0), Site) as server:
+    root = Path(temp).resolve()
+    ext = root / "extension"
+    (ext / "popup").mkdir(parents=True)
+    (ext / "manifest.json").write_text(json.dumps({
+        "name": "Ply fixture", "manifest_version": 3, "version": "1.0",
+        "action": {"default_popup": "popup/index.html"},
+        "content_scripts": [{"matches": ["http://127.0.0.1/*"], "js": ["fixture.js"]}]
+    }))
+    (ext / "popup/index.html").write_text("<title>MV3 popup</title>")
+    (ext / "fixture.js").write_text("document.title = 'Ply local fixture';")
+    # Chromium derives the unpacked extension ID from the absolute directory.
+    digest = hashlib.sha256(os.fsencode(ext)).hexdigest()[:32]
+    identifier = "".join(chr(ord("a") + int(char, 16)) for char in digest)
+    os.environ.update(PLY_M0="1", PLY_VIEW="native", PLY_SMOKE="1",
+                      PLY_EXTENSION_ID=identifier, PLY_EXTENSION_FIXTURE=str(server.server_port))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        launch(exe, root, "", f"--load-extension={ext}", marker="MV3 popup Ply local fixture")
+    finally:
+        server.shutdown()
+print("Verified MV3 popup, content script and shutdown with the extension manager open")

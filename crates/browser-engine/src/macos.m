@@ -1692,6 +1692,9 @@ bool ply_check_browser_menus(void) {
     NSMenu *bar = NSApp.mainMenu;
     for (NSString *name in @[@"File", @"Edit", @"View", @"History", @"Bookmarks", @"Window"])
         if (![bar itemWithTitle:name].submenu) return false;
+    NSMenu *extensions = [bar itemWithTitle:@"Extensions"].submenu;
+    for (NSInteger tag = 145; tag <= 147; tag++)
+        if (![extensions itemWithTag:tag].target) return false;
     NSMenu *file = [bar itemWithTitle:@"File"].submenu;
     NSMenuItem *open = [file itemWithTag:1];
     if (!open || !open.target || ![file itemWithTag:33] ||

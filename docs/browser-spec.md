@@ -65,7 +65,7 @@ Use [live pane references](pane-interview.md#cross-pane-decisions) across tabs a
 ## Privacy and blocking
 Disable telemetry and remote search suggestions by default. Crash reports are opt-in. Block third-party cookies, ads and trackers by default. Prefer HTTPS. Keep history local by default. No browser account.
 Use Brave’s adblock-rust with configurable filter lists, automatic list updates, cosmetic filtering and per-site exceptions.
-Target the official Bitwarden extension as a default integration. Test installation, unlock, autofill and updates in CEF. Schedule the integration after the pane milestones in M13. General Chrome extension compatibility is optional.
+Offer the official Bitwarden Chrome Web Store listing once per persistent profile. Installation requires user confirmation. Support Chrome Web Store installs and unpacked extensions through Chromium’s manager. Keep temporary and private sessions isolated. Test unlock, autofill and updates in M13. See [Chrome extensions](extensions.md).
 
 ## Git integration
 Let the user connect a Git repository and automatically commit every settings change. History support is a future feature. Use existing Git authentication, pull at startup, allow manual sync and optionally push automatically while connected. Surface conflicts without silent overwrites and support restoring earlier versions. Include config.toml, keybindings.toml, themes, bookmarks, saved tab groups and filters. Exclude credentials, cookies, tokens and private data. Future history sync requires separate opt-in.

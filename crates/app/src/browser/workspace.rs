@@ -545,6 +545,15 @@ impl Window {
     }
     pub(super) fn input(&mut self, event: Input, tx: &mut Tx) -> bool {
         let Input { mut code, x, y } = event;
+        if (145..=147).contains(&code) {
+            use browser_engine::ExtensionPage;
+            self.engine.open_extensions(match code {
+                145 => ExtensionPage::Manager,
+                146 => ExtensionPage::Store,
+                _ => ExtensionPage::Bitwarden,
+            });
+            return false;
+        }
         if code == 144 {
             self.engine.find_on_page(x as Id, code);
             return false;

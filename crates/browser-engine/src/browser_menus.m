@@ -68,7 +68,9 @@ static void dispatchBrowserCommand(int code) {
 - (void)addItems:(NSArray<NSNumber *> *)codes to:(NSMenu *)menu {
     NSDictionary *titles = @{@1:@"Open Location…", @4:@"Reload Page", @17:@"Reopen Last Closed Tab or Pane",
                               @57:@"Add Bookmark…", @58:@"Search Bookmarks…", @59:@"Search History…",
-                              @61:@"Show Downloads", @63:@"Save Page…", @139:@"Find on Page…"};
+                              @61:@"Show Downloads", @63:@"Save Page…", @139:@"Find on Page…",
+                              @145:@"Manage Extensions…", @146:@"Chrome Web Store…",
+                              @147:@"Bitwarden in Chrome Web Store…"};
     NSInteger index = menu.numberOfItems;
     // Leave system additions such as Dictation and Emoji at the bottom of Edit.
     if ([menu.title isEqual:@"Edit"]) {
@@ -90,7 +92,7 @@ static void dispatchBrowserCommand(int code) {
 - (void)install:(NSMenu *)bar edit:(NSMenuItem *)edit {
     self.items = [NSMutableArray array];
     // Preserve Rune's text editing selectors and window management.
-    for (NSString *name in @[@"File", @"View", @"History", @"Bookmarks"]) {
+    for (NSString *name in @[@"File", @"View", @"History", @"Bookmarks", @"Extensions"]) {
         NSMenuItem *before = [name isEqual:@"File"] ? edit : [bar itemWithTitle:@"Window"];
         NSInteger index = before ? [bar indexOfItem:before] : bar.numberOfItems;
         NSMenuItem *item = [bar insertItemWithTitle:name action:nil keyEquivalent:@"" atIndex:index];
@@ -100,6 +102,7 @@ static void dispatchBrowserCommand(int code) {
     [self addItems:@[@0, @139, @141, @142] to:edit.submenu];
     [self addItems:@[@28, @61, @0, @67, @4, @0, @79, @77, @78, @0, @5] to:[bar itemWithTitle:@"View"].submenu];
     [self addItems:@[@2, @3, @0, @17, @59] to:[bar itemWithTitle:@"History"].submenu];
+    [self addItems:@[@145, @146, @0, @147] to:[bar itemWithTitle:@"Extensions"].submenu];
     [self addItems:@[@58, @0, @57] to:[bar itemWithTitle:@"Bookmarks"].submenu];
 }
 @end
@@ -117,4 +120,25 @@ static void syncBrowserMenus(NSDictionary *model, BOOL bindingsChanged) {
     if (bindingsChanged)
         for (NSMenuItem *item in browserMenus.items)
             menuShortcut(item, browserShortcut(item.tag));
+}
+
+void ply_extensions_unavailable(bool temporary) {
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = temporary ? @"Extensions need a persistent profile"
+                                  : @"Couldn’t open the extensions window";
+    alert.informativeText = temporary
+        ? @"In Settings → Startup, enable “Keep website logins between launches”, then restart Ply. Use the main window outside private browsing."
+        : @"Try restarting Ply.";
+    [alert beginSheetModalForWindow:root().window completionHandler:nil];
+}
+
+void ply_offer_bitwarden(void) {
+    NSAlert *alert = [NSAlert new];
+    alert.messageText = @"Add Bitwarden to Ply?";
+    alert.informativeText = @"Review Bitwarden in the Chrome Web Store, then choose Add to Chrome to install it in Ply. You can also find it later in the Extensions menu.";
+    [alert addButtonWithTitle:@"View Bitwarden"];
+    [alert addButtonWithTitle:@"Skip"].keyEquivalent = @"\e";
+    [alert beginSheetModalForWindow:root().window completionHandler:^(NSModalResponse response) {
+        if (response == NSAlertFirstButtonReturn) emit(147, 0, 0);
+    }];
 }

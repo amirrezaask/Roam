@@ -6,7 +6,7 @@ import tempfile
 import time
 
 
-def launch(exe, root, url, *args):
+def launch(exe, root, url, *args, marker="Ply local fixture"):
     env = dict(os.environ, PLY_CHECK_M5_URL=url, PLY_DATA_DIR=str(root), PLY_CONFIG_DIR=str(root))
     with tempfile.TemporaryFile(mode="w+") as log:
         proc = subprocess.Popen([exe, *args], env=env, stdout=log, stderr=log, start_new_session=True)
@@ -24,5 +24,5 @@ def launch(exe, root, url, *args):
                 proc.wait()
         log.seek(0)
         data = log.read()
-        if proc.returncode or "Ply local fixture" not in data or "CEF shutdown complete" not in data:
+        if proc.returncode or marker not in data or "CEF shutdown complete" not in data:
             raise RuntimeError(data[:2500])
