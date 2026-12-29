@@ -536,6 +536,72 @@ static BOOL plyCheckRichUpdates(void) {
     return copy.superview == nil;
 }
 
+// M11 only. Exercise a list longer than the viewport without changing the
+// fixture server's model or sending options to the harness.
+static BOOL plyPickerRender(PlyAgentComposer *c, NSString *name) {
+    const char *directory=getenv("PLY_PICKER_RENDERS");
+    if (!directory) return YES;
+    NSView *view=c.effortPopover.contentView;
+    [view layoutSubtreeIfNeeded];
+    NSBitmapImageRep *bitmap=[view bitmapImageRepForCachingDisplayInRect:view.bounds];
+    [view cacheDisplayInRect:view.bounds toBitmapImageRep:bitmap];
+    NSString *path=[NSString stringWithFormat:@"%@/%@.png",@(directory),name];
+    return [[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:path atomically:YES];
+}
+
+static BOOL plyCheckModelPicker(PlyAgentComposer *c) {
+    NSDictionary *saved=c.state.copy;
+    NSMutableDictionary *sample=saved.mutableCopy;
+    NSMutableArray *models=[NSMutableArray new];
+    for (NSString *name in @[@"GPT-6.3 Astra",@"GPT-6.3 Sol",@"GPT-6.2 Astra",@"GPT-6.2 Sol",
+                             @"GPT-6.1 Terra",@"GPT-6.1 Sol",@"GPT-6 Astra",@"GPT-6 Sol",
+                             @"GPT-6 Luna",@"GPT-5.6 Luna"]) {
+        NSMutableDictionary *model=[saved[@"models"][0] mutableCopy];
+        model[@"model"]=model[@"id"]=model[@"displayName"]=name;
+        [models addObject:model];
+    }
+    sample[@"models"]=models;
+    sample[@"model"]=models[0][@"id"];
+    sample[@"effort"]=@"low";
+    [c apply:sample];
+    NSWindow *panel=c.effortPopover;
+    NSView *root=panel.contentView;
+    BOOL ok=YES;
+    for (NSNumber *y in @[@14,@40]) {
+        NSPoint point=[c.chooseModel convertPoint:NSMakePoint(NSMidX(c.chooseModel.bounds),y.doubleValue) toView:root.superview];
+        if ([root hitTest:point]!=c.chooseModel) { ok=NO; break; }
+        c.chooseModel.hovered=YES;
+        ok &= plyPickerRender(c,@"effort-hover");
+        [c.chooseModel highlight:YES];
+        ok &= plyPickerRender(c,@"effort-pressed");
+        [c.chooseModel highlight:NO];
+        c.chooseModel.hovered=NO;
+        [c.chooseModel performClick:nil];
+        PlyModelList *list=c.modelList;
+        if (c.modelContent.hidden || list.subviews.count!=models.count ||
+            panel.firstResponder!=list.subviews.firstObject) { ok=NO; break; }
+        NSClipView *clip=c.modelListScroll.contentView;
+        [clip scrollToPoint:NSMakePoint(0,NSHeight(list.bounds)-NSHeight(clip.bounds))];
+        [c.modelListScroll reflectScrolledClipView:clip];
+        for (PlyModelRow *row in list.subviews) {
+            if (!NSIntersectsRect(row.frame,list.visibleRect)) continue;
+            [list pointAt:NSMakePoint(32,NSMidY(row.frame))];
+            if (list.activeRow!=row || !row.hovered || NSMaxX(row.frame)>NSWidth(clip.bounds)) ok=NO;
+            for (PlyModelRow *other in list.subviews)
+                if (other!=row && (other.hovered || other.selectedTint)) ok=NO;
+        }
+        ok &= plyPickerRender(c,@"models-scrolled");
+        [list pointAt:NSMakePoint(-1,-1)];
+        if (list.activeRow) ok=NO;
+        [c.modelBack performClick:nil];
+        if (!c.modelContent.hidden || c.effortContent.hidden) ok=NO;
+    }
+    [c apply:saved];
+    if (!ok) fprintf(stderr,"M11 picker hit testing or scroll feedback failed\n");
+    else fprintf(stderr,"M11 verified both picker labels and exclusive hover across ten models\n");
+    return ok;
+}
+
 // Exercise the native editor and controls only in the isolated loopback fixture.
 bool ply_agent_probe(int pane,int code) {
     if (!getenv("PLY_CHECK_M11") || !getenv("PLY_CHECK_URL") || !getenv("PLY_FIXTURE_DIR"))return false;
@@ -631,15 +697,16 @@ bool ply_agent_probe(int pane,int code) {
            [c permissionChoices].itemArray[ask].state!=NSControlStateValueOn) return false;
         [c effortMenu:c.modelButton];
         if(!c.effortPopover.shown || c.effortLevels.count!=4) return false;
+        if (!plyCheckModelPicker(c)) return false;
         [c modelMenu:nil];
         NSResponder *current=c.effortPopover.firstResponder;
         if (![current isKindOfClass:PlyModelRow.class] || ![(PlyModelRow *)current selectedTint]) return false;
         [c showEffortContent];
         if (!c.modelContent.hidden || c.effortContent.hidden) return false;
         [c adjustEffort:c.persistentButton];
-        if(![c.effortLabel.stringValue isEqual:@"Persistent"]) return false;
+        if(![c.chooseModel.effort isEqual:@"Persistent"]) return false;
         [c adjustEffort:c.resetEffort];
-        if(![c.effortLabel.stringValue isEqual:@"Medium"]) return false;
+        if(![c.chooseModel.effort isEqual:@"Medium"]) return false;
         // Exercise the real popover hit target and verify preview vs commit.
         PlyEffortSlider *slider=c.effortSlider;
         NSWindow *window=slider.window;
@@ -654,7 +721,7 @@ bool ply_agent_probe(int pane,int code) {
         if ([rootView hitTest:[rootView.superview convertPoint:down.locationInWindow fromView:nil]]!=slider) return false;
         [window sendEvent:down];
         [window sendEvent:pointer(NSEventTypeLeftMouseDragged,.65)];
-        BOOL preview=[c.effortLabel.stringValue isEqual:@"High"] && [c.modelButton.suffix isEqual:@"Medium"];
+        BOOL preview=[c.chooseModel.effort isEqual:@"High"] && [c.modelButton.suffix isEqual:@"Medium"];
         [window sendEvent:pointer(NSEventTypeLeftMouseUp,.65)];
         if (!preview) return false;
         [c.effortPopover close];

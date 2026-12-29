@@ -151,31 +151,126 @@ typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
 }
 @end
 
-// Arrow navigation stays local to the list and never commits on focus.
+// Both lines are drawn by one button. No child label can intercept a click.
+@interface PlyModelChoice : PlyAgentButton
+@property(nonatomic,copy) NSString *effort;
+@end
+@implementation PlyModelChoice
+- (BOOL)isFlipped { return YES; }
+- (void)setEffort:(NSString *)effort {
+    _effort=effort.copy;
+    self.accessibilityLabel=[NSString stringWithFormat:@"Choose model, %@, %@",self.title,effort];
+    self.needsDisplay=YES;
+}
+- (void)drawRect:(NSRect)dirty {
+    [self drawInteractionWithRadius:11];
+    NSMutableParagraphStyle *style=[NSMutableParagraphStyle new];
+    style.alignment=NSTextAlignmentCenter;
+    style.lineBreakMode=NSLineBreakByTruncatingTail;
+    CGFloat width=NSWidth(self.bounds)-12;
+    NSDictionary *heading=@{NSFontAttributeName:[NSFont systemFontOfSize:19 weight:NSFontWeightMedium],
+        NSForegroundColorAttributeName:NSColor.systemBlueColor, NSParagraphStyleAttributeName:style};
+    [self.effort drawInRect:NSMakeRect(6,4,width,24) withAttributes:heading];
+    NSDictionary *detail=@{NSFontAttributeName:[NSFont systemFontOfSize:14],
+        NSForegroundColorAttributeName:NSColor.secondaryLabelColor, NSParagraphStyleAttributeName:style};
+    CGFloat textWidth=MIN(width-14,ceil([self.title sizeWithAttributes:detail].width));
+    CGFloat x=floor((NSWidth(self.bounds)-textWidth-12)/2);
+    [self.title drawInRect:NSMakeRect(x,30,textWidth,19) withAttributes:detail];
+    NSBezierPath *arrow=[NSBezierPath bezierPath];
+    CGFloat edge=x+textWidth+6;
+    [arrow moveToPoint:NSMakePoint(edge,35)];
+    [arrow lineToPoint:NSMakePoint(edge+3,38)];
+    [arrow lineToPoint:NSMakePoint(edge,41)];
+    arrow.lineCapStyle=NSLineCapStyleRound;
+    arrow.lineJoinStyle=NSLineJoinStyleRound;
+    arrow.lineWidth=1.5;
+    [NSColor.secondaryLabelColor setStroke];
+    [arrow stroke];
+}
+@end
+
+// A scroll can move several rows under a stationary mouse without delivering
+// matching per-row exit events. The document owns exactly one highlighted row.
 @interface PlyModelRow : PlyComposerButton
 @end
+@interface PlyModelList : NSView
+@property(nonatomic,weak) PlyModelRow *activeRow;
+- (void)activate:(PlyModelRow *)row keyboard:(BOOL)keyboard;
+- (void)pointAt:(NSPoint)point;
+@end
+@implementation PlyModelList
+- (BOOL)isFlipped { return YES; }
+- (instancetype)initWithFrame:(NSRect)frame {
+    if (!(self=[super initWithFrame:frame])) return nil;
+    [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
+        options:NSTrackingMouseEnteredAndExited|NSTrackingMouseMoved|NSTrackingActiveInKeyWindow|NSTrackingInVisibleRect
+        owner:self userInfo:nil]];
+    return self;
+}
+- (void)activate:(PlyModelRow *)row keyboard:(BOOL)keyboard {
+    if (_activeRow==row && row.selectedTint==keyboard) return;
+    _activeRow.hovered=NO;
+    _activeRow.selectedTint=NO;
+    _activeRow=row;
+    row.hovered=!keyboard;
+    row.selectedTint=keyboard;
+}
+- (void)pointAt:(NSPoint)point {
+    PlyModelRow *hit=nil;
+    if ([self mouse:point inRect:self.visibleRect]) {
+        for (NSView *child in self.subviews) {
+            if ([child isKindOfClass:PlyModelRow.class] && [self mouse:point inRect:child.frame]) {
+                hit=(PlyModelRow *)child;
+                break;
+            }
+        }
+    }
+    [self activate:hit keyboard:NO];
+}
+- (void)mouseMoved:(NSEvent *)event {
+    [self pointAt:[self convertPoint:event.locationInWindow fromView:nil]];
+}
+- (void)mouseEntered:(NSEvent *)event { [self mouseMoved:event]; }
+- (void)mouseExited:(NSEvent *)event { [self activate:nil keyboard:NO]; }
+- (void)clipScrolled:(NSNotification *)note {
+    if (self.hiddenOrHasHiddenAncestor || !self.window.keyWindow) return;
+    [self pointAt:[self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil]];
+}
+@end
+
 @implementation PlyModelRow
+- (BOOL)tracksPointer { return NO; }
 - (BOOL)acceptsFirstResponder { return self.enabled; }
 - (BOOL)becomeFirstResponder {
     if (![super becomeFirstResponder]) return NO;
-    self.selectedTint=YES;
-    self.needsDisplay=YES;
     [self scrollRectToVisible:self.bounds];
+    [(PlyModelList *)self.superview activate:self keyboard:YES];
     return YES;
 }
 - (BOOL)resignFirstResponder {
     if (![super resignFirstResponder]) return NO;
-    self.selectedTint=NO;
-    self.needsDisplay=YES;
+    if (self.selectedTint) [(PlyModelList *)self.superview activate:nil keyboard:NO];
     return YES;
 }
+- (void)drawRect:(NSRect)dirty {
+    [super drawRect:dirty];
+    if (self.selectedTint) {
+        [[NSColor.keyboardFocusIndicatorColor colorWithAlphaComponent:.65] setStroke];
+        [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds,1.5,1.5) xRadius:8 yRadius:8] stroke];
+    }
+}
 - (void)keyDown:(NSEvent *)event {
-    if (event.keyCode==36 || event.keyCode==76) { [self performClick:nil]; return; }
+    PlyModelList *list=(PlyModelList *)self.superview;
+    PlyModelRow *current=list.activeRow ?: self;
+    if (event.keyCode==36 || event.keyCode==76 || event.keyCode==49) { [current performClick:nil]; return; }
     if (event.keyCode==125 || event.keyCode==126) {
-        NSArray *rows=self.superview.subviews;
-        NSInteger index=[rows indexOfObjectIdenticalTo:self];
-        NSInteger next=index+(event.keyCode==125?1:-1);
-        if (next>=0 && next<(NSInteger)rows.count) [self.window makeFirstResponder:rows[next]];
+        NSArray *rows=list.subviews;
+        NSInteger index=[rows indexOfObjectIdenticalTo:current];
+        NSInteger next=MAX(0,MIN((NSInteger)rows.count-1,index+(event.keyCode==125?1:-1)));
+        PlyModelRow *row=rows[next];
+        [self.window makeFirstResponder:row];
+        [row scrollRectToVisible:row.bounds];
+        [list activate:row keyboard:YES];
         return;
     }
     [super keyDown:event];
@@ -209,15 +304,26 @@ static NSString *plyModelName(NSString *value) {
 @property(nonatomic, copy) void (^preview)(NSInteger index);
 @property(nonatomic) BOOL pointerTracking;
 @property(nonatomic) CGFloat trackingFraction;
+@property(nonatomic) BOOL hovered;
 @end
 @implementation PlyEffortSlider
+- (instancetype)initWithFrame:(NSRect)frame {
+    if (!(self=[super initWithFrame:frame])) return nil;
+    [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
+        options:NSTrackingMouseEnteredAndExited|NSTrackingActiveInKeyWindow|NSTrackingInVisibleRect
+        owner:self userInfo:nil]];
+    return self;
+}
+- (void)mouseEntered:(NSEvent *)event { self.hovered=YES; self.needsDisplay=YES; }
+- (void)mouseExited:(NSEvent *)event { self.hovered=NO; self.needsDisplay=YES; }
 - (void)drawRect:(NSRect)dirty {
     NSRect track = NSInsetRect(self.bounds, 1, (NSHeight(self.bounds)-30)/2);
     CGFloat start = NSMinX(track)+15, end = NSMaxX(track)-15;
     CGFloat step = (end-start)/MAX(1,self.numberOfTickMarks-1);
     CGFloat x = self.pointerTracking ? start + self.trackingFraction*(end-start) : start + self.integerValue*step;
-    x = MIN(NSWidth(self.bounds)-17,MAX(17,x));
-    [[NSColor.labelColor colorWithAlphaComponent:.075] setFill];
+    CGFloat radius=self.pointerTracking ? 19 : self.enabled && self.hovered ? 18 : 17;
+    x=MIN(NSWidth(self.bounds)-radius-1,MAX(radius+1,x));
+    [[NSColor.labelColor colorWithAlphaComponent:self.enabled && self.hovered ? .11 : .075] setFill];
     [[NSBezierPath bezierPathWithRoundedRect:track xRadius:15 yRadius:15] fill];
     if (x > start) {
         [NSColor.systemBlueColor setFill];
@@ -228,7 +334,6 @@ static NSString *plyModelName(NSString *value) {
         [[(i < self.integerValue ? NSColor.whiteColor : NSColor.labelColor) colorWithAlphaComponent:.24] setFill];
         [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(start+i*step-2,NSMidY(track)-2,4,4)] fill];
     }
-    CGFloat radius = self.pointerTracking ? 19 : 17;
     NSRect knob = NSMakeRect(x-radius,NSMidY(track)-radius,2*radius,2*radius);
     [NSColor.whiteColor setFill];
     NSBezierPath *path = [NSBezierPath bezierPathWithOvalInRect:knob];
@@ -359,11 +464,11 @@ static NSString *plyModelName(NSString *value) {
 @property(nonatomic,strong) PlyComposerPopup *usagePopover;
 @property(nonatomic,strong) NSView *effortContent, *modelContent;
 @property(nonatomic,strong) NSScrollView *modelListScroll;
-@property(nonatomic,strong) NSView *modelList;
+@property(nonatomic,strong) PlyModelList *modelList;
 @property(nonatomic,strong) NSButton *modelBack;
 @property(nonatomic,strong) PlyEffortSlider *effortSlider;
-@property(nonatomic,strong) NSButton *speedToggle, *resetEffort, *persistentButton, *chooseModel;
-@property(nonatomic,strong) NSTextField *effortLabel;
+@property(nonatomic,strong) PlyComposerButton *speedToggle, *resetEffort, *persistentButton;
+@property(nonatomic,strong) PlyModelChoice *chooseModel;
 @property(nonatomic,copy) NSArray<NSString *> *effortLevels;
 @property(nonatomic, strong) PlyComposerButton *sendButton, *stopButton, *voiceButton, *directoryButton, *permissionButton, *usageButton;
 @property(nonatomic, strong) NSPopover *attachmentPopover;
@@ -1592,6 +1697,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
 - (void)modelMenu:(id)sender {
     if (!self.effortPopover.shown) [self effortMenu:nil];
     if (!self.effortPopover.shown) return;
+    [self.modelList activate:nil keyboard:NO];
     self.effortContent.hidden = YES;
     self.modelContent.hidden = NO;
     for (NSView *view in self.modelList.subviews.copy) [view removeFromSuperview];
@@ -1609,6 +1715,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
         row.target=self;
         row.action=@selector(selectModel:);
         row.bordered=NO;
+        row.focusRingType=NSFocusRingTypeNone;
         row.font=[NSFont systemFontOfSize:13];
         row.title=plyModelName(name.length ? name : identifier);
         row.composerStyle=PlyComposerButtonFooter;
@@ -1619,7 +1726,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
         row.toolTip = plyComposerString(entry[@"description"]);
         row.accessibilityLabel = [NSString stringWithFormat:@"%@%@", plyModelName(name.length ? name : identifier), selected ? @", selected" : @""];
         row.tag = (NSInteger)[plyComposerArray(self.state[@"models"]) indexOfObjectIdenticalTo:entry];
-        row.frame = NSMakeRect(4, y, 294, 34);
+        row.frame = NSMakeRect(0,y,0,34);
         [self.modelList addSubview:row];
         y += 34;
     }
@@ -1629,12 +1736,19 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
         [self.modelList addSubview:empty];
         y = 34;
     }
-    self.modelList.frame = NSMakeRect(0, 0, 304, y);
+    CGFloat listHeight=MIN(238,MAX(34,y));
+    self.modelListScroll.frame=NSMakeRect(8,8,316,listHeight);
+    self.modelBack.frame=NSMakeRect(8,listHeight+13,316,32);
+    // Leave room for both overlay and always-visible system scrollers.
+    self.modelList.frame=NSMakeRect(0,0,316,y);
+    [self.modelListScroll tile];
+    CGFloat width=NSWidth(self.modelListScroll.contentView.bounds);
+    CGFloat gutter=y>listHeight && self.modelListScroll.scrollerStyle==NSScrollerStyleOverlay ? 15 : 0;
+    [self.modelList setFrameSize:NSMakeSize(width,y)];
+    for (NSView *child in self.modelList.subviews)
+        if ([child isKindOfClass:PlyModelRow.class]) [child setFrameSize:NSMakeSize(width-gutter,34)];
     [self.modelListScroll.contentView scrollToPoint:NSZeroPoint];
     [self.modelListScroll reflectScrolledClipView:self.modelListScroll.contentView];
-    CGFloat listHeight = MIN(238, MAX(34,y));
-    self.modelListScroll.frame = NSMakeRect(10, 8, 304, listHeight);
-    self.modelBack.frame = NSMakeRect(12, listHeight+10, 300, 32);
     NSView *anchor = self.modelButton.hidden ? (self.moreButton.hidden ? self.attachButton : self.moreButton) : self.modelButton;
     [self.effortPopover showAt:anchor size:NSMakeSize(332, listHeight+50)];
     plyChatReveal(self.modelContent,8,0);
@@ -1659,6 +1773,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     [self showEffortContent];
 }
 - (void)showEffortContent {
+    [self.modelList activate:nil keyboard:NO];
     BOOL returning=!self.modelContent.hidden;
     self.modelContent.hidden = YES;
     self.effortContent.hidden = NO;
@@ -1756,17 +1871,17 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     NSString *current = plyComposerString(self.state[@"effort"]);
     if (!current.length) current = base;
     NSUInteger index = [levels indexOfObject:current];
+    self.chooseModel.title=self.modelButton.title;
     if (!self.effortSlider.pointerTracking)
-        self.effortLabel.stringValue = !levels.count && !persistent ? @"Reasoning unavailable" :
+        self.chooseModel.effort = !levels.count && !persistent ? @"Reasoning unavailable" :
             current.length ? plyEffortName(current) : @"Default";
-    self.chooseModel.title = [self.modelButton.title stringByAppendingString:@" ›"];
     self.effortSlider.enabled = levels.count > 1;
     self.effortSlider.hidden = !levels.count;
     self.effortSlider.maxValue = MAX(1,(NSInteger)levels.count-1);
     self.effortSlider.numberOfTickMarks = levels.count;
     if (index == NSNotFound) index = [levels indexOfObject:base];
     if (!self.effortSlider.pointerTracking) self.effortSlider.integerValue = index == NSNotFound ? 0 : index;
-    self.effortSlider.accessibilityValueDescription = self.effortLabel.stringValue;
+    self.effortSlider.accessibilityValueDescription = self.chooseModel.effort;
     self.speedToggle.enabled = self.supportsFast;
     BOOL fast = [self.state[@"fast"] boolValue];
     NSImage *bolt = [NSImage imageWithSystemSymbolName:fast ? @"bolt.fill" : @"bolt" accessibilityDescription:@"Fast mode"];
@@ -1777,6 +1892,8 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     self.speedToggle.toolTip = [self.state[@"fast"] boolValue] ? @"Disable fast mode" : @"Enable fast mode";
     self.resetEffort.enabled = [levels containsObject:base] && ![base isEqual:current];
     self.persistentButton.hidden = !persistent;
+    self.persistentButton.selectedTint=[current isEqual:@"persistent"];
+    self.speedToggle.selectedTint=fast;
     self.persistentButton.contentTintColor = [current isEqual:@"persistent"] ? NSColor.systemBlueColor : NSColor.secondaryLabelColor;
     self.effortSlider.frame = NSMakeRect(15,10,persistent ? 253 : 302,41);
     [self.effortSlider setNeedsDisplay:YES];
@@ -1812,6 +1929,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
 }
 - (void)windowWillClose:(NSNotification *)note {
     if (note.object == self.effortPopover) {
+        [self.modelList activate:nil keyboard:NO];
         self.effortSlider.pointerTracking = NO;
         self.modelButton.selectedTint = [self.state[@"plan"] boolValue];
         [self.modelButton setNeedsDisplay:YES];
@@ -1834,40 +1952,36 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
         self.modelListScroll.drawsBackground = NO;
         self.modelListScroll.hasVerticalScroller = YES;
         self.modelListScroll.autohidesScrollers = YES;
-        self.modelList = [[PlyComposerFlippedView alloc] initWithFrame:NSZeroRect];
+        self.modelListScroll.horizontalScrollElasticity=NSScrollElasticityNone;
+        self.modelListScroll.verticalScroller.controlSize=NSControlSizeSmall;
+        self.modelList=[[PlyModelList alloc] initWithFrame:NSZeroRect];
+        self.modelListScroll.contentView.postsBoundsChangedNotifications=YES;
+        [NSNotificationCenter.defaultCenter addObserver:self.modelList selector:@selector(clipScrolled:)
+            name:NSViewBoundsDidChangeNotification object:self.modelListScroll.contentView];
         self.modelListScroll.documentView = self.modelList;
         [self.modelContent addSubview:self.modelListScroll];
-        self.modelBack = [NSButton buttonWithTitle:@"‹  Reasoning effort" target:self action:@selector(showEffortContent)];
-        self.modelBack.bordered = NO;
-        self.modelBack.alignment = NSTextAlignmentLeft;
-        self.modelBack.font = [NSFont systemFontOfSize:15 weight:NSFontWeightMedium];
-        [self.modelContent addSubview:self.modelBack];
-        self.effortLabel = [NSTextField labelWithString:@""];
-        self.effortLabel.frame = NSMakeRect(48,87,236,25);
-        self.effortLabel.alignment = NSTextAlignmentCenter;
-        self.effortLabel.font = [NSFont systemFontOfSize:19 weight:NSFontWeightMedium];
-        self.effortLabel.textColor = NSColor.systemBlueColor;
-        [self.effortContent addSubview:self.effortLabel];
-        self.chooseModel = [NSButton buttonWithTitle:@"" target:self action:@selector(modelMenu:)];
-        self.chooseModel.frame = NSMakeRect(45,64,242,25);
-        self.chooseModel.font = [NSFont systemFontOfSize:15];
-        self.chooseModel.cell.lineBreakMode = NSLineBreakByTruncatingTail;
-        self.chooseModel.bordered = NO;
-        self.chooseModel.contentTintColor = NSColor.secondaryLabelColor;
+        PlyComposerButton *back=plyComposerButton(@"Reasoning effort",nil,@"Back to reasoning effort",self,@selector(showEffortContent));
+        back.composerStyle=PlyComposerButtonFooter;
+        back.decorSymbol=@"chevron.left";
+        back.font=[NSFont systemFontOfSize:14 weight:NSFontWeightMedium];
+        self.modelBack=back;
+        [self.modelContent addSubview:back];
+        self.chooseModel=[[PlyModelChoice alloc] initWithFrame:NSMakeRect(45,59,242,56)];
+        self.chooseModel.target=self;
+        self.chooseModel.action=@selector(modelMenu:);
+        self.chooseModel.bordered=NO;
+        self.chooseModel.toolTip=@"Choose model";
         [self.effortContent addSubview:self.chooseModel];
-        NSButton *(^control)(NSString *,NSString *,CGFloat,CGFloat) = ^NSButton *(NSString *icon,NSString *name,CGFloat x,CGFloat y) {
-            NSButton *button = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:icon accessibilityDescription:name] target:self action:@selector(adjustEffort:)];
-            button.frame = NSMakeRect(x,y,36,36);
-            button.bordered = NO;
-            button.toolTip = name;
+        PlyComposerButton *(^control)(NSString *,NSString *,CGFloat,CGFloat) = ^PlyComposerButton *(NSString *icon,NSString *name,CGFloat x,CGFloat y) {
+            PlyComposerButton *button=plyComposerButton(@"",icon,name,self,@selector(adjustEffort:));
+            button.frame=NSMakeRect(x,y,36,36);
             [self.effortContent addSubview:button];
             return button;
         };
-        self.speedToggle = control(@"bolt",@"Fast mode",5,81);
-        self.resetEffort = control(@"arrow.counterclockwise",@"Reset reasoning effort",285,81);
+        self.speedToggle = control(@"bolt",@"Fast mode",7,75);
+        self.resetEffort = control(@"arrow.counterclockwise",@"Reset reasoning effort",289,75);
         self.persistentButton = control(@"infinity",@"Persistent · Keep working on long-running tasks",279,13);
-        self.persistentButton.bezelStyle = NSBezelStyleCircular;
-        self.persistentButton.bordered = YES;
+
         self.effortSlider = [[PlyEffortSlider alloc] initWithFrame:NSZeroRect];
         self.effortSlider.target = self;
         self.effortSlider.action = @selector(adjustEffort:);
@@ -1880,9 +1994,9 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
         self.effortSlider.preview = ^(NSInteger index) {
             PlyAgentComposer *composer = weakSelf;
             if (index >= 0 && index < (NSInteger)composer.effortLevels.count) {
-                composer.effortLabel.stringValue = plyEffortName(composer.effortLevels[index]);
-                composer.effortSlider.accessibilityValueDescription = composer.effortLabel.stringValue;
-                [composer.effortLabel displayIfNeeded];
+                composer.chooseModel.effort = plyEffortName(composer.effortLevels[index]);
+                composer.effortSlider.accessibilityValueDescription = composer.chooseModel.effort;
+                [composer.chooseModel displayIfNeeded];
             }
         };
         [self.effortContent addSubview:self.effortSlider];
