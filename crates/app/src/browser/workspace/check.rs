@@ -9,6 +9,8 @@ pub(crate) struct Check {
     token: String,
     count: u32,
     midflight: bool,
+    find_step: i32,
+    first_match: i32,
     mixed: usize,
     metal: Id,
     inspector: Id,
@@ -26,6 +28,8 @@ impl Check {
             token: String::new(),
             count: 0,
             midflight: false,
+            find_step: 0,
+            first_match: 0,
             mixed: 0,
             metal: 0,
             inspector: 0,
@@ -563,7 +567,46 @@ impl Check {
             29 => {
                 assert_eq!(s.ws.tabs.len(), 3);
                 assert!(s.nav.url.ends_with("?links"));
-                s.engine.click_id(s.ws.id(), 35, 45);
+                let id = s.ws.id();
+                if self.find_step == 0 {
+                    s.command(139, tx);
+                    assert_eq!(s.engine.find_probe(id, 0), 0);
+                    s.command(140, tx);
+                } else {
+                    let result = s.engine.find_probe(id, self.find_step);
+                    assert!(result >= 0, "find field lost focus");
+                    if result == 0
+                        || (self.find_step == 3 && result == self.first_match)
+                        || (self.find_step == 4 && result != self.first_match)
+                    {
+                        self.after = Instant::now() + Duration::from_millis(30);
+                        return false;
+                    }
+                    match self.find_step {
+                        // Chromium can report the total before selecting a match.
+                        1 => s.command(141, tx),
+                        2 => {
+                            self.first_match = result;
+                            s.command(141, tx);
+                        }
+                        3 => s.command(142, tx),
+                        4 => {
+                            assert_eq!(s.engine.find_probe(id, -1), 0);
+                            s.command(140, tx);
+                        }
+                        5 => s.command(143, tx),
+                        6 => println!(
+                            "Verified live Chromium find, next, previous, no results and page focus"
+                        ),
+                        _ => unreachable!(),
+                    }
+                }
+                if self.find_step < 6 {
+                    self.find_step += 1;
+                    self.after = Instant::now() + Duration::from_millis(60);
+                    return true;
+                }
+                s.engine.click_id(id, 35, 45);
                 delay = 520;
             }
             30 => {

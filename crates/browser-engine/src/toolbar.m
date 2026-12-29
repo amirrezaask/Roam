@@ -223,8 +223,10 @@ static void updateProgress(NSView *context, NSDictionary *model) {
 
 void ply_toolbar(const unsigned char *bytes, size_t n) {
     NSData *data = [NSData dataWithBytesNoCopy:(void *)bytes length:n freeWhenDone:NO];
-    if (snapshot == lastSnapshot && [lastToolbar isEqualToData:data])
+    if (snapshot == lastSnapshot && [lastToolbar isEqualToData:data]) {
+        if (pageFind) positionFind();
         return;
+    }
     NSView *parent = root();
     if (!parent)
         return;
@@ -271,6 +273,8 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
         }
     }
     activePane = [m[@"paneID"] intValue];
+    if (pageFind && (pageFind.pane != activePane || !browser)) dismissFind();
+    positionFind();
     multiplePanes = [m[@"multiple"] boolValue];
     canDetach = [m[@"canDetach"] boolValue];
     if (zoom && !restoreGlass) {

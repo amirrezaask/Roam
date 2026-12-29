@@ -57,6 +57,9 @@ fn commands() -> Vec<Command> {
             &[
                 ("Command Palette", 36, "⌘K"),
                 ("Open Address", 1, "⌘L"),
+                ("Find on Page", 139, "⌘F"),
+                ("Next Match", 141, "⌘G"),
+                ("Previous Match", 142, "⇧⌘G"),
                 ("Privacy", 65, "⌥⌘P"),
                 ("Git Sync", 66, ""),
                 ("Back", 2, "⌘["),

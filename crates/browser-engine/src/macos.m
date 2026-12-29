@@ -707,6 +707,7 @@ void ply_focus_shell(void) {
     [shell.window makeFirstResponder:shell];
 }
 // A sibling above the native CEF tiles keeps the editor visible over live pages.
+#include "find.m"
 static NSButton *location;
 void ply_address_hide(void);
 @interface PlyAddress : NSView <NSTextFieldDelegate>
@@ -860,6 +861,7 @@ static NSImageView *addressSymbol(NSString *name) {
 }
 
 void ply_address_show(const uint8_t *bytes, size_t n, bool anchored) {
+    dismissFind();
     ply_address_hide();
     NSView *parent = root();
     PlyAddress *overlay = [[PlyAddress alloc] initWithFrame:parent.bounds];
@@ -1236,6 +1238,16 @@ void ply_monitor(void) {
           ply_open_settings();
           return nil;
       }
+      if (pageFind && event.window == pageFind.window) {
+          if (event.type == NSEventTypeLeftMouseDown &&
+              NSPointInRect([view convertPoint:event.locationInWindow fromView:nil], pageFind.frame))
+              return event;
+          if (event.type == NSEventTypeKeyDown && event.keyCode == 53 &&
+              ![(NSTextView *)pageFind.field.currentEditor hasMarkedText]) {
+              emit(143, pageFind.pane, 1);
+              return nil;
+          }
+      }
       if (pressedClose && (event.type == NSEventTypeLeftMouseDragged ||
                            event.type == NSEventTypeLeftMouseUp)) {
           PlyTabClose *button = pressedClose;
@@ -1428,6 +1440,9 @@ void ply_monitor(void) {
       if (!code)
           return event;
 
+      if (code.intValue >= 139 && code.intValue <= 143 && location.hidden &&
+          !(code.intValue == 139 && [event.window.firstResponder isKindOfClass:PlyTerminal.class]))
+          return event;
       emit(code.intValue, 0, 0);
       return nil;
     };

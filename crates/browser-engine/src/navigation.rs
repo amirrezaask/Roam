@@ -110,6 +110,11 @@ unsafe extern "C" {
     fn ply_check_close();
     fn ply_check_tab_close() -> bool;
     fn ply_check_address() -> bool;
+    fn ply_find_show(pane: i32);
+    fn ply_find_probe(pane: i32, step: i32) -> i32;
+    fn ply_find_query(pane: i32) -> *const std::ffi::c_char;
+    fn ply_find_hide(pane: i32);
+    fn ply_find_result(pane: i32, current: i32, total: i32);
     fn ply_agent_command(id: i32, code: i32);
     fn ply_check_restore() -> bool;
     fn ply_check_hover() -> bool;
@@ -205,9 +210,17 @@ wrap_display_handler! {
 
 wrap_load_handler! {
     struct Load {
+        pane: i32,
         shared: Arc<Shared>,
     }
     impl LoadHandler {
+        fn on_load_start(&self, _browser: Option<&mut Browser>, frame: Option<&mut cef::Frame>,
+            _transition: TransitionType) {
+            if frame.is_some_and(|frame| frame.is_main() != 0) {
+                // SAFETY: CEF commits a new document on the UI thread. Discard its predecessor's matches.
+                unsafe { ply_find_hide(self.pane) };
+            }
+        }
         fn on_load_end(&self,_browser:Option<&mut Browser>,frame:Option<&mut cef::Frame>,_status:i32){
             if !self.shared.renderer_crashed.load(Ordering::Acquire) && let Some(frame)=frame{protection::cosmetics(&self.shared,frame);}
         }
@@ -414,12 +427,24 @@ wrap_context_menu_handler! {
     }
 }
 
+wrap_find_handler! {
+    struct PageMatches { pane: i32 }
+    impl FindHandler {
+        fn on_find_result(&self, _browser: Option<&mut Browser>, _identifier: i32, count: i32,
+            _selection: Option<&cef::Rect>, current: i32, _complete: i32) {
+            // SAFETY: CEF delivers find updates on the shared AppKit UI thread.
+            unsafe { ply_find_result(self.pane, current, count) };
+        }
+    }
+}
+
 wrap_client! {
     struct WebClient { pane:i32,
         shared: Arc<Shared>,
     }
     impl Client {
         fn context_menu_handler(&self)->Option<ContextMenuHandler>{Some(PaneMenu::new(self.pane,true))}
+        fn find_handler(&self) -> Option<FindHandler> { Some(PageMatches::new(self.pane)) }
         fn permission_handler(&self)->Option<PermissionHandler>{Some(permissions::handler(self.shared.clone()))}
         fn download_handler(&self) -> Option<DownloadHandler> {
             Some(downloads::Downloads::new())
@@ -429,7 +454,7 @@ wrap_client! {
             Some(Location::new(self.shared.clone()))
         }
         fn load_handler(&self) -> Option<LoadHandler> {
-            Some(Load::new(self.shared.clone()))
+            Some(Load::new(self.pane, self.shared.clone()))
         }
         fn life_span_handler(&self) -> Option<LifeSpanHandler> {
             Some(WebLife::new(self.shared.clone()))
@@ -510,10 +535,8 @@ impl Engine {
     }
     pub fn check_address(&self) {
         // SAFETY: the isolated browser fixture owns the live AppKit window on the main thread.
-        assert!(
-            unsafe { ply_check_address() },
-            "address field placement or focus failed"
-        );
+        let valid = unsafe { ply_check_address() };
+        assert!(valid, "address field placement or focus failed");
     }
     pub fn check_tab_close(&self) {
         // SAFETY: the isolated M3 fixture owns the live AppKit controls on the main thread.
@@ -903,6 +926,49 @@ impl Engine {
                 return None;
             }
             Some(std::ffi::CStr::from_ptr(ptr).to_str().ok()?.to_owned())
+        }
+    }
+
+    pub fn find_probe(&self, id: usize, step: i32) -> i32 {
+        // SAFETY: the isolated loopback fixture runs on AppKit's main thread.
+        unsafe { ply_find_probe(id as i32, step) }
+    }
+    pub fn find_on_page(&self, id: usize, code: i32) {
+        let Some(host) = self.page(id).and_then(|page| page.browser.host()) else {
+            return;
+        };
+        let pane = id as i32;
+        if matches!(code, 143 | 144) {
+            host.stop_finding(1);
+            if code == 143 {
+                // SAFETY: A focus change already removed the view. Only explicit dismissal
+                // removes a matching search view here on AppKit's main thread.
+                unsafe { ply_find_hide(pane) };
+                host.set_focus(1);
+            }
+            return;
+        }
+        // SAFETY: The field lives on this thread. Copy its text before calling CEF.
+        let raw = unsafe { ply_find_query(pane) };
+        if code == 139 || raw.is_null() {
+            if code != 140 {
+                host.set_focus(0);
+                // SAFETY: AppKit creates or selects its own field on the shared UI thread.
+                unsafe { ply_find_show(pane) };
+            }
+            return;
+        }
+        // SAFETY: The non-null NSString UTF-8 bytes live through the current event.
+        let query = unsafe { std::ffi::CStr::from_ptr(raw) }.to_string_lossy();
+        if query.is_empty() {
+            host.stop_finding(1);
+        } else {
+            host.find(
+                Some(&CefString::from(query.as_ref())),
+                i32::from(code != 142),
+                0,
+                i32::from(code != 140),
+            );
         }
     }
 

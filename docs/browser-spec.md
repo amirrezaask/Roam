@@ -11,7 +11,7 @@ An open-source, keyboard-first macOS workspace with Browser, Terminal and Agent 
 - Default visual direction is borderless, edge-to-edge page content. Avoid a decorative frame.
 - Offer three sidebar behaviors. Keep it visible and collapsible, hide it until hover or shortcut, or reveal it only by shortcut.
 - The focused pane supplies contextual toolbar actions and shortcuts. Keep tab groups, new tab, split and unzoom in stable positions. Browser panes offer navigation, search and inspection. DevTools offers a close action. Every future pane type defines its own controls.
-- Keep the toolbar free of addresses and domain chips. With a browser pane focused, ⌘L or the magnifier opens a floating address editor. Opening a pane leaves the editor hidden. Escape or an outside click cancels.
+- Use Safari as the visual and interaction reference for browser panes. Show the focused site in the toolbar. Clicking it or pressing ⌘L selects the full address in place, with local suggestions below. Escape or an outside click cancels editing. Keep other pane types’ own toolbar tools.
 - Use conventional, extensively customizable macOS shortcuts. Provide a polished shortcut editor in Settings. Assign alternative bindings for Bookmark and Save Page.
 
 ## Tabs and sessions
@@ -53,7 +53,7 @@ Use [live pane references](pane-interview.md#cross-pane-decisions) across tabs a
 
 ## Navigation and commands
 - Center one unified palette in the window. Accept URLs and Google searches by default. Allow changing engines and defining search aliases. Support > commands, @ open tabs, # tab groups and ! aliases such as !gh, !yt and !w.
-- ⌘T immediately selects an empty tab in the current group. ⌘L opens the floating address editor. ⌘Enter forces a new tab.
+- ⌘T immediately selects an empty tab and focuses the toolbar address. ⌘Enter forces a new tab. ⌘F searches the current page with Chromium. Return or ⌘G advances through matches and Shift reverses direction.
 - By default, plain clicks navigate in place for same-site links and open an independent new pane for external links. Make this policy configurable. ⌘Click opens a new tab and ⌥Click uses the current pane. No Peek. Make placement configurable. New panes always receive focus and own independent navigation histories. Never automatically reuse a child pane. Defer pane locking.
 - Centralize browser actions in a command registry shared by the palette, shortcuts and menus. Plan for third-party command contributions later.
 - Default bindings are ⌘T empty tab, ⌘L edit focused URL, ⌘K commands, ⌘⇧T restore closed tab or pane, ⌘D split right, ⌘⇧D split down, ⌘⇧Enter toggle zoom, ⌘W close focused pane, ⌘⇧W close tab and ⌘S toggle sidebar.

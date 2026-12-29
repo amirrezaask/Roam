@@ -424,6 +424,13 @@ impl Window {
         let area = self.ws.area.get();
         let n = self.ws.tabs.len();
         match code {
+            139..=143 if self.focused_kind() == PaneKind::Browser => {
+                if self.editing {
+                    self.perform(Action::Page, tx);
+                }
+                self.engine.find_on_page(id, code);
+                return;
+            }
             66 => return self.ws.git.show(&self.engine),
             65 if self.focused_kind() == PaneKind::Browser => return self.engine.privacy(id),
             57 | 63 | 64 if self.focused_kind() != PaneKind::Browser => return,
@@ -535,6 +542,23 @@ impl Window {
     }
     pub(super) fn input(&mut self, event: Input, tx: &mut Tx) -> bool {
         let Input { mut code, x, y } = event;
+        if code == 144 {
+            self.engine.find_on_page(x as Id, code);
+            return false;
+        }
+        if (139..=143).contains(&code) {
+            // Search controls carry the originating pane. A keyboard or palette
+            // command acts on whichever pane has focus when dispatched.
+            if y != 0. && x as Id != self.ws.id() {
+                return false;
+            }
+            if code == 139 && self.focused_kind() == PaneKind::Terminal {
+                self.terminal_event(111, self.ws.id(), tx);
+            } else {
+                self.command(code, tx);
+            }
+            return true;
+        }
         // A context menu belongs to the clicked pane, even if another pane
         // still has keyboard focus. Ignore actions from a stale menu.
         if code == 132 {

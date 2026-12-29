@@ -30,6 +30,8 @@ Use ⌘T for a new tab with the address field focused. In Settings → Appearanc
 
 With a browser pane focused, press ⌘L or click the toolbar address to edit the full URL or search Google. Return opens it and Escape cancels editing. Use ⌘[ and ⌘] for history, ⌘R to reload and ⌥⌘I to toggle Chromium DevTools in an adjacent pane. After building, launch again with `open target/debug/Ply.app`.
 
+Use ⌘F to find text on the current page. Return or ⌘G advances to the next match. Hold Shift to go backward. Escape closes Find.
+
 Use ⌘B to bookmark a page, ⇧⌘B to search bookmarks, ⌘Y for history, ⇧⌘N for a private window and ⌘J for downloads. See [M5 local data](docs/m5.md).
 
 Press ⌥⌘P to review blocked requests, change site protections or add filter lists. See [M6 privacy](docs/m6.md).
