@@ -11,7 +11,7 @@ Ply is a keyboard-first browser for Apple Silicon Macs running macOS 26 or later
 
 ## Run the browser
 
-Use an Apple Silicon Mac with macOS 26+, Rust, Xcode command line tools and CMake. The first build fetches the pinned Rune revision, CEF SDK and GhosttyKit. Run `scripts/ghostty` before using Cargo directly. Run from the repository root.
+Use an Apple Silicon Mac with macOS 26+, Rust, Xcode command line tools and CMake. The first build fetches the pinned Rune revision, CEF SDK and GhosttyKit. Run `scripts/ghostty && scripts/cef-sdk` before using Cargo directly on a clean checkout. Run from the repository root.
 
 ```sh
 scripts/ply
@@ -29,17 +29,17 @@ scripts/check-m9              # Mixed native panes and Chromium
 scripts/check-m10             # Embedded Ghostty, shell lifecycle and input
 ```
 
-### Optional local H.264 and AAC playback
+### Video playback
 
-The official CEF build lacks the codecs used by sites such as Telewebion. To opt in, download the Apple Silicon `macosarm64_minimal.tar.bz2` from [Anomaly’s CEF 158.0.7 release](https://github.com/anomalyco/cef-builds/releases/tag/158.0.7%2Bg8900448%2Bchromium-158.0.8127.108). This third-party engine runs every site you visit. The installer checks the pinned SHA-256 before extraction.
+Development, release and DMG builds use [Anomaly’s CEF 158.0.7](https://github.com/anomalyco/cef-builds/releases/tag/158.0.7%2Bg8900448%2Bchromium-158.0.8127.108) for H.264 and AAC playback. After a clean, the build downloads the Apple Silicon SDK from GitHub and verifies its pinned SHA-256 before extraction. A failed download or checksum stops the build. To prepare an offline build, pass the matching archive to `scripts/cef-sdk --install-codecs ARCHIVE`.
 
 ```sh
-scripts/cef-sdk --install-codecs ~/Downloads/cef_binary_158.0.7+g8900448+chromium-158.0.8127.108_macosarm64_minimal.tar.bz2
 scripts/ply --build-only
-scripts/check-media           # Offline playback test with FFmpeg, libx264 and AAC
+scripts/check-media           # Local H.264/AAC playback, requires FFmpeg with libx264 and AAC
+PLY_TEST_APP=/Volumes/Ply/Ply.app scripts/check-media  # With the DMG mounted
 ```
 
-The selection lives under `target/m0` and applies to `scripts/ply` and `scripts/package --app-only`. Cleaning the target directory removes it. To use the official SDK for one build, run `CEF_PATH="$PWD/target/m0/sdk" scripts/ply`. DMG builds default to the official SDK. An explicit `CEF_PATH` overrides either default.
+Set `CEF_PATH` to override the SDK explicitly. For Cargo with a custom target directory, use `CEF_PATH="$(scripts/cef-sdk)" cargo build` after preparing GhosttyKit. When updating CEF, keep the Cargo bindings, `.cargo/config.toml`, and the SDK version and checksum in `scripts/cef-sdk` in sync. Review the upstream release’s codec licensing notice before redistributing builds.
 
 ### Browser controls
 

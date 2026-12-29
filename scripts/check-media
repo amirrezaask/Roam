@@ -25,7 +25,13 @@ source.onsourceopen = async () => {
         buffer.onupdateend = () => source.endOfStream();
         buffer.appendBuffer(await (await fetch("/clip")).arrayBuffer());
         await video.play();
-        video.requestVideoFrameCallback(() => finish("decoded"));
+        let frame = false;
+        video.requestVideoFrameCallback(() => { frame = true; });
+        video.onended = () => {
+            if (!frame) return finish("no video frame");
+            if (!(video.webkitAudioDecodedByteCount > 0)) return finish("no decoded AAC audio");
+            finish("decoded");
+        };
     } catch (error) { finish(String(error)); }
 };
 video.src = URL.createObjectURL(source);
@@ -47,7 +53,8 @@ class Site(BaseHTTPRequestHandler):
 
 
 os.chdir(Path(__file__).resolve().parents[1])
-exe = Path(os.environ.get("CARGO_TARGET_DIR", "target")) / "debug/Ply.app/Contents/MacOS/Ply"
+default_app = Path(os.environ.get("CARGO_TARGET_DIR", "target")) / "debug/Ply.app"
+exe = Path(os.environ.get("PLY_TEST_APP", default_app)) / "Contents/MacOS/Ply"
 clip = subprocess.check_output([
     "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=24",
     "-f", "lavfi", "-i", "anullsrc", "-t", "1", "-threads", "1",
@@ -64,4 +71,4 @@ with tempfile.TemporaryDirectory() as temp, HTTPServer(("127.0.0.1", 0), Site) a
         server.shutdown()
 if results != ["decoded"]:
     raise SystemExit(f"MediaSource playback failed: {results}")
-print("Decoded a video frame from an H.264/AAC MediaSource stream")
+print("Decoded H.264 video and AAC audio via MediaSource")

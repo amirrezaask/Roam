@@ -3,11 +3,8 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
-if [[ "${1:-}" == --app-only ]]; then
-    export CEF_PATH="${CEF_PATH:-$(scripts/cef-sdk)}"
-else
-    export CEF_PATH="${CEF_PATH:-$(scripts/cef-sdk --distribution)}"
-fi
+CEF_PATH=$(scripts/cef-sdk)
+export CEF_PATH
 mkdir -p "$CARGO_TARGET_DIR/dist"
 # Core Location rejects a second signature for a connected bundle ID.
 check_release_closed() {
