@@ -64,7 +64,7 @@ static NSImage *plyMediaImage(NSString *path, NSString *uri, size_t maxPixel) {
     return result;
 }
 
-@interface PlyMediaCard : NSButton
+@interface PlyMediaCard : PlyAgentButton
 @property(nonatomic, copy) NSString *mediaKind;
 @property(nonatomic, copy) NSString *mediaPath;
 @property(nonatomic, copy) NSString *mediaURI;
@@ -78,6 +78,7 @@ static NSImage *plyMediaImage(NSString *path, NSString *uri, size_t maxPixel) {
     NSBezierPath *outline = [NSBezierPath bezierPathWithRoundedRect:bounds xRadius:12 yRadius:12];
     [NSColor.controlBackgroundColor setFill];
     [outline fill];
+    [self drawInteractionWithRadius:12];
     [(self.window.firstResponder == self ? NSColor.keyboardFocusIndicatorColor :
         [NSColor.separatorColor colorWithAlphaComponent:0.65]) setStroke];
     outline.lineWidth = self.window.firstResponder == self ? 2 : 1;
@@ -95,6 +96,7 @@ static NSImage *plyMediaImage(NSString *path, NSString *uri, size_t maxPixel) {
         [self.thumbnail drawInRect:dest fromRect:NSZeroRect operation:NSCompositingOperationSourceOver
             fraction:1 respectFlipped:YES hints:nil];
         [NSGraphicsContext restoreGraphicsState];
+        [self drawInteractionWithRadius:12];
         return;
     } else {
         NSString *symbol = imageKind ? @"photo" :

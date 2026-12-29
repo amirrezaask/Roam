@@ -685,7 +685,7 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
             if (button) {
                 [previous removeObjectForKey:tag];
             } else {
-                button = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"doc.on.doc"
+                button = [PlyAgentButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"doc.on.doc"
                     accessibilityDescription:nil] target:self action:@selector(codeAction:)];
                 button.bordered = NO;
                 button.contentTintColor = NSColor.secondaryLabelColor;

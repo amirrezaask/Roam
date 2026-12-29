@@ -22,6 +22,64 @@ static void plyChatReveal(NSView *view, CGFloat dx, CGFloat dy) {
     animate(view.layer,@"transform.translation.x",@(dx),@0,seconds);
     animate(view.layer,@"transform.translation.y",@(dy),@0,seconds);
 }
+// Borderless Agent controls share one set of interaction states. Keep AppKit's
+// own tracking areas intact (including tooltips and accessibility tracking).
+@interface PlyAgentButton : NSButton
+@property(nonatomic) BOOL hovered;
+@property(nonatomic) BOOL selectedTint;
+@property(nonatomic,strong) NSTrackingArea *pointerArea;
+- (BOOL)tracksPointer;
+- (void)drawInteractionWithRadius:(CGFloat)radius;
+@end
+@implementation PlyAgentButton
+- (BOOL)tracksPointer { return YES; }
+- (void)setHovered:(BOOL)value {
+    if (_hovered==value) return;
+    _hovered=value;
+    self.needsDisplay=YES;
+}
+- (void)setSelectedTint:(BOOL)value {
+    if (_selectedTint==value) return;
+    _selectedTint=value;
+    self.needsDisplay=YES;
+}
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    if (![self tracksPointer]) return;
+    if (!_pointerArea) {
+        _pointerArea=[[NSTrackingArea alloc] initWithRect:NSZeroRect
+            options:NSTrackingMouseEnteredAndExited|NSTrackingActiveInKeyWindow|NSTrackingInVisibleRect
+            owner:self userInfo:nil];
+        [self addTrackingArea:_pointerArea];
+    }
+    self.hovered=self.window.keyWindow && !self.hiddenOrHasHiddenAncestor &&
+        [self mouse:[self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil] inRect:self.visibleRect];
+}
+- (void)mouseEntered:(NSEvent *)event {
+    if (event.trackingArea==_pointerArea) self.hovered=YES;
+    else [super mouseEntered:event];
+}
+- (void)mouseExited:(NSEvent *)event {
+    if (event.trackingArea==_pointerArea) self.hovered=NO;
+    else [super mouseExited:event];
+}
+- (void)resetCursorRects {
+    [super resetCursorRects];
+    if (self.enabled && self.action) [self addCursorRect:self.visibleRect cursor:NSCursor.pointingHandCursor];
+}
+- (void)drawInteractionWithRadius:(CGFloat)radius {
+    if (!self.enabled || !self.action) return;
+    CGFloat alpha=self.highlighted ? .16 : self.hovered ? .085 : self.selectedTint ? .055 : 0;
+    if (!alpha) return;
+    [[NSColor.labelColor colorWithAlphaComponent:alpha] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds,1,1) xRadius:radius yRadius:radius] fill];
+}
+- (void)drawRect:(NSRect)dirty {
+    if (!self.bordered) [self drawInteractionWithRadius:8];
+    [super drawRect:dirty];
+}
+@end
+
 #include "agent_history.m"
 #include "agent_timeline.m"
 #include "agent_approval.m"
@@ -48,10 +106,9 @@ static NSString *const agentCLI = @"PlyAgentExecutable";
 static NSString *const agentNotifications = @"PlyAgentNotifications";
 
 static NSButton *agentButton(NSString *name,NSString *tip,id target, SEL action) {
-    NSButton *button=[NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:name accessibilityDescription:tip] target:target action:action];
+    NSButton *button=[PlyAgentButton buttonWithImage:[NSImage imageWithSystemSymbolName:name accessibilityDescription:tip] target:target action:action];
     button.bordered=NO;
     button.bezelStyle=NSBezelStyleToolbar;
-    button.showsBorderOnlyWhileMouseInside=YES;
     button.accessibilityLabel=button.toolTip=tip;
     return button;
 }

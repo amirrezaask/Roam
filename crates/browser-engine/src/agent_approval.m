@@ -49,7 +49,7 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
 }
 @end
 
-@interface PlyApprovalAction : NSButton
+@interface PlyApprovalAction : PlyAgentButton
 @property(nonatomic) BOOL pill;
 @property(nonatomic) BOOL primary;
 @end
@@ -62,13 +62,13 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
     NSColor *ink = NSColor.labelColor;
     if (self.primary) {
         NSColor *fill = self.enabled ? NSColor.labelColor : NSColor.secondaryLabelColor;
-        if (self.highlighted && self.enabled) fill = NSColor.secondaryLabelColor;
+        if (self.enabled) fill=[NSColor.labelColor colorWithAlphaComponent:self.highlighted ? .65 : self.hovered ? .82 : 1];
         [fill setFill];
         [path fill];
         ink = NSColor.windowBackgroundColor;
     } else {
-        if (self.highlighted && self.enabled) {
-            [[NSColor.labelColor colorWithAlphaComponent:.07] setFill];
+        if ((self.highlighted || self.hovered) && self.enabled) {
+            [[NSColor.labelColor colorWithAlphaComponent:self.highlighted ? .16 : .085] setFill];
             [path fill];
         }
         [NSColor.separatorColor setStroke];
@@ -195,7 +195,7 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
         _icon.imageScaling = NSImageScaleProportionallyDown;
         [_icon setAccessibilityElement:NO];
         [self addSubview:_icon];
-        _close = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"xmark"
+        _close = [PlyAgentButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"xmark"
             accessibilityDescription:nil] target:self action:@selector(deny:)];
         _close.bordered = NO;
         _close.contentTintColor = NSColor.secondaryLabelColor;
@@ -210,7 +210,7 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
         _pencil.imageScaling = NSImageScaleProportionallyDown;
         [_pencil setAccessibilityElement:NO];
         [_replySurface addSubview:_pencil];
-        _dictate = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"mic"
+        _dictate = [PlyAgentButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"mic"
             accessibilityDescription:nil] target:self action:@selector(dictate:)];
         _dictate.bordered = NO;
         _dictate.contentTintColor = NSColor.labelColor;

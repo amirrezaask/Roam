@@ -48,7 +48,7 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
     return out;
 }
 
-@interface PlyTLButton : NSButton
+@interface PlyTLButton : PlyAgentButton
 @property(nonatomic, copy) void (^invoke)(void);
 @property(nonatomic) BOOL disclosure;
 @property(nonatomic) BOOL expanded;
@@ -81,7 +81,7 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
 }
 @end
 
-@interface PlyTLActionButton : NSButton
+@interface PlyTLActionButton : PlyAgentButton
 @property(nonatomic,copy) void (^focused)(BOOL);
 @end
 @implementation PlyTLActionButton
@@ -254,7 +254,6 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
     b.bordered=NO;
     b.bezelStyle=NSBezelStyleToolbar;
     b.contentTintColor=NSColor.secondaryLabelColor;
-    b.showsBorderOnlyWhileMouseInside=YES;
     b.toolTip=b.accessibilityLabel=title;
     b.hidden=NO;
     b.alphaValue=0;
@@ -667,21 +666,11 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
 
 // The rail is an index of user messages. Native buttons give each tick a
 // keyboard-accessible destination and a tooltip without obscuring the text.
-@interface PlyChatTick : NSButton
-@property BOOL hovered;
-@property NSTrackingArea *tracking;
+@interface PlyChatTick : PlyAgentButton
 @end
 @implementation PlyChatTick
-- (void)updateTrackingAreas {
-    [super updateTrackingAreas];
-    if (_tracking) [self removeTrackingArea:_tracking];
-    _tracking=[[NSTrackingArea alloc]initWithRect:NSZeroRect options:NSTrackingInVisibleRect|NSTrackingActiveInKeyWindow|NSTrackingMouseEnteredAndExited owner:self userInfo:nil];
-    [self addTrackingArea:_tracking];
-}
-- (void)mouseEntered:(NSEvent *)event {self.hovered=YES;self.needsDisplay=YES;}
-- (void)mouseExited:(NSEvent *)event {self.hovered=NO;self.needsDisplay=YES;}
 - (void)drawRect:(NSRect)dirty {
-    CGFloat width=self.hovered?14:8;
+    CGFloat width=self.highlighted?10:self.hovered?14:8;
     [(self.hovered?NSColor.labelColor:self.state?NSColor.secondaryLabelColor:NSColor.tertiaryLabelColor) setFill];
     [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(floor((NSWidth(self.bounds)-width)/2),floor(NSMidY(self.bounds)-1.5),width,3) xRadius:1 yRadius:1] fill];
 }

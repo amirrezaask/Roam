@@ -27,12 +27,10 @@ typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
     PlyComposerButtonAttachment
 };
 
-@interface PlyComposerButton : NSButton
-@property(nonatomic) BOOL hovered;
+@interface PlyComposerButton : PlyAgentButton
 @property(nonatomic) BOOL reservesCheckmark;
 @property(nonatomic, copy) NSString *suffix;
 @property(nonatomic) CGFloat fraction;
-@property(nonatomic) BOOL selectedTint;
 @property(nonatomic) PlyComposerButtonStyle composerStyle;
 @property(nonatomic, copy) NSString *decorSymbol;
 @property(nonatomic, strong) NSColor *decorColor;
@@ -40,17 +38,9 @@ typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
 @property(nonatomic, strong) NSColor *titleColor;
 @end
 @implementation PlyComposerButton
-- (void)updateTrackingAreas {
-    [super updateTrackingAreas];
-    for (NSTrackingArea *area in self.trackingAreas) [self removeTrackingArea:area];
-    [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
-        options:NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect
-        owner:self userInfo:nil]];
-}
-- (void)mouseEntered:(NSEvent *)event { self.hovered = YES; [self setNeedsDisplay:YES]; }
-- (void)mouseExited:(NSEvent *)event { self.hovered = NO; [self setNeedsDisplay:YES]; }
 - (void)drawRect:(NSRect)dirty {
     if (self.composerStyle == PlyComposerButtonUsage) {
+        [self drawInteractionWithRadius:13];
         NSPoint center = NSMakePoint(NSMidX(self.bounds), NSMidY(self.bounds));
         NSBezierPath *ring = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(center.x - 6, center.y - 6, 12, 12)];
         ring.lineWidth = 2.5;
@@ -62,18 +52,20 @@ typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
         arc.lineCapStyle = NSLineCapStyleRound;
         [NSColor.secondaryLabelColor setStroke];
         [arc stroke];
-        if (self.hovered) {
-            [[NSColor.labelColor colorWithAlphaComponent:.06] setFill];
-            [[NSBezierPath bezierPathWithOvalInRect:NSInsetRect(self.bounds, 1, 1)] fill];
-        }
         return;
     }
     if (self.composerStyle == PlyComposerButtonPrimary) {
-        NSRect circle = NSInsetRect(self.bounds, 5, 5);
-        NSColor *fill = self.enabled ? NSColor.labelColor : plyComposerColor(.78, .34, 1);
-        if (self.enabled && (self.hovered || self.highlighted)) fill = NSColor.secondaryLabelColor;
-        if (self.enabled && [self.decorSymbol isEqual:@"arrow.up"]) {
-            fill = self.highlighted ? NSColor.selectedContentBackgroundColor : [NSColor colorWithSRGBRed:58.0/255 green:131.0/255 blue:247.0/255 alpha:1];
+        CGFloat inset=self.enabled && self.highlighted ? 6 : 5;
+        NSRect circle = NSInsetRect(self.bounds, inset, inset);
+        NSColor *fill=plyComposerColor(.78,.34,1);
+        if (self.enabled) {
+            if ([self.decorSymbol isEqual:@"arrow.up"]) {
+                fill=[NSColor colorWithSRGBRed:58.0/255 green:131.0/255 blue:247.0/255 alpha:1];
+                if (self.highlighted || self.hovered)
+                    fill=[fill blendedColorWithFraction:self.highlighted ? .24 : .12 ofColor:NSColor.blackColor];
+            } else {
+                fill=[NSColor.labelColor colorWithAlphaComponent:self.highlighted ? .65 : self.hovered ? .82 : 1];
+            }
         }
         [fill setFill];
         [[NSBezierPath bezierPathWithOvalInRect:circle] fill];
@@ -91,11 +83,11 @@ typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
                  operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
         return;
     }
-    if ((self.hovered || self.highlighted || self.selectedTint) && self.enabled) {
-        NSColor *color = NSColor.labelColor;
-        [[color colorWithAlphaComponent:self.selectedTint ? .10 : .07] setFill];
-        [[NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, 1, 1) xRadius:(self.suffix ? 17 : 9) yRadius:(self.suffix ? 17 : 9)] fill];
+    if (self.composerStyle == PlyComposerButtonIcon) {
+        [super drawRect:dirty];
+        return;
     }
+    [self drawInteractionWithRadius:self.suffix ? 17 : 9];
     if (self.composerStyle == PlyComposerButtonAttachment) {
         NSSize imageSize = self.attachmentImage.size;
         CGFloat scale = imageSize.width > 0 && imageSize.height > 0 ? MIN(26 / imageSize.width, 26 / imageSize.height) : 1;
@@ -156,7 +148,6 @@ typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
                  attributes:attributes];
         return;
     }
-    [super drawRect:dirty];
 }
 @end
 
