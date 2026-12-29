@@ -9,14 +9,41 @@ static NSAlert *permissionAlert;
 static uint64_t permissionId;
 static NSMutableArray<NSValue *> *permissionResults;
 
-bool ply_permission_visible(void *handle) {
+static uint64_t notificationRequest;
+
+static void permissionResult(uint64_t identifier, BOOL allowed) {
+    PlyPermissionResult result = {identifier, allowed};
+    if (!permissionResults) permissionResults = [NSMutableArray array];
+    [permissionResults addObject:[NSValue valueWithBytes:&result objCType:@encode(PlyPermissionResult)]];
+}
+
+static void authorizeNotifications(uint64_t identifier) {
+    notificationRequest = identifier;
+    [UNUserNotificationCenter.currentNotificationCenter
+        requestAuthorizationWithOptions:UNAuthorizationOptionAlert | UNAuthorizationOptionSound
+        completionHandler:^(BOOL granted, NSError *error) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (notificationRequest != identifier) return;
+                permissionResult(identifier, granted && !error);
+                if ((!granted || error) && root().window && !root().window.attachedSheet) {
+                    NSAlert *alert = [NSAlert new];
+                    alert.messageText = @"Ply can’t send notifications";
+                    alert.informativeText = @"Check System Settings → Notifications → Ply, then try again.";
+                    [alert addButtonWithTitle:@"OK"];
+                    [alert beginSheetModalForWindow:root().window completionHandler:nil];
+                }
+            });
+        }];
+}
+
+bool ply_permission_visible(void *handle, uint64_t pending) {
     if (!handle || !NSThread.isMainThread)
         return false;
     NSView *view = (__bridge NSView *)handle;
     NSWindow *window = root().window;
     NSWindow *child = view.window;
     BOOL docked = child && child.parentWindow == window && child.isVisible;
-    BOOL key = window.isKeyWindow || (docked && child.isKeyWindow) ||
+    BOOL key = (pending && notificationRequest == pending) || window.isKeyWindow || (docked && child.isKeyWindow) ||
                (permissionAlert.window.isKeyWindow && permissionAlert.window.sheetParent == window);
     return window && window.isVisible && key && (child == window || docked) &&
            !view.isHiddenOrHasHiddenAncestor && !NSIsEmptyRect(view.visibleRect);
@@ -24,8 +51,8 @@ bool ply_permission_visible(void *handle) {
 
 bool ply_permission_show(uint64_t identifier, void *handle, const unsigned char *originBytes,
                          size_t originLength, const unsigned char *descriptionBytes,
-                         size_t descriptionLength) {
-    if (!ply_permission_visible(handle) || permissionAlert || root().window.attachedSheet)
+                         size_t descriptionLength, bool notifications) {
+    if (!ply_permission_visible(handle, 0) || permissionAlert || root().window.attachedSheet)
         return false;
     NSString *origin = [[NSString alloc] initWithBytes:originBytes
                                                 length:originLength
@@ -38,10 +65,11 @@ bool ply_permission_show(uint64_t identifier, void *handle, const unsigned char 
     NSAlert *alert = [NSAlert new];
     alert.alertStyle = NSAlertStyleInformational;
     alert.messageText = @"Website permission";
-    alert.informativeText =
+    alert.informativeText = notifications ?
+        [NSString stringWithFormat:@"Allow %@ to send notifications? You can change this in Website Permissions.", origin] :
         [NSString stringWithFormat:@"%@ wants to access %@.", origin, description];
     NSButton *deny = [alert addButtonWithTitle:@"Deny"];
-    NSButton *allow = [alert addButtonWithTitle:@"Allow Once"];
+    NSButton *allow = [alert addButtonWithTitle:notifications ? @"Allow" : @"Allow Once"];
     deny.keyEquivalent = @"\r";
     allow.keyEquivalent = @"";
     permissionAlert = alert;
@@ -53,12 +81,9 @@ bool ply_permission_show(uint64_t identifier, void *handle, const unsigned char 
                      permissionAlert = nil;
                      permissionId = 0;
                  }
-                 PlyPermissionResult result = {identifier, response == NSAlertSecondButtonReturn};
-                 if (!permissionResults)
-                     permissionResults = [NSMutableArray array];
-                 [permissionResults
-                     addObject:[NSValue valueWithBytes:&result
-                                              objCType:@encode(PlyPermissionResult)]];
+                 BOOL allow = response == NSAlertSecondButtonReturn;
+                 if (notifications && allow) authorizeNotifications(identifier);
+                 else permissionResult(identifier, allow);
                }];
     return true;
 }
@@ -73,6 +98,7 @@ bool ply_permission_result(PlyPermissionResult *result) {
 }
 
 void ply_permission_cancel(uint64_t identifier) {
+    if (notificationRequest == identifier) notificationRequest = 0;
     if (permissionAlert && permissionId == identifier) {
         NSWindow *sheet = permissionAlert.window;
         if (sheet.sheetParent)

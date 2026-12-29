@@ -61,6 +61,8 @@ Press **⌘,** for [Settings and keyboard shortcuts](docs/m4.md). See [M3 sideba
 
 ## Release build
 
+For daily permission testing, quit the previous release, then run `scripts/package --app-only` and `open target/dist/Ply.app`. This locally signed build has a separate macOS identity from the development app. Quit any other copy using the normal profile before switching so Ply can retain website logins. See [macOS permission checks](docs/m6.md#checking-website-permissions).
+
 Run `scripts/package` for a local Apple Silicon disk image. See the [release checklist](docs/m8.md) and [manual upgrade guide](docs/upgrade.md).
 
 In Settings → Startup you can suspend inactive tabs after 15 minutes. This is off by default. A crashed renderer can be restarted with ⌘R.

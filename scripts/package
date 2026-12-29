@@ -5,6 +5,16 @@ cd "$(dirname "$0")/.."
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
 export CEF_PATH="${CEF_PATH:-$CARGO_TARGET_DIR/m0/sdk}"
 mkdir -p "$CARGO_TARGET_DIR/dist"
+# Core Location rejects a second signature for a connected bundle ID.
+check_release_closed() {
+    if [[ -n "$(lsappinfo find bundleid=org.ply.browser)" ]]; then
+        echo "Quit the running release copy of Ply before replacing it. The development app can stay open." >&2
+        exit 1
+    fi
+}
+if [[ "${1:-}" == --app-only ]]; then
+    check_release_closed
+fi
 work=$(mktemp -d "$CARGO_TARGET_DIR/dist/stage.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 stage="$work/image"
@@ -38,6 +48,20 @@ for helper in "$contents"/Frameworks/*.app; do
 done
 codesign "${flags[@]}" "$app"
 codesign --verify --deep --strict --verbose=2 "$app"
+if [[ "${1:-}" == --app-only ]]; then
+    check_release_closed
+    dest="$CARGO_TARGET_DIR/dist/Ply.app"
+    if [[ -e "$dest" ]]; then
+        [[ ! -L "$dest" && "$(plutil -extract CFBundleIdentifier raw "$dest/Contents/Info.plist")" == org.ply.browser ]] || exit 1
+        mv "$dest" "$work/previous.app"
+    fi
+    if ! mv "$app" "$dest"; then
+        if [[ -d "$work/previous.app" ]]; then mv "$work/previous.app" "$dest"; fi
+        exit 1
+    fi
+    echo "$dest"
+    exit 0
+fi
 out="$CARGO_TARGET_DIR/dist/Ply-$version-arm64$suffix.dmg"
 hdiutil create -quiet -volname Ply -srcfolder "$stage" -format UDZO -fs HFS+ "$work/Ply.dmg"
 if [[ "$identity" != - ]]; then

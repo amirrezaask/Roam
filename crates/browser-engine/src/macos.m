@@ -1,5 +1,6 @@
 // Rune owns the event loop. AppKit owns native controls and CEF hosts.
 #import <AppKit/AppKit.h>
+#include "web_notifications.m"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <QuartzCore/QuartzCore.h>
 
@@ -100,6 +101,7 @@ bool ply_begin_pump(void) {
 void ply_bootstrap(bool regular) {
     [PlyApplication sharedApplication];
     if (!regular) return;
+    installWebBanners();
     externalLinks = [NSMutableArray array];
     [NSAppleEventManager.sharedAppleEventManager setEventHandler:NSApp
         andSelector:@selector(openWebLink:reply:) forEventClass:kInternetEventClass

@@ -55,6 +55,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/find.m");
     println!("cargo:rerun-if-changed=src/downloads.m");
     println!("cargo:rerun-if-changed=src/permissions.m");
+    println!("cargo:rerun-if-changed=src/web_notifications.m");
     println!("cargo:rerun-if-changed=src/shield.m");
     println!("cargo:rerun-if-changed=src/git.m");
     println!("cargo:rerun-if-changed=src/topics.swift");

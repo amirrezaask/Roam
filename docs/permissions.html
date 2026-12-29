@@ -45,8 +45,12 @@ byId('notify').onclick = async () => {
     const permission = await Notification.requestPermission();
     byId('notice').value = permission;
     if (permission !== 'granted') return;
-    const n = new Notification('Ply permission test');
-    n.onshow = () => byId('notice').value = 'Notification shown';
+    const n = new Notification('Ply permission test', {body:'Click this notification to verify delivery.'});
+    n.onshow = () => byId('notice').value = 'Browser accepted notification. Click the macOS banner to confirm.';
+    n.onclick = () => {
+      byId('notice').value = 'Notification click received';
+      n.close();
+    };
     n.onerror = () => byId('notice').value = 'Delivery failed';
   } catch (e) { byId('notice').value = e.name; }
 };
@@ -55,6 +59,6 @@ byId('locate').onclick = () => {
   navigator.geolocation.getCurrentPosition(
     () => byId('geo').value = 'Location received',
     e => byId('geo').value = ['','Denied','Unavailable','Timed out'][e.code],
-    {timeout:15000});
+    {timeout:45000});
 };
 </script></html>

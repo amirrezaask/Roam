@@ -41,14 +41,22 @@ fn secure_origin(input: &str, origin_only: bool) -> Option<String> {
 }
 
 #[derive(Clone)]
-struct Callback(MediaAccessCallback, u32);
+enum Callback {
+    Media(MediaAccessCallback, u32),
+    Notifications(PermissionPromptCallback, u64),
+}
 
 impl Callback {
     fn finish(self, allow: bool) {
-        if allow {
-            self.0.cont(self.1);
-        } else {
-            self.0.cancel();
+        match self {
+            Self::Media(cb, bits) if allow => cb.cont(bits),
+            Self::Media(cb, _) => cb.cancel(),
+            Self::Notifications(cb, _) => cb.cont(if allow {
+                PermissionRequestResult::ACCEPT
+            } else {
+                // A failed system request or navigation must not permanently block the site.
+                PermissionRequestResult::DISMISS
+            }),
         }
     }
 }
@@ -86,7 +94,7 @@ impl Pending {
             && CefString::from(&self.frame.identifier()).to_string() == self.frame_id
             && secure_origin(&main_url, false).as_deref() == Some(self.origin.as_str())
             && secure_origin(&frame_url, false).as_deref() == Some(self.origin.as_str())
-            && visible(&self.browser)
+            && visible(&self.browser, self.id)
     }
 }
 
@@ -106,7 +114,7 @@ struct ResultEvent {
 }
 
 unsafe extern "C" {
-    fn ply_permission_visible(view: *mut c_void) -> bool;
+    fn ply_permission_visible(view: *mut c_void, pending: u64) -> bool;
     fn ply_permission_show(
         id: u64,
         view: *mut c_void,
@@ -114,6 +122,7 @@ unsafe extern "C" {
         origin_len: usize,
         description: *const u8,
         description_len: usize,
+        notifications: bool,
     ) -> bool;
     fn ply_permission_result(event: *mut ResultEvent) -> bool;
     fn ply_permission_cancel(id: u64);
@@ -127,10 +136,10 @@ fn view(browser: &Browser) -> Option<*mut c_void> {
     (!handle.is_null()).then_some(handle)
 }
 
-fn visible(browser: &Browser) -> bool {
+fn visible(browser: &Browser, pending: u64) -> bool {
     view(browser).is_some_and(|handle| {
         // SAFETY: CEF owns the live NSView and this callback runs on the UI thread.
-        unsafe { ply_permission_visible(handle) }
+        unsafe { ply_permission_visible(handle, pending) }
     })
 }
 
@@ -143,10 +152,13 @@ fn submit(
 ) {
     // All rejected requests are explicitly completed, including malformed requests.
     let prepare = || {
-        let description = description(callback.1)?;
+        let description = match &callback {
+            Callback::Media(_, bits) => description(*bits)?,
+            Callback::Notifications(..) => "notifications".to_owned(),
+        };
         let origin = secure_origin(&origin?.to_string(), true)?;
         let browser = browser?;
-        if shared.closed.load(Ordering::Acquire) || !visible(browser) {
+        if shared.closed.load(Ordering::Acquire) || !visible(browser, 0) {
             return None;
         }
         let main = browser.main_frame()?;
@@ -214,6 +226,7 @@ fn submit(
             origin.len(),
             description.as_ptr(),
             description.len(),
+            matches!(callback, Callback::Notifications(..)),
         )
     };
     if !shown && let Some(pending) = take(id) {
@@ -244,7 +257,7 @@ fn site_prompt(bits: u32) -> bool {
 }
 
 fn eligible(browser: Option<&Browser>, origin: Option<&CefString>) -> bool {
-    let Some(browser) = browser.filter(|b| visible(b)) else {
+    let Some(browser) = browser.filter(|b| visible(b, 0)) else {
         return false;
     };
     let Some(origin) = origin.and_then(|s| secure_origin(&s.to_string(), true)) else {
@@ -279,7 +292,7 @@ wrap_permission_handler! {
                 if frame.is_none() {
                     callback.cancel();
                 } else {
-                    submit(&self.shared, browser, frame, origin, Callback(callback.clone(), requested));
+                    submit(&self.shared, browser, frame, origin, Callback::Media(callback.clone(), requested));
                 }
             }
             1
@@ -287,18 +300,37 @@ wrap_permission_handler! {
         fn on_show_permission_prompt(
             &self,
             browser: Option<&mut Browser>,
-            _prompt_id: u64,
+            prompt_id: u64,
             origin: Option<&CefString>,
             requested: u32,
             callback: Option<&mut PermissionPromptCallback>,
         ) -> i32 {
             if self.persistent_tab && site_prompt(requested) && eligible(browser.as_deref(), origin) {
-                return 0;
+                if requested == PermissionRequestTypes::GEOLOCATION.get_raw() {
+                    return 0;
+                }
+                if let Some(cb) = callback {
+                    submit(&self.shared, browser, None, origin, Callback::Notifications(cb.clone(), prompt_id));
+                }
+                return 1;
             }
             if let Some(callback) = callback {
                 callback.cont(PermissionRequestResult::DENY);
             }
             1
+        }
+        fn on_dismiss_permission_prompt(&self, browser: Option<&mut Browser>, prompt_id: u64, _result: PermissionRequestResult) {
+            let id = STATE.with(|state| {
+                let state = state.borrow();
+                let p = state.pending.as_ref()?;
+                (matches!(&p.callback, Callback::Notifications(_, id) if *id == prompt_id)
+                    && p.browser.identifier() == browser?.identifier()).then_some(p.id)
+            });
+            if let Some(id) = id {
+                take(id);
+                // SAFETY: CEF dismissed this prompt on the shared AppKit thread.
+                unsafe { ply_permission_cancel(id) };
+            }
         }
     }
 }
@@ -349,6 +381,8 @@ pub(super) fn pump() {
         }
         if let Some(pending) = take(event.id) {
             let allow = event.allow && pending.valid();
+            // SAFETY: clear the completed system request on the shared AppKit thread.
+            unsafe { ply_permission_cancel(event.id) };
             pending.callback.finish(allow);
         }
     }
