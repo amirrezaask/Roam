@@ -67,6 +67,20 @@ static void placeClose(NSView *parent, NSRect row, NSArray *tab) {
     [button setRowHovered:parent.window.keyWindow && NSPointInRect(mouse, row)];
 }
 
+// A mouse-down can precede the tracking area's enter notification. Reveal
+// the real control before AppKit dispatches the event and Rune selects a row.
+static PlyTabClose *closeAtPoint(NSPoint windowPoint) {
+    for (PlyTabClose *button in closers.allValues) {
+        NSView *parent = button.superview;
+        if (parent.hiddenOrHasHiddenAncestor) continue;
+        NSPoint point = [parent convertPoint:windowPoint fromView:nil];
+        if (!NSPointInRect(point, button.frame)) continue;
+        [button setRowHovered:YES];
+        return button;
+    }
+    return nil;
+}
+
 // Reserve equal margins so showing the close control never shifts the title.
 static NSString *tabTitle(NSString *title, CGFloat available, NSFont *font) {
     NSDictionary *attrs = @{NSFontAttributeName:font};
@@ -99,6 +113,12 @@ static NSString *tabTitle(NSString *title, CGFloat available, NSFont *font) {
     if (i >= 0 && (NSUInteger)i < self.items.count)
         emit(97, [self.items[i][0] floatValue], 0);
 }
+@end
+
+@interface PlyLocationButton : NSButton
+@end
+@implementation PlyLocationButton
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
 @end
 
 static NSMutableDictionary<NSNumber *, NSButton *> *tools;
@@ -299,7 +319,9 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
         folder.toolTip=m[@"directory"];
     } else if (browser) {
         if (!location) {
-            location = [NSButton buttonWithTitle:@"" target:NSApp action:@selector(sidebarAction:)];
+            location = [[PlyLocationButton alloc] initWithFrame:NSZeroRect];
+            location.target = NSApp;
+            location.action = @selector(sidebarAction:);
             location.bordered = NO;
             location.tag = 1;
             location.font = [NSFont systemFontOfSize:13];
@@ -319,6 +341,7 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
         else
             tool(context, 4, @"arrow.clockwise", @"Reload", contextWidth-34, !empty);
         location.alphaValue = address.anchored ? 0 : 1;
+        location.accessibilityElement = !address.anchored;
         if (address.anchored) address.needsLayout = YES;
     } else if ([m[@"metal"] boolValue]) {
         tool(context, 74, @"eraser", @"Clear Test Text", 2, YES);
@@ -339,6 +362,18 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
     CGFloat left = start + contextWidth + 8;
     CGFloat width = MIN(MAX(0, right - left - 6), 212 * tabs.count);
     BOOL showStrip = horizontal && width >= 90;
+    if (showStrip) {
+        NSUInteger capacity = MAX(1, floor(width / 108));
+        if (capacity < tabs.count) {
+            NSUInteger active = 0;
+            for (NSArray *tab in tabs) {
+                if ([tab[2] boolValue]) break;
+                active++;
+            }
+            NSUInteger first = active > capacity/2 ? active - capacity/2 : 0;
+            tabs = [tabs subarrayWithRange:NSMakeRange(MIN(first, tabs.count-capacity), capacity)];
+        }
+    }
     CGFloat origin = left + (right - left - width - 6) / 2;
     NSView *strip = capsule(3, origin, showStrip ? width + 6 : 0);
     NSArray *rows = horizontal ? (showStrip ? tabs : @[]) : m[@"rail"];

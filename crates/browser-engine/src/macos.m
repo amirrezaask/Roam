@@ -710,6 +710,7 @@ void ply_address_hide(void);
 @property(nonatomic, strong) NSTextField *error;
 @property(nonatomic, strong) NSView *results;
 @property BOOL anchored;
+@property NSView *ring;
 @property NSInteger chosen;
 @property(copy) NSArray<NSString *> *destinations;
 @property(copy) NSString *typed;
@@ -731,6 +732,7 @@ static __weak PlyAddress *address;
     if (self.anchored) {
         NSRect target = location && !location.hidden
             ? [self convertRect:location.bounds fromView:location] : NSMakeRect(100, 10, self.bounds.size.width-200, 32);
+        self.ring.frame = NSMakeRect(NSMinX(target)-37, 7, NSWidth(target)+74, 38);
         self.field.frame = NSMakeRect(NSMinX(target)+3, 17, NSWidth(target)-6, 19);
         w = MIN(self.bounds.size.width-20, MAX(390, NSWidth(target)+72));
         CGFloat x = MAX(10, MIN(self.bounds.size.width-w-10, round(NSMidX(target)-w/2)));
@@ -761,6 +763,10 @@ static __weak PlyAddress *address;
 }
 - (NSView *)hitTest:(NSPoint)point {
     NSView *hit = [super hitTest:point];
+    if (self.anchored && hit == self.ring) {
+        NSPoint local = [self convertPoint:point fromView:self.superview];
+        return NSPointInRect(local, NSInsetRect(self.ring.frame, 37, 0)) ? self : nil;
+    }
     return self.anchored && hit == self ? nil : hit;
 }
 - (void)controlTextDidChange:(NSNotification *)note {
@@ -829,6 +835,10 @@ static __weak PlyAddress *address;
     [self submit:sender.tag command:32];
 }
 - (void)mouseDown:(NSEvent *)event {
+    if (self.anchored) {
+        [self.window makeFirstResponder:self.field];
+        return;
+    }
     if (!NSPointInRect([self convertPoint:event.locationInWindow fromView:nil], self.panel.frame))
         emit(6, 0, 0);
     else
@@ -870,6 +880,15 @@ void ply_address_show(const uint8_t *bytes, size_t n, bool anchored) {
     panel.layer.shadowOpacity = 0.35;
     panel.layer.shadowRadius = 26;
     panel.layer.shadowOffset = CGSizeMake(0, -8);
+    if (anchored) {
+        NSView *ring = overlay.ring = [NSView new];
+        ring.wantsLayer = YES;
+        ring.layer.cornerRadius = 19;
+        ring.layer.borderWidth = 2;
+        ring.layer.borderColor = [NSColor.keyboardFocusIndicatorColor colorWithAlphaComponent:0.72].CGColor;
+        [overlay addSubview:ring];
+        animate(ring.layer, @"opacity", @0, @1, duration * 0.45);
+    }
     [overlay addSubview:panel];
     if (!anchored) [panel addSubview:addressSymbol(@"magnifyingglass")];
     NSTextField *field = overlay.field = [NSTextField new];
@@ -897,6 +916,7 @@ void ply_address_show(const uint8_t *bytes, size_t n, bool anchored) {
         panel.layer.shadowOpacity = 0.18;
         panel.layer.shadowRadius = 14;
         location.alphaValue = 0;
+        location.accessibilityElement = NO;
     }
     address = overlay;
     editingAddress = YES;
@@ -1017,6 +1037,7 @@ void ply_address_hide(void) {
     if (!address)
         return;
     location.alphaValue = 1;
+    location.accessibilityElement = YES;
     [address removeFromSuperview];
     address = nil;
     editingAddress = NO;
@@ -1209,13 +1230,15 @@ void ply_monitor(void) {
           ply_open_settings();
           return nil;
       }
+      if (event.type == NSEventTypeLeftMouseDown && !(mods & NSEventModifierFlagControl) &&
+          (!address || address.anchored) && event.window == view.window) {
+          PlyTabClose *close = closeAtPoint(event.locationInWindow);
+          if (close && !close.selectedTab) return event;
+      }
       if (address.anchored && (event.type == NSEventTypeLeftMouseDown ||
                                event.type == NSEventTypeRightMouseDown)) {
           NSPoint point = [address.superview convertPoint:event.locationInWindow fromView:nil];
           if ([address hitTest:point]) return event;
-          NSView *hit = [view hitTest:[view.superview convertPoint:event.locationInWindow fromView:nil]];
-          if ([hit isKindOfClass:PlyTabClose.class] && !((PlyTabClose *)hit).selectedTab)
-              return event;
           // Dismiss without swallowing the original click on a tab, tool or page.
           ply_address_hide();
           emit(6, 0, 0);
@@ -1433,7 +1456,8 @@ bool ply_check_tab_close(void) {
         selected += button.selectedTab;
         [button setRowHovered:NO];
         if (button.hidden == button.selectedTab) return false;
-        [button setRowHovered:YES];
+        NSPoint windowPoint = [button convertPoint:NSMakePoint(11, 11) toView:nil];
+        if (closeAtPoint(windowPoint) != button) return false;
         NSView *shell = root();
         NSPoint p = [button convertPoint:NSMakePoint(11, 11) toView:shell.superview];
         if (button.hidden || [shell hitTest:p] != button) return false;
