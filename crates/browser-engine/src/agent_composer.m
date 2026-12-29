@@ -29,6 +29,7 @@ typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
 
 @interface PlyComposerButton : NSButton
 @property(nonatomic) BOOL hovered;
+@property(nonatomic) BOOL reservesCheckmark;
 @property(nonatomic, copy) NSString *suffix;
 @property(nonatomic) CGFloat fraction;
 @property(nonatomic) BOOL selectedTint;
@@ -126,6 +127,7 @@ typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
                 respectFlipped:YES hints:nil];
             left += size.width + 6;
         }
+        if (self.reservesCheckmark) left=27;
         if (self.composerStyle == PlyComposerButtonMenu) {
             NSBezierPath *chevron = [NSBezierPath bezierPath];
             CGFloat x = right - 4, y = NSMidY(self.bounds);
@@ -155,6 +157,37 @@ typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
         return;
     }
     [super drawRect:dirty];
+}
+@end
+
+// Arrow navigation stays local to the list and never commits on focus.
+@interface PlyModelRow : PlyComposerButton
+@end
+@implementation PlyModelRow
+- (BOOL)acceptsFirstResponder { return self.enabled; }
+- (BOOL)becomeFirstResponder {
+    if (![super becomeFirstResponder]) return NO;
+    self.selectedTint=YES;
+    self.needsDisplay=YES;
+    [self scrollRectToVisible:self.bounds];
+    return YES;
+}
+- (BOOL)resignFirstResponder {
+    if (![super resignFirstResponder]) return NO;
+    self.selectedTint=NO;
+    self.needsDisplay=YES;
+    return YES;
+}
+- (void)keyDown:(NSEvent *)event {
+    if (event.keyCode==36 || event.keyCode==76) { [self performClick:nil]; return; }
+    if (event.keyCode==125 || event.keyCode==126) {
+        NSArray *rows=self.superview.subviews;
+        NSInteger index=[rows indexOfObjectIdenticalTo:self];
+        NSInteger next=index+(event.keyCode==125?1:-1);
+        if (next>=0 && next<(NSInteger)rows.count) [self.window makeFirstResponder:rows[next]];
+        return;
+    }
+    [super keyDown:event];
 }
 @end
 
@@ -282,6 +315,7 @@ static NSString *plyModelName(NSString *value) {
     if (self.isShown) return;
     [parent addChildWindow:self ordered:NSWindowAbove];
     [self makeKeyAndOrderFront:nil];
+    plyChatReveal(self.contentView,0,-4);
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(applicationResigned:)
         name:NSApplicationDidResignActiveNotification object:nil];
     __weak PlyComposerPopup *weakSelf = self;
@@ -671,7 +705,10 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
         + 10 + [self surfaceHeight] + 18;
 }
 - (void)notifyLayout {
+    // A compact draft can switch to a wider multiline editor in one edit.
+    // Always measure against the resulting text container, not the previous one.
     [self arrangeComposer];
+    if ([self measureEditor]) [self arrangeComposer];
     CGFloat height = [self preferredHeight];
     if (fabs(height - self.lastHeight) > .5) {
         self.lastHeight = height;
@@ -682,8 +719,6 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     [super setFrameSize:size];
     if (fabs(size.width - self.lastWidth) > .5) {
         self.lastWidth = size.width;
-        [self arrangeComposer];
-        [self measureEditor];
         [self rebuildQueue];
         [self rebuildSuggestions];
         [self notifyLayout];
@@ -712,10 +747,13 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     y += 10;
     BOOL compact = [self compactComposer];
     CGFloat surfaceH = [self surfaceHeight], chip = [self chipHeight];
+    NSSize previous=self.surface.frame.size;
     self.surface.frame = NSMakeRect(1, y, MAX(0, w - 2), surfaceH);
-    CGPathRef shadowPath = CGPathCreateWithRoundedRect(NSRectToCGRect(self.surface.bounds), 22, 22, NULL);
-    self.surface.layer.shadowPath = shadowPath;
-    CGPathRelease(shadowPath);
+    if (!NSEqualSizes(previous,self.surface.frame.size)) {
+        CGPathRef shadowPath = CGPathCreateWithRoundedRect(NSRectToCGRect(self.surface.bounds), 22, 22, NULL);
+        self.surface.layer.shadowPath = shadowPath;
+        CGPathRelease(shadowPath);
+    }
     CGFloat innerW = MAX(0, w - 2);
     BOOL running = [self.state[@"running"] boolValue];
     BOOL hasDraft = [self.editor.string stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length || self.attachments.count;
@@ -786,16 +824,17 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     self.editor.frame = NSMakeRect(0, 0, MAX(0, self.editorScroll.contentSize.width),
                                    MAX(self.editorScroll.contentSize.height, ceil([self.editor.layoutManager usedRectForTextContainer:self.editor.textContainer].size.height+6)));
 }
-- (void)measureEditor {
-    if (!self.editor || self.changing) return;
+- (BOOL)measureEditor {
+    if (!self.editor || self.changing) return NO;
     NSLayoutManager *layout = self.editor.layoutManager;
     [layout ensureLayoutForTextContainer:self.editor.textContainer];
     CGFloat h = ceil([layout usedRectForTextContainer:self.editor.textContainer].size.height + 6);
     CGFloat next = MIN(160, MAX(34, h));
     if (fabs(next - self.editorHeight) > .5) {
         self.editorHeight = next;
-        [self notifyLayout];
+        return YES;
     }
+    return NO;
 }
 - (void)rebuildChips {
     PlyComposerFlippedView *doc = [[PlyComposerFlippedView alloc] initWithFrame:NSZeroRect];
@@ -934,7 +973,6 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
         self.suggestions = @[];
         self.suggestRange = NSMakeRange(NSNotFound, 0);
         [self rebuildChips];
-        [self measureEditor];
         [self.editor setNeedsDisplay:YES];
     }
     if (queueChanged || newKey || revisionChanged) {
@@ -1015,7 +1053,6 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     BOOL enabled = ![self.state[@"disabled"] boolValue] &&
         ([self.editor.string stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length || self.attachments.count);
     self.sendButton.enabled = enabled;
-    [self arrangeComposer];
 }
 - (void)emitDraft {
     [self emit:@{@"action":@"draft", @"text":self.editor.string ?: @"", @"attachments":self.attachments.copy}];
@@ -1023,7 +1060,6 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
 - (void)changed {
     if (self.changing) return;
     self.historyIndex = -1;
-    [self measureEditor];
     [self updateSuggestions];
     [self updateSend];
     [self notifyLayout];
@@ -1046,7 +1082,6 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     self.attachments = [plyComposerArray(paths) mutableCopy];
     self.changing = NO;
     [self rebuildChips];
-    [self measureEditor];
     [self updateSend];
     [self updateSuggestions];
     [self notifyLayout];
@@ -1244,9 +1279,9 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
         self.editor.string = value;
         [self.editor setSelectedRange:NSMakeRange(value.length, 0)];
         self.changing = NO;
-        [self measureEditor];
         [self updateSuggestions];
         [self updateSend];
+        [self notifyLayout];
         if (self.editingIndex < 0) [self emitDraft];
         return YES;
     }
@@ -1535,6 +1570,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     for (NSView *view in self.modelList.subviews.copy) [view removeFromSuperview];
     NSString *current = plyComposerString(self.state[@"model"]);
     CGFloat y = 0;
+    PlyModelRow *active=nil;
     for (NSDictionary *entry in plyComposerArray(self.state[@"models"])) {
         if ([entry[@"hidden"] boolValue]) continue;
         NSString *identifier = plyComposerString(entry[@"model"]);
@@ -1542,12 +1578,17 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
         if (!identifier.length) continue;
         NSString *name = plyComposerString(entry[@"displayName"]);
         BOOL selected = [current isEqual:identifier] || [current isEqual:entry[@"id"]];
-        NSButton *row = [NSButton buttonWithTitle:plyModelName(name.length ? name : identifier)
-                                          target:self action:@selector(selectModel:)];
-        row.bordered = NO;
-        row.alignment = NSTextAlignmentLeft;
-        row.font = [NSFont systemFontOfSize:15];
-        row.title = [NSString stringWithFormat:@"%@   %@", selected ? @"✓" : @"   ", row.title];
+        PlyModelRow *row=[[PlyModelRow alloc] initWithFrame:NSZeroRect];
+        row.target=self;
+        row.action=@selector(selectModel:);
+        row.bordered=NO;
+        row.font=[NSFont systemFontOfSize:13];
+        row.title=plyModelName(name.length ? name : identifier);
+        row.composerStyle=PlyComposerButtonFooter;
+        row.titleColor=NSColor.labelColor;
+        row.reservesCheckmark=YES;
+        if (selected) { row.decorSymbol=@"checkmark"; active=row; }
+        if (!active) active=row;
         row.toolTip = plyComposerString(entry[@"description"]);
         row.accessibilityLabel = [NSString stringWithFormat:@"%@%@", plyModelName(name.length ? name : identifier), selected ? @", selected" : @""];
         row.tag = (NSInteger)[plyComposerArray(self.state[@"models"]) indexOfObjectIdenticalTo:entry];
@@ -1568,8 +1609,9 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     self.modelListScroll.frame = NSMakeRect(10, 8, 304, listHeight);
     self.modelBack.frame = NSMakeRect(12, listHeight+10, 300, 32);
     NSView *anchor = self.modelButton.hidden ? (self.moreButton.hidden ? self.attachButton : self.moreButton) : self.modelButton;
-    [self.effortPopover showAt:anchor size:NSMakeSize(324, listHeight+50)];
-    [self.effortPopover makeFirstResponder:self.modelBack];
+    [self.effortPopover showAt:anchor size:NSMakeSize(332, listHeight+50)];
+    plyChatReveal(self.modelContent,8,0);
+    [self.effortPopover makeFirstResponder:active ?: self.modelBack];
 }
 - (void)selectModel:(NSButton *)sender {
     NSArray *models = plyComposerArray(self.state[@"models"]);
@@ -1590,11 +1632,13 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     [self showEffortContent];
 }
 - (void)showEffortContent {
+    BOOL returning=!self.modelContent.hidden;
     self.modelContent.hidden = YES;
     self.effortContent.hidden = NO;
     [self refreshEffort];
     NSView *anchor = self.modelButton.hidden ? (self.moreButton.hidden ? self.attachButton : self.moreButton) : self.modelButton;
     [self.effortPopover showAt:anchor size:NSMakeSize(332,126)];
+    if (returning) plyChatReveal(self.effortContent,-8,0);
     [self.effortPopover makeFirstResponder:self.effortSlider.enabled ? self.effortSlider : self.chooseModel];
 }
 - (void)usageMenu:(id)sender {

@@ -12,6 +12,16 @@ static CGFloat plyChatColumn(CGFloat width) {
 static CFTimeInterval plyChatMotion(void) {
     return ply_reduce_motion() ? 0 : duration;
 }
+// Animate only new content. The native controls keep their final geometry,
+// focus and selection throughout, including when a transition is interrupted.
+static void plyChatReveal(NSView *view, CGFloat dx, CGFloat dy) {
+    CFTimeInterval seconds=plyChatMotion()*.75;
+    if (!seconds || !view.window.visible) return;
+    view.wantsLayer=YES;
+    animate(view.layer,@"opacity",@0,@1,seconds);
+    animate(view.layer,@"transform.translation.x",@(dx),@0,seconds);
+    animate(view.layer,@"transform.translation.y",@(dy),@0,seconds);
+}
 #include "agent_history.m"
 #include "agent_timeline.m"
 #include "agent_approval.m"
@@ -334,12 +344,27 @@ static BOOL plyCheckAgentRenders(NSDictionary *model) {
         window.appearance=[NSAppearance appearanceNamed:theme];
         PlyAgent *pane=[[PlyAgent alloc] initWithFrame:rect];
         window.contentView=pane;
-        [pane apply:sample];
-        [pane layoutSubtreeIfNeeded];
-        NSBitmapImageRep *bitmap=[pane bitmapImageRepForCachingDisplayInRect:rect];
-        [pane cacheDisplayInRect:rect toBitmapImageRep:bitmap];
-        NSString *name=[NSString stringWithFormat:@"%@/%@-%@.png",@(directory),width,theme];
-        if (![[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:name atomically:YES]) return NO;
+        for (NSString *state in @[@"answer",@"draft",@"question",@"empty"]) {
+            NSMutableDictionary *display=sample.mutableCopy;
+            display[@"key"]=state;
+            if ([state isEqual:@"draft"]) {
+                display[@"running"]=@YES;
+                display[@"draft"]=@"Check the output for warnings.\nThen summarize the result.";
+            } else if ([state isEqual:@"question"]) {
+                display[@"requests"]=@[@{@"id":@"free", @"method":@"item/tool/requestUserInput",
+                    @"params":@{@"questions":@[@{@"id":@"text", @"question":@"Which target should I build?"}]}}];
+            } else if ([state isEqual:@"empty"]) {
+                display[@"turns"]=@[];
+                display[@"title"]=@"New conversation";
+                display[@"cwd"]=@"~/dev/ply";
+            }
+            [pane apply:display];
+            [pane layoutSubtreeIfNeeded];
+            NSBitmapImageRep *bitmap=[pane bitmapImageRepForCachingDisplayInRect:rect];
+            [pane cacheDisplayInRect:rect toBitmapImageRep:bitmap];
+            NSString *name=[NSString stringWithFormat:@"%@/%@-%@-%@.png",@(directory),width,theme,state];
+            if (![[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:name atomically:YES]) return NO;
+        }
     }
     return YES;
 }
@@ -374,6 +399,13 @@ static BOOL plyCheckComposerLayouts(NSDictionary *model) {
             }
         }
     }
+    [view setFrameSize:NSMakeSize(380,280)];
+    [view replaceEditor:@"Hi" attachments:@[]];
+    if (![view compactComposer]) return NO;
+    [view replaceEditor:@"This draft is wider than the compact editor but still fits in the expanded composer on two lines." attachments:@[]];
+    if ([view compactComposer] || view.editorHeight>65 || view.editorHeight<34) return NO;
+    [view replaceEditor:@"Hi" attachments:@[]];
+    if (![view compactComposer] || view.editorHeight!=34) return NO;
     fprintf(stderr,"M11 checked %lu native composer layouts in %.2f ms\n",
         (unsigned long)count, (CACurrentMediaTime()-start)*1000);
     return YES;
@@ -489,6 +521,11 @@ bool ply_agent_probe(int pane,int code) {
            [c permissionChoices].itemArray[ask].state!=NSControlStateValueOn) return false;
         [c effortMenu:c.modelButton];
         if(!c.effortPopover.shown || c.effortLevels.count!=4) return false;
+        [c modelMenu:nil];
+        NSResponder *current=c.effortPopover.firstResponder;
+        if (![current isKindOfClass:PlyModelRow.class] || ![(PlyModelRow *)current selectedTint]) return false;
+        [c showEffortContent];
+        if (!c.modelContent.hidden || c.effortContent.hidden) return false;
         [c adjustEffort:c.persistentButton];
         if(![c.effortLabel.stringValue isEqual:@"Persistent"]) return false;
         [c adjustEffort:c.resetEffort];

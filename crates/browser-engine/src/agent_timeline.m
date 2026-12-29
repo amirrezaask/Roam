@@ -1036,8 +1036,14 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
     _following = NO;
     NSDictionary *d = _rows[key].descriptor;
     _expanded[key] = @(![d[@"expanded"] boolValue]);
+    NSDictionary *before=_rows;
     [self render];
     if (_rows[key]) [self scrollToY:NSMinY(_rows[key].frame)-offset];
+    for (NSString *identifier in _order) {
+        PlyTLRow *row=_rows[identifier];
+        if (!before[identifier] && NSIntersectsRect(row.frame,_scroll.contentView.bounds))
+            plyChatReveal(row,0,-4);
+    }
     [self positionTicks];
     _following = NSHeight(_document.bounds)-NSMaxY(_scroll.contentView.bounds)<2;
     _latest.hidden = _following;
@@ -1394,6 +1400,9 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
     _emptyDetail.stringValue=cwd.stringByAbbreviatingWithTildeInPath;
     _emptyDetail.toolTip=cwd;
     [self placeEmpty];
+    BOOL beganWorking=!_rows[@"status"] && [model[@"running"] boolValue];
     [self render];
+    if (submitted) plyChatReveal(_rows[@"sending"],0,6);
+    if (beganWorking && _following) plyChatReveal(_rows[@"status"],0,3);
 }
 @end
