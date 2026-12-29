@@ -45,7 +45,7 @@ Set `CEF_PATH` to override the SDK explicitly. For Cargo with a custom target di
 
 Use ⌘T for a new tab with the address field focused. In Settings → Appearance choose vertical tabs (default) or horizontal tabs in a separate row below the toolbar. Both layouts hide the tab bar for a single tab, even with split panes. Opening a second tab restores the chosen layout. Both layouts show site favicons and distinct terminal and agent icons. ⌘S toggles the sidebar or lists all horizontal tabs. Right-click a tab to manage it. Right-click empty sidebar space for placement, hover reveal and Control-Tab previews. Related browser tabs group into topics automatically. Click a topic to collapse or expand it. Right-click it to ungroup or close its tabs. Settings → Appearance → Organize tabs also offers Show Related Tabs for suggestions and Never to disable grouping.
 
-With a browser pane focused, press ⌘L or click the toolbar address to edit the full URL or search Google. Return opens it and Escape cancels editing. Use ⌘[ and ⌘] for history, ⌘R to reload and ⌥⌘I to toggle Chromium DevTools in an adjacent pane. After building, launch again with `open target/debug/Ply.app`.
+With a browser pane focused, press ⌘L or click the toolbar address to edit the full URL or search Google. Paste a local file URL such as `file:///Users/me/Documents/report.html` to open it in the pane. Return opens it and Escape cancels editing. Use ⌘[ and ⌘] for history, ⌘R to reload and ⌥⌘I to toggle Chromium DevTools in an adjacent pane. After building, launch again with `open target/debug/Ply.app`.
 
 Use ⌘F to find text on the current page. Return or ⌘G advances to the next match. Hold Shift to go backward. Escape closes Find.
 

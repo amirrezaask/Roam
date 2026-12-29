@@ -25,6 +25,8 @@ class Site(BaseHTTPRequestHandler):
         if self.path == "/second?q=1":
             self.wfile.write(b"""<script>
             new BroadcastChannel('check').postMessage('ping')</script>""")
+        if self.path == "/local-loaded":
+            local_loaded.set()
         if self.path == "/ready":
             ready.set()
         if self.path == "/still-open":
@@ -36,6 +38,7 @@ subprocess.run(["scripts/ply", "--build-only"], check=True)
 app = Path(os.environ.get("CARGO_TARGET_DIR", "target")) / "debug/Ply.app/Contents"
 info = plistlib.loads((app / "Info.plist").read_bytes())
 assert info["CFBundleURLTypes"][0]["CFBundleURLSchemes"] == ["http", "https"]
+local_loaded = threading.Event()
 ready, passed = threading.Event(), threading.Event()
 with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0), Site) as server:
     sender = Path(temp) / "send"
@@ -70,6 +73,10 @@ int main(int argc, char **argv) {
             assert sum(int(k) for g, k in map(str.split, rows.splitlines()) if int(g) == proc.pid) < 6*1024**2
     try:
         wait(ready)
+        page = Path(temp) / "Local #1.html"
+        page.write_text(f'<img src="{url}/local-loaded">')
+        subprocess.run([sender, str(proc.pid), page.as_uri()], check=True, timeout=4)
+        wait(local_loaded)
         subprocess.run([sender, str(proc.pid), url + "/second?q=1"], check=True, timeout=4)
         wait(passed)
         assert proc.wait(timeout=8) == 0
@@ -82,4 +89,4 @@ int main(int argc, char **argv) {
                 os.killpg(proc.pid, signal.SIGKILL)
                 proc.wait()
         server.shutdown()
-print("Verified HTTP(S) registration and external link delivery with the original page still alive")
+print("Verified HTTP(S) registration and local file and web link delivery with the original page still alive")

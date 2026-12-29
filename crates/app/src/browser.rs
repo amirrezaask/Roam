@@ -14,6 +14,13 @@ fn destination(input: &str) -> Result<String, &'static str> {
     if value.is_empty() || value == HOME {
         return Ok(HOME.into());
     }
+    if value
+        .get(..5)
+        .is_some_and(|s| s.eq_ignore_ascii_case("file:"))
+    {
+        return browser_engine::local_file_url(value)
+            .ok_or("Use a local file URL such as file:///Users/me/page.html");
+    }
     let host = value.split(['/', '?', '#']).next().unwrap_or_default();
     let local = host
         .split(':')
@@ -25,7 +32,7 @@ fn destination(input: &str) -> Result<String, &'static str> {
         .is_some_and(|(_, p)| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()));
     let explicit = value.contains("://");
     if !explicit && !port && !host.starts_with('[') && host.contains(':') && !host.contains(' ') {
-        return Err("Only HTTP and HTTPS addresses are supported");
+        return Err("Use HTTP, HTTPS or a local file URL");
     }
     let url = if explicit {
         Url::parse(value)
@@ -47,7 +54,7 @@ fn destination(input: &str) -> Result<String, &'static str> {
         || !url.username().is_empty()
         || url.password().is_some()
     {
-        return Err("Use an HTTP or HTTPS address without credentials");
+        return Err("Use a local file URL or a web address without credentials");
     }
     Ok(url.into())
 }
@@ -309,6 +316,16 @@ mod tests {
         );
     }
     #[test]
+    fn local_file_addresses() {
+        let link = "file:///Users/me/Documents/outputs/Carnage.html";
+        assert_eq!(destination(link).unwrap(), link);
+        assert_eq!(
+            destination(" FILE://localhost/tmp/My page%23.html?q=1#intro ").unwrap(),
+            "file:///tmp/My%20page%23.html?q=1#intro"
+        );
+    }
+
+    #[test]
     fn search_and_invalid_input() {
         assert_eq!(
             destination("Rust & CEF").unwrap(),
@@ -316,11 +333,14 @@ mod tests {
         );
         for bad in [
             "javascript:alert(1)",
-            "file:///tmp/test",
+            "file://server/share/page.html",
+            "file:relative.html",
+            "file:////server/share",
+            "file:///tmp/a%00.html",
             "https://user:pw@example.org",
             "http://",
         ] {
-            assert!(destination(bad).is_err());
+            assert!(destination(bad).is_err(), "{bad}");
         }
     }
 }

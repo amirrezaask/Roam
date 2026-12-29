@@ -12,6 +12,7 @@ mod extension_actions;
 mod extensions;
 mod external;
 pub use extensions::ExtensionPage;
+pub use external::local_file_url;
 mod navigation;
 mod topics;
 use cef::{args::Args, library_loader::LibraryLoader, *};
