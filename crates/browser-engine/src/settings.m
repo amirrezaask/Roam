@@ -2,6 +2,11 @@
 // Included by macos.m. AppKit owns controls and recording. Rust validates and
 // persists each proposed edit, then publishes an authoritative snapshot.
 static NSDictionary *snapshot, *shortcuts;
+static NSDictionary<NSNumber *, NSString *> *commandNames;
+static NSString *browserShortcut(NSInteger code) {
+    NSString *name = commandNames[@(code)];
+    return name ? [snapshot[@"keys"][@"browser"][name] firstObject] : nil;
+}
 static NSMutableArray<NSString *> *requests;
 static NSString *lastRequest;
 static NSString *chord(NSEvent *event) {
@@ -740,6 +745,10 @@ void ply_settings_sync(const unsigned char *bytes, size_t len) {
     snapshot = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:bytes length:len]
                                                options:0
                                                  error:nil];
+    NSMutableDictionary *names = [NSMutableDictionary dictionary];
+    for (NSDictionary *command in snapshot[@"commands"])
+        names[command[@"code"]] = command[@"name"];
+    commandNames = names;
     NSMutableDictionary *maps = [NSMutableDictionary dictionary];
     for (NSString *context in snapshot[@"keys"]) {
         NSMutableDictionary *map = [NSMutableDictionary dictionary];
@@ -749,7 +758,7 @@ void ply_settings_sync(const unsigned char *bytes, size_t len) {
         maps[context] = map;
     }
     shortcuts = maps;
-    NSString *key = [snapshot[@"keys"][@"browser"][@"Open Address"] firstObject];
+    NSString *key = browserShortcut(1);
     addressHint = key ? [key stringByAppendingString:@"   Search or enter an address"] : nil;
     darkUI = [snapshot[@"dark"] boolValue];
     accent = hexColor(snapshot[@"look"][@"accent"]);

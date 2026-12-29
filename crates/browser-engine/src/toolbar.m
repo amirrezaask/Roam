@@ -180,13 +180,7 @@ static void tool(NSView *view, NSInteger code, NSString *symbol, NSString *title
         button.accessibilityLabel = title;
         button.image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:title];
     }
-    NSString *key = nil;
-    for (NSDictionary *command in snapshot[@"commands"]) {
-        if ([command[@"code"] integerValue] == code) {
-            key = [snapshot[@"keys"][@"browser"][command[@"name"]] firstObject];
-            break;
-        }
-    }
+    NSString *key = browserShortcut(code);
     button.toolTip = key ? [NSString stringWithFormat:@"%@  %@", title, key] : title;
     button.frame = NSMakeRect(x, 2, 32, 32);
     button.autoresizingMask = view.isFlipped ? NSViewMaxYMargin : NSViewMinYMargin;
@@ -247,9 +241,11 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
         [parent addSubview:bar];
     }
     NSView *view = bar;
+    BOOL bindingsChanged = lastSnapshot != snapshot;
     lastSnapshot = snapshot;
     lastToolbar = [NSData dataWithBytes:bytes length:n];
     NSDictionary *m = [NSJSONSerialization JSONObjectWithData:lastToolbar options:0 error:nil];
+    syncBrowserMenus(m, bindingsChanged);
     if (!tools) {
         closers = [NSMutableDictionary dictionary];
         tools = [NSMutableDictionary dictionary];

@@ -175,7 +175,7 @@ impl Window {
             }
         }
         let model = serde_json::json!({
-            "paneID":ws.id(),"multiple":ws.tab().ids().nth(1).is_some(),"canDetach":ws.tabs.len()>1 || ws.tab().ids().nth(1).is_some(),
+            "paneID":ws.id(),"canReopen":!ws.closed.is_empty(),"multiple":ws.tab().ids().nth(1).is_some(),"canDetach":ws.tabs.len()>1 || ws.tab().ids().nth(1).is_some(),
             "paneRight":ws.area.get().x+ws.area.get().w,"paneTop":ws.area.get().y,"width":w,"rail":rail,"tabs":tabs,"private":browser_engine::private_window(),
             "agent":self.focused_kind()==PaneKind::Agent,"working":self.engine.agent_count(),
             "terminal":self.focused_kind()==PaneKind::Terminal,"directory":self.engine.terminal_value(self.ws.id(),3),"shell":self.engine.terminal_value(self.ws.id(),8),

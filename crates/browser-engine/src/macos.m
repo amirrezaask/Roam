@@ -1167,6 +1167,7 @@ int ply_link_modifier(void) {
     return NSProcessInfo.processInfo.systemUptime - linkTime < 0.6 ? linkModifier : 0;
 }
 #include "settings.m"
+#include "browser_menus.m"
 #include "toolbar.m"
 
 // Composer shortcuts belong to the focused editor and its containing pane.
@@ -1398,27 +1399,26 @@ void ply_monitor(void) {
                   return nil;
               }
               NSString *edit = @{
-                  @"l" : @"selectAll:",
                   @"a" : @"selectAll:",
                   @"v" : @"paste:",
                   @"c" : @"copy:",
                   @"x" : @"cut:",
                   @"z" : @"undo:"
               }[key];
+              if (!address.anchored && [key isEqual:@"l"]) edit = @"selectAll:";
               if (edit) {
                   [NSApp sendAction:NSSelectorFromString(edit) to:nil from:nil];
                   return nil;
               }
           }
           if (address.anchored && event.type == NSEventTypeKeyDown &&
-              (mods & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) &&
+              (mods & (NSEventModifierFlagCommand | NSEventModifierFlagControl | NSEventModifierFlagOption)) &&
               ![(NSTextView *)address.field.currentEditor hasMarkedText]) {
               NSNumber *action = shortcuts[@"browser"][chord(event)];
               if (event.keyCode == 48 && (mods & NSEventModifierFlagControl))
                   action = mods & NSEventModifierFlagShift ? @94 : @93;
               if (action) {
-                  emit(6, 0, 0);
-                  emit(action.intValue, 0, 0);
+                  dispatchBrowserCommand(action.intValue);
                   return nil;
               }
           }
@@ -1662,6 +1662,11 @@ bool ply_check_suggestions(void) {
     NSString *url = @"https://example.test/one";
     a.typed = @"nav";
     [a fill:a.typed selectedFrom:a.typed.length];
+    NSUInteger pending = commands.count;
+    dispatchBrowserCommand(1);
+    if (commands.count != pending || ![editor.string isEqual:a.typed] ||
+        !NSEqualRanges(editor.selectedRange, NSMakeRange(0, a.typed.length))) return false;
+    [editor setSelectedRange:NSMakeRange(a.typed.length, 0)];
     showDirect(a.typed);
     [a layoutSubtreeIfNeeded];
     if (a.panel.hidden || a.results.subviews.count != 1) return false;
@@ -1681,6 +1686,29 @@ bool ply_check_suggestions(void) {
     // A reply already in flight must not overwrite an accepted completion.
     ply_suggestions((const uint8_t *)fixture, sizeof(fixture) - 1);
     return a.results.subviews.count == 0 && [a.field.stringValue isEqual:url];
+}
+
+bool ply_check_browser_menus(void) {
+    NSMenu *bar = NSApp.mainMenu;
+    for (NSString *name in @[@"File", @"Edit", @"View", @"History", @"Bookmarks", @"Window"])
+        if (![bar itemWithTitle:name].submenu) return false;
+    NSMenu *file = [bar itemWithTitle:@"File"].submenu;
+    NSMenuItem *open = [file itemWithTag:1];
+    if (!open || !open.target || ![file itemWithTag:33] ||
+        ![[bar itemWithTitle:@"Edit"].submenu itemWithTag:139] ||
+        ![[bar itemWithTitle:@"View"].submenu itemWithTag:28] ||
+        ![[bar itemWithTitle:@"History"].submenu itemWithTag:2] ||
+        ![[bar itemWithTitle:@"Bookmarks"].submenu itemWithTag:57]) return false;
+    if ([shortcuts[@"browser"][@"⌘L"] intValue] == 1 &&
+        (![open.keyEquivalent isEqual:@"l"] || open.keyEquivalentModifierMask != NSEventModifierFlagCommand))
+        return false;
+    NSUInteger count = commands.count;
+    [file performActionForItemAtIndex:[file indexOfItem:open]];
+    if (commands.count != count + 1) return false;
+    PlyEvent event;
+    [commands.lastObject getValue:&event size:sizeof(event)];
+    [commands removeLastObject];
+    return event.code == 1;
 }
 
 bool ply_check_tab_close(void) {

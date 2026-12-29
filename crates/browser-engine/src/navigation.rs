@@ -110,6 +110,7 @@ unsafe extern "C" {
     fn ply_check_close();
     fn ply_check_tab_close() -> bool;
     fn ply_check_address() -> bool;
+    fn ply_check_browser_menus() -> bool;
     fn ply_check_suggestions() -> bool;
     fn ply_find_show(pane: i32);
     fn ply_find_probe(pane: i32, step: i32) -> i32;
@@ -543,6 +544,11 @@ impl Engine {
         // SAFETY: the isolated browser fixture owns the live AppKit editor on the main thread.
         let valid = unsafe { ply_check_suggestions() };
         assert!(valid, "address suggestion navigation failed");
+    }
+    pub fn check_browser_menus(&self) {
+        // SAFETY: the isolated M3 fixture owns the AppKit menus and event queue on the main thread.
+        let valid = unsafe { ply_check_browser_menus() };
+        assert!(valid, "browser menu routing failed");
     }
     pub fn check_tab_close(&self) {
         // SAFETY: the isolated M3 fixture owns the live AppKit controls on the main thread.

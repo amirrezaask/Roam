@@ -45,6 +45,16 @@ impl Window {
                 self.engine.check_address();
                 assert_eq!(self.engine.address_text().unwrap(), draft);
             }
+            if !self.ws.horizontal() {
+                let visible = self.ws.side.visible;
+                for expected in [!visible, visible] {
+                    self.command(28, tx);
+                    self.toolbar(1050.);
+                    assert_eq!(self.ws.side.visible, expected);
+                    self.engine.check_address();
+                    assert_eq!(self.engine.address_text().unwrap(), draft);
+                }
+            }
             self.engine.check_suggestions();
             let url = self.nav.url.clone();
             self.finish_editor("  ", false, 0, tx);
@@ -52,6 +62,7 @@ impl Window {
             assert_eq!(self.nav.url, url);
             assert_eq!(self.ws.tabs.len(), 2);
             self.engine.check_tab_close();
+            self.engine.check_browser_menus();
         }
         let background = self.ws.tabs[self.ws.active].key;
         self.activate(1 - self.ws.active, tx);

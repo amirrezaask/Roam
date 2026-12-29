@@ -65,6 +65,7 @@ fn commands() -> Vec<Command> {
                 ("Back", 2, "⌘["),
                 ("Forward", 3, "⌘]"),
                 ("Reload", 4, "⌘R"),
+                ("Stop Loading", 67, ""),
                 ("Developer Tools", 5, "⌥⌘I"),
             ],
         ),
