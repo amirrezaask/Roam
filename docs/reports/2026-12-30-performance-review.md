@@ -66,3 +66,33 @@ All other findings are source traces or operation counts. Impact and ordering re
 Use the same release build configuration, isolated profile fixture, display refresh rate and local pages on both revisions. Alternate baseline and candidate runs. Measure idle CPU and wakeups separately from launch, typing and scrolling. Record event-to-paint p50/p95/p99 over repeated scheduled inputs, main-thread stacks, peak process-tree memory and queue age. Exercise the existing Chromium tab, recovery and browser chrome checks alongside the targeted cases above. Avoid adding predicted gains across overlapping restore, search and redraw paths.
 
 The worker ranking scan measured above is a useful control. It grows with unique URLs, but its warm 100k miss was cheaper than the synchronous history miss and occurs off the UI thread. Profile cold refresh before introducing a more complex fuzzy index.
+
+## Implementation and verification · 30 December 2026
+
+The findings above describe the original code. The following changes address them. Source links above use the original line numbers.
+
+| Findings | Implementation | Remaining cost or tradeoff |
+|---|---|---|
+| 1, 15, 19, 20 | A cancellable search worker handles history and bookmarks. The picker retains the seven displayed choices and uses stable tab IDs. Terminal search folds the query once and stops at seven hits. | Sparse terminal searches still read current screens. Ghostty presentation callbacks alone cannot establish that hidden output is unchanged. |
+| 2, 8, 9 | Indexed page lookup, coalesced navigation notifications and a link queue replace polling every browser. Layout covers visible, previously visible and floating panes. Hidden progress updates bypass shell redraw. | CEF still needs its regular pump. Background title, icon and URL changes still update labels. |
+| 3, 7 | Restore stages metadata and activates once. The first native browser remains available. Other browser instances start on first display, including siblings revealed by a transfer. | Opening a dormant tab pays navigation cost. Its page scripts and background tasks start then. |
+| 4, 5 | A writer batches visits in order. A bounded SQLite journal records changed row IDs. The completion worker refreshes affected destinations and keeps its index warm. | The URL index uses disk and the warm map uses memory. URL rewrites, deletes and missed journal segments can cause a full read. |
+| 6, 17 | Versioned turn replacements, full resync on gaps and deferred hidden transcripts reduce bridge traffic. The server queue limits event count and input bytes, combining compatible adjacent text deltas. | A single oversized event can occupy the queue alone. A changed turn is still sent in full. |
+| 10, 11, 12, 13 | Typed toolbar comparison skips unchanged serialization while preserving native invalidation. Topic input, membership and position caches avoid repeated extraction and nested searches. Clean checkpoints are skipped and a single writer coalesces session saves. | Toolbar rows are still constructed for comparison. Explicit library transactions drain pending saves to preserve ordering. |
+| 14, 16, 18 | Privacy configuration writes release the request lock during disk work. Downloads send progress deltas to visible views. Git queues one pending edit before export, preserving explicit action boundaries. | A newly opened download view still needs a snapshot. Sync still exports the final state on the caller. |
+
+### Twelve-tab restore comparison
+
+Compared the pre-fix app at `5f5f5a0` with the integrated fixes on Apple Silicon using ad hoc signed development bundles and the same Anomaly CEF framework. Both ran with a fresh temporary profile per launch. Each profile contained twelve local URLs, tab zero selected and restore enabled. The selected page called the loopback server after two animation frames and signaled quit one second later. The probe checked clean CEF shutdown and all twelve saved records after every run.
+
+Six launches per build in counterbalanced order gave the following medians and ranges. Memory is the sum of RSS across the process group sampled roughly every 75 ms. Shared pages can be counted more than once. These numbers describe this fixture and do not estimate system memory freed.
+
+| Metric | Before | With fixes |
+|---|---:|---:|
+| Distinct restored pages requested | 12 every run | 1 every run |
+| Peak process-group RSS | 1,845 MiB (1,739–1,849) | 754 MiB (667–768) |
+| Launch to selected page callback | 2,274 ms (848–3,354) | 1,860 ms (1,503–2,891) |
+
+Median peak RSS fell by about 59%. The startup timing ranges overlap substantially, so the timing sample cannot establish a dependable speedup. The comparison preceded the final journal change from URLs to row IDs and minor input and suspension guards. The existing recovery fixture now also restores the second tab and checks that the first stays dormant.
+
+The live Chromium checks covered initial viewport, extension targeting, start page visibility, split identity, scrolling, navigation, find, suspension, recovery, privacy, mixed panes, terminal and Agent workflows. In the mixed-pane run Chromium reported a median animation-frame interval of 8.3 ms and p95 of 9.3 ms. This single run is a regression check. It cannot establish an improvement in compositor latency. No release-build, battery or GPU comparison was performed.
