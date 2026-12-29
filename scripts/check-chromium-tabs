@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Check two real local tabs via the normal Ply extension popover."""
+
+import json
+import os
+import subprocess
+import tempfile
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+from local_fixture import launch
+
+reports = []
+
+
+class Site(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        self.wfile.write(b"""<title>Tab fixture</title><h1>Local login</h1>
+        <form><input autocomplete=username><input type=password autocomplete=current-password></form>
+        <script>document.title=location.hostname</script>""")
+
+    def do_POST(self):
+        reports.append(json.loads(self.rfile.read(int(self.headers["Content-Length"]))))
+        self.send_response(204)
+        self.end_headers()
+
+
+os.chdir(Path(__file__).resolve().parents[1])
+subprocess.run(["scripts/ply", "--build-only"], check=True)
+exe = (
+    Path(os.environ.get("CARGO_TARGET_DIR", "target"))
+    / "debug/Ply.app/Contents/MacOS/Ply"
+)
+with (
+    tempfile.TemporaryDirectory() as temp,
+    ThreadingHTTPServer(("127.0.0.1", 0), Site) as server,
+):
+    root = Path(temp).resolve()
+    url = f"http://127.0.0.1:{server.server_port}/"
+    ext = root / "extension"
+    ext.mkdir()
+    matches = ["http://127.0.0.1/*", "http://localhost/*"]
+    (ext / "manifest.json").write_text(
+        json.dumps(
+            {
+                "name": "Tab check",
+                "version": "1.0",
+                "manifest_version": 3,
+                "permissions": ["tabs"],
+                "host_permissions": matches,
+                "content_scripts": [{"matches": matches, "js": ["content.js"]}],
+                "action": {"default_popup": "popup.html"},
+            }
+        )
+    )
+    (ext / "content.js").write_text("""
+    const token = crypto.randomUUID();
+    chrome.runtime.onMessage.addListener((message, sender, reply) => {
+        if (message !== 'probe') return;
+        const [user, password] = document.querySelectorAll('input');
+        if (location.hostname === '127.0.0.1') {
+            user.value = 'fixture';
+            password.value = 'test-only';
+        }
+        reply({site: location.hostname, token,
+               filled: user.value === 'fixture' && password.value === 'test-only',
+               empty: !user.value && !password.value});
+    });""")
+    (ext / "popup.html").write_text('<script src="popup.js"></script>')
+    (ext / "popup.js").write_text(
+        """
+    (async () => {
+        const result = {};
+        try {
+            const [tab] = await chrome.tabs.query({currentWindow: true, active: true});
+            const [last] = await chrome.tabs.query({lastFocusedWindow: true, active: true});
+            result.last = last?.url;
+            result.tab = tab?.id;
+            result.url = tab?.url;
+            result.reply = await chrome.tabs.sendMessage(tab.id, 'probe');
+        } catch (error) {
+            result.error = error.message;
+        }
+        await fetch('REPORT_TO', {method: 'POST', body: JSON.stringify(result)});
+    })();""".replace("REPORT_TO", url)
+    )
+    os.environ.update(
+        PLY_CHECK_M2="1", PLY_CHROMIUM_TABS="1", PLY_CHECK_URL=url, PLY_CHECK_TABS="1"
+    )
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        launch(exe, root, url, url, marker="Tab probe complete")
+    finally:
+        server.shutdown()
+    assert [r["url"] for r in reports] == [
+        url,
+        url.replace("127.0.0.1", "localhost"),
+        url,
+    ], reports
+    assert all(r["last"] == r["url"] and r["reply"]["token"] for r in reports)
+    assert [r["reply"]["site"] for r in reports] == [
+        "127.0.0.1",
+        "localhost",
+        "127.0.0.1",
+    ]
+    assert reports[0] == reports[2] and reports[0]["tab"] != reports[1]["tab"]
+    assert reports[0]["reply"]["filled"] and reports[1]["reply"]["empty"]
+    assert reports[0]["reply"]["token"] != reports[1]["reply"]["token"]
+print(
+    "Verified active tabs, targeted form fill and document identity across split changes"
+)

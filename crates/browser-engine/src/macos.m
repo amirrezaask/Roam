@@ -180,13 +180,14 @@ static void drawHover(NSPoint center, CGFloat diameter, BOOL pressed) {
 @property BOOL selected, blank, grid, header;
 @property BOOL dragging, leaving, placed, concealed;
 @property NSWindow *floating;
-@property NSWindow *inspector;
+@property NSWindow *dockedWindow;
+@property BOOL webWindow;
 @property int pane;
 @property int hint;
 @property CALayer *target;
 @property NSArray<PlyHover *> *controls;
 @end
-static void syncInspector(PlyTile *tile);
+static void syncDock(PlyTile *tile);
 static NSColor *accent;
 static NSString *addressHint;
 static CGFloat textSize = 13;
@@ -252,7 +253,7 @@ static NSImage *symbol(NSString *name) {
 }
 - (void)windowDidResize:(NSNotification *)note {
     if (note.object == self.floating)
-        syncInspector(self);
+        syncDock(self);
 }
 - (void)drawRect:(NSRect)dirty {
     CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
@@ -510,12 +511,12 @@ void ply_float(void *handle, bool floating) {
         [win makeFirstResponder:tile];
         [win center];
         [win makeKeyAndOrderFront:nil];
-        syncInspector(tile);
+        syncDock(tile);
         animate(tile.layer, @"opacity", @0, @1, duration * 0.65);
         moveFrom(tile.layer, CGRectInset(tile.layer.frame, 12, 10), duration);
     } else if (!floating && tile.floating) {
-        if (tile.inspector)
-            [tile.floating removeChildWindow:tile.inspector];
+        if (tile.dockedWindow)
+            [tile.floating removeChildWindow:tile.dockedWindow];
         tile.autoresizesSubviews = NO;
         tile.autoresizingMask = NSViewNotSizable;
         tile.subviews.firstObject.autoresizingMask = NSViewNotSizable;
@@ -542,14 +543,15 @@ void ply_remove(void *handle) {
     }
 }
 #include "surfaces.m"
-// Chrome owns its BridgedContentView. Removing it destroys the inspector.
+// Chrome owns its BridgedContentView. Removing it destroys the browser.
 // Use an attached borderless window clipped to the tile's content rectangle.
 static BOOL editingAddress;
-static void syncInspector(PlyTile *tile) {
-    NSWindow *tools = tile.inspector;
+static BOOL addressCoversPage;
+static void syncDock(PlyTile *tile) {
+    NSWindow *tools = tile.dockedWindow;
     if (!tools)
         return;
-    if (tile.concealed || tile.grid || (editingAddress && !tile.floating) || tile.dragging) {
+    if (tile.concealed || tile.grid || (editingAddress && !tile.floating && (!tile.webWindow || addressCoversPage)) || tile.dragging) {
         [tools orderOut:nil];
         return;
     }
@@ -564,7 +566,7 @@ static void syncInspector(PlyTile *tile) {
     if (!tools.visible)
         [tools orderFront:nil];
 }
-void *ply_dock(void *handle, int pane) {
+void *ply_dock(void *handle, int pane, bool web) {
     NSView *child = (__bridge NSView *)handle;
     NSWindow *window = child.window;
     [window orderOut:nil];
@@ -573,7 +575,8 @@ void *ply_dock(void *handle, int pane) {
     window.movable = NO;
     window.minSize = NSMakeSize(1, 1);
     PlyTile *tile = (__bridge PlyTile *)ply_tile(pane);
-    tile.inspector = window;
+    tile.dockedWindow = window;
+    tile.webWindow = web;
     NSView *body = [NSView new];
     [tile addSubview:body];
     return (__bridge void *)body;
@@ -581,16 +584,16 @@ void *ply_dock(void *handle, int pane) {
 void ply_undock(void *handle) {
     NSView *body = (__bridge NSView *)handle;
     PlyTile *tile = (PlyTile *)body.superview;
-    [tile.inspector.parentWindow removeChildWindow:tile.inspector];
-    [tile.inspector orderOut:nil];
-    tile.inspector = nil;
+    [tile.dockedWindow.parentWindow removeChildWindow:tile.dockedWindow];
+    [tile.dockedWindow orderOut:nil];
+    tile.dockedWindow = nil;
     ply_remove(handle);
 }
 void ply_layout(void *handle, const float *r, int flags, int radius, int hint) {
     NSView *child = (__bridge NSView *)handle;
     PlyTile *tile = (PlyTile *)child.superview;
     if (tile.floating) {
-        syncInspector(tile);
+        syncDock(tile);
         return;
     }
     if (flags & 1) {
@@ -604,7 +607,7 @@ void ply_layout(void *handle, const float *r, int flags, int radius, int hint) {
         if (!tile.concealed) {
             if ([child isKindOfClass:PlyTerminal.class]) ghostty_surface_set_occlusion(((PlyTerminal *)child).surface,false);
             tile.concealed = YES;
-            syncInspector(tile);
+            syncDock(tile);
             tile.dragging = NO;
             [tile.layer removeAnimationForKey:@"ply.lift"];
             tile.layer.zPosition = 1;
@@ -748,7 +751,7 @@ void ply_layout(void *handle, const float *r, int flags, int radius, int hint) {
         if (!NSEqualRects(body, child.frame))
             child.frame = body;
     }
-    syncInspector(tile);
+    syncDock(tile);
 }
 void ply_focus_shell(void) {
     NSView *shell = root();
@@ -826,6 +829,11 @@ static void showDirect(NSString *value);
         CGFloat h = extra + (self.error.hidden ? 12 : 40);
         BOOL opening = self.panel.hidden && (extra || !self.error.hidden);
         self.panel.hidden = !extra && self.error.hidden;
+        if (addressCoversPage != !self.panel.hidden) {
+            addressCoversPage = !self.panel.hidden;
+            for (PlyTile *tile in canvas.subviews)
+                if (tile.webWindow) syncDock(tile);
+        }
         self.panel.frame = NSMakeRect(x, 51, w, h);
         self.results.frame = NSMakeRect(6, h-extra-6, w-12, extra);
         NSInteger i = 0;
@@ -1020,9 +1028,10 @@ void ply_address_show(const uint8_t *bytes, size_t n, bool anchored) {
         location.accessibilityHidden = YES;
     }
     address = overlay;
+    addressCoversPage = !anchored;
     editingAddress = YES;
     for (PlyTile *tile in canvas.subviews)
-        syncInspector(tile);
+        syncDock(tile);
     [parent addSubview:overlay];
     overlay.needsLayout = YES;
     [overlay layoutSubtreeIfNeeded];
@@ -1155,7 +1164,7 @@ void ply_address_hide(void) {
     address = nil;
     editingAddress = NO;
     for (PlyTile *tile in canvas.subviews)
-        syncInspector(tile);
+        syncDock(tile);
 }
 void ply_address_error(const uint8_t *bytes, size_t n) {
     address.error.stringValue = [[NSString alloc] initWithBytes:bytes
@@ -1328,11 +1337,13 @@ void ply_monitor(void) {
               return nil;
           }
       }
+      BOOL inspector = event.window.parentWindow != nil;
       if (event.window.parentWindow == view.window && event.window.parentWindow) {
-          if (event.type == NSEventTypeLeftMouseDown) {
-              for (PlyTile *tile in canvas.subviews)
-                  if (tile.inspector == event.window)
-                      emit(91, tile.pane, 0);
+          for (PlyTile *tile in canvas.subviews) {
+              if (tile.dockedWindow != event.window) continue;
+              inspector = !tile.webWindow;
+              if (event.type == NSEventTypeLeftMouseDown) emit(91, tile.pane, 0);
+              break;
           }
           if (event.type != NSEventTypeKeyDown)
               return event;
@@ -1462,7 +1473,7 @@ void ply_monitor(void) {
                       NSView *body = tile.subviews.firstObject;
                       BOOL terminal = [body isKindOfClass:PlyTerminal.class];
                       BOOL agent = [body isKindOfClass:PlyAgent.class];
-                      BOOL web = !agent && !tile.inspector && !terminal && ![body isKindOfClass:PlyMetalTest.class];
+                      BOOL web = !agent && (!tile.dockedWindow || tile.webWindow) && !terminal && ![body isKindOfClass:PlyMetalTest.class];
                       NSMenu *menu = headerMenu(tile ? tile.pane : activePane, web, terminal, agent);
                       [NSMenu popUpContextMenu:menu withEvent:event forView:view];
                       return nil;
@@ -1528,7 +1539,7 @@ void ply_monitor(void) {
       const NSUInteger cmd = NSEventModifierFlagCommand, shift = NSEventModifierFlagShift,
                        ctrl = NSEventModifierFlagControl;
       NSNumber *code =
-          shortcuts[event.window.parentWindow ? @"inspector" : @"browser"][chord(event)];
+          shortcuts[inspector ? @"inspector" : @"browser"][chord(event)];
       if ([event.window.firstResponder isKindOfClass:NSTextView.class] &&
           [(NSTextView *)event.window.firstResponder isFieldEditor] && !editingAddress &&
           (!code || [(NSTextView *)event.window.firstResponder hasMarkedText]))

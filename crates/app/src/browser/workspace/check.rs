@@ -308,6 +308,25 @@ impl Check {
         if s.initial.is_some() || Instant::now() < self.after {
             return false;
         }
+        if s.engine.checking_tabs() {
+            match self.step {
+                0 => s.split(false, &self.url.replace("127.0.0.1", "localhost"), tx),
+                1 | 4 | 7 => {
+                    s.ws.tab_mut().focus(usize::from(self.step == 4));
+                    s.select(tx);
+                }
+                2 | 5 | 8 => s.engine.probe_toolbar(false),
+                3 | 6 | 9 => s.engine.probe_toolbar(true),
+                _ => {
+                    println!("Tab probe complete");
+                    tx.quit();
+                }
+            }
+            self.step += 1;
+            self.after =
+                Instant::now() + Duration::from_millis(if self.step == 1 { 1800 } else { 750 });
+            return true;
+        }
         if std::env::var_os("PLY_CHECK_M11").is_some() {
             return self.exercise_agents(s, tx);
         }

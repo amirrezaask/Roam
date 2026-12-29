@@ -6,6 +6,7 @@ mod permissions;
 mod profile;
 mod protection;
 pub use profile::{data_dir, private_window};
+mod chromium_tabs;
 mod downloads;
 mod extension_actions;
 mod extensions;
@@ -165,6 +166,15 @@ wrap_app! {
                     cmd.append_switch_with_value(Some(&CefString::from("proxy-server")),
                         Some(&CefString::from(format!("http://127.0.0.1:{port}").as_str())));
                 }
+                if self.temporary && chromium_tabs::fixture()
+                    && let Ok(root) = std::env::var("PLY_DATA_DIR")
+                    && !root.contains(',')
+                    && std::path::Path::new(&root).is_absolute()
+                {
+                    // Live windows ignore CLI switches. Only load the local check's fixture.
+                    cmd.append_switch_with_value(Some(&CefString::from("load-extension")),
+                        Some(&CefString::from(format!("{root}/extension").as_str())));
+                }
                 if self.temporary {
                     cmd.append_switch(Some(&CefString::from("use-mock-keychain")));
                 }
@@ -242,6 +252,7 @@ impl Engine {
             windowless_rendering_enabled: offscreen.into(),
             // Exercise a regular Chromium profile inside the disposable M0 test directory.
             cache_path: if temporary
+                && !chromium_tabs::fixture()
                 && (live || std::env::var_os("PLY_EXTENSION_FIXTURE").is_none())
             {
                 CefString::default()
@@ -318,7 +329,7 @@ impl Engine {
         eprintln!("probe window {number} scale {}", scale());
         if self.live {
             self.open_web_page(0);
-            if !self.runtime.profile.temporary() {
+            if !self.runtime.profile.temporary() || chromium_tabs::fixture() {
                 self.extension_toolbar.watch(self.context.as_ref().unwrap());
             }
             self.offer_bitwarden();
@@ -395,12 +406,16 @@ impl Engine {
             frame.load_url(Some(&CefString::from(url.as_str())));
         }
     }
+    pub fn checking_tabs(&self) -> bool {
+        self.live && chromium_tabs::fixture()
+    }
+
     pub fn probe_toolbar(&self, close: bool) {
-        if self.live || !self.extension_toolbar.watching() {
+        if (self.live && !self.checking_tabs()) || !self.extension_toolbar.watching() {
             return;
         }
         self.extension_toolbar.probe(close);
-        if close {
+        if close && !self.live {
             assert!(self.extension_windows.open(ExtensionPage::Manager.url()));
         }
     }

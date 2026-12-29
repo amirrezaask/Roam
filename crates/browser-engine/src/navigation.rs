@@ -121,7 +121,7 @@ unsafe extern "C" {
     fn ply_check_restore() -> bool;
     fn ply_check_hover() -> bool;
     fn ply_check_aux_close() -> bool;
-    fn ply_dock(handle: *mut c_void, id: i32) -> *mut c_void;
+    fn ply_dock(handle: *mut c_void, id: i32, web: bool) -> *mut c_void;
     fn ply_undock(handle: *mut c_void);
     fn ply_address_show(bytes: *const u8, n: usize, toolbar: bool);
     fn ply_address_hide();
@@ -604,7 +604,8 @@ impl Engine {
             return false;
         };
         // SAFETY: main thread, freshly created DevTools view.
-        let dock = Some(unsafe { ply_dock(browser.host().unwrap().window_handle(), id as i32) });
+        let dock =
+            Some(unsafe { ply_dock(browser.host().unwrap().window_handle(), id as i32, false) });
         self.pages.push(Page {
             dock,
             id,
@@ -615,31 +616,41 @@ impl Engine {
     }
 
     pub fn open_web_page(&mut self, id: usize) {
-        // SAFETY: the live Rune root retains this new wrapper on the main thread.
-        let parent = unsafe { ply_tile(id as i32) };
         let shared = Arc::new(Shared::default());
         let mut client = WebClient::new(id as i32, shared.clone());
-        let info = tile_info(parent);
         // Only normal windows with persistent storage may use the disk-backed global context.
         let context = self.context.get_or_insert_with(|| {
-            if self.runtime.profile.temporary() {
+            if self.runtime.profile.temporary() && !crate::chromium_tabs::fixture() {
                 request_context_create_context(Some(&RequestContextSettings::default()), None)
             } else {
                 request_context_get_global_context()
             }
             .expect("web request context")
         });
-        let browser = browser_host_create_browser_sync(
-            Some(&info),
-            Some(&mut client),
-            Some(&CefString::from("about:blank")),
-            Some(&BrowserSettings::default()),
-            None,
-            Some(context),
-        )
-        .expect("create Chromium view");
+        let (browser, dock) = if crate::chromium_tabs::enabled() {
+            let browser =
+                crate::chromium_tabs::create(&mut client, context).expect("create Chrome tab");
+            let host = browser.host().unwrap();
+            // SAFETY: the live Chrome child window belongs to this tab on the main thread.
+            let dock = unsafe { ply_dock(host.window_handle(), id as i32, true) };
+            (browser, Some(dock))
+        } else {
+            // SAFETY: the live Rune root retains this new wrapper on the main thread.
+            let parent = unsafe { ply_tile(id as i32) };
+            let info = tile_info(parent);
+            let browser = browser_host_create_browser_sync(
+                Some(&info),
+                Some(&mut client),
+                Some(&CefString::from("about:blank")),
+                Some(&BrowserSettings::default()),
+                None,
+                Some(context),
+            )
+            .expect("create Chromium view");
+            (browser, None)
+        };
         self.pages.push(Page {
-            dock: None,
+            dock,
             id,
             browser,
             shared,
@@ -1000,7 +1011,18 @@ impl Engine {
                 // SAFETY: parent and native child live on the Rune main thread.
                 unsafe { ply_focus_shell() };
             }
-            Action::Page => host.set_focus(1),
+            Action::Page => {
+                if p.dock.is_some()
+                    && crate::chromium_tabs::enabled()
+                    && let Some(view) = browser_view_get_for_browser(Some(&mut b.clone()))
+                    && let Some(window) = view.window()
+                {
+                    // Chrome tracks the last active window separately from renderer focus.
+                    window.activate();
+                    view.request_focus();
+                }
+                host.set_focus(1);
+            }
             Action::Back => {
                 if b.can_go_back() != 0 {
                     p.shared.begin_navigation();
