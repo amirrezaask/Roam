@@ -144,24 +144,23 @@ wrap_download_image_callback! {
     struct Icon { shared: Arc<Shared>, page: String }
     impl DownloadImageCallback {
         fn on_download_image_finished(&self, _url: Option<&CefString>, _status: i32, image: Option<&mut Image>) {
-            if let Some(image)=image && let Some(png)=image.as_png(1.,1,None,None)
-                && png.size() < 262144
-            {
-                let mut nav = self.shared.navigation.lock().unwrap();
-                if nav.url == self.page {
-                    let mut data = vec![0; png.size()];
-                    png.data(Some(&mut data), 0);
-                    nav.icon = data.into();
-                    let (mut width,mut height)=(0,0);
-                    if let Some(bitmap)=image.as_bitmap(1.,ColorType::RGBA_8888,AlphaType::POSTMULTIPLIED,Some(&mut width),Some(&mut height))
-                        && (1..=128).contains(&width) && (1..=128).contains(&height)
-                        && bitmap.size()==(width*height*4) as usize {
-                        let mut rgba=vec![0;bitmap.size()];
-                        bitmap.data(Some(&mut rgba),0);
-                        nav.favicon=Some((width as u32,height as u32,rgba.into()));
-                    }
-                }
-            }
+            let Some(image) = image else { return };
+            // CEF requires both output dimensions even for the encoded PNG.
+            let (mut width, mut height) = (0, 0);
+            let Some(png) = image.as_png(1., 1, Some(&mut width), Some(&mut height)) else { return };
+            if png.size() >= 262144 { return; }
+            let Some(bitmap) = image.as_bitmap(1., ColorType::RGBA_8888, AlphaType::POSTMULTIPLIED,
+                                               Some(&mut width), Some(&mut height)) else { return };
+            if !(1..=128).contains(&width) || !(1..=128).contains(&height)
+                || bitmap.size() != (width * height * 4) as usize { return; }
+            let mut nav = self.shared.navigation.lock().unwrap();
+            if nav.url != self.page { return; }
+            let mut data = vec![0; png.size()];
+            png.data(Some(&mut data), 0);
+            let mut rgba = vec![0; bitmap.size()];
+            bitmap.data(Some(&mut rgba), 0);
+            nav.icon = data.into();
+            nav.favicon = Some((width as u32, height as u32, rgba.into()));
         }
     }
 }

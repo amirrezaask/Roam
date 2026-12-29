@@ -2,6 +2,10 @@ use super::*;
 impl Window {
     pub(in crate::browser::workspace) fn check_sidebar(&mut self, tx: &mut Tx) {
         assert!(self.ws.side.groups.is_empty());
+        assert!(
+            self.ws.side.icons.contains_key(&0),
+            "Chromium favicon missing from vertical tabs"
+        );
         let menu = |s: &mut Self, row: Row, index: i32, tx: &mut Tx| {
             s.ws.side.menu = Some(row);
             s.menu_action(1000 + index, tx);
