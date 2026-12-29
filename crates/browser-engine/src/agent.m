@@ -305,6 +305,33 @@ void ply_agent_command(int pane,int code) {
     }
 }
 
+// Optional, fixture-only native renders for comparing the same conversation across builds.
+static BOOL plyCheckAgentRenders(NSDictionary *model) {
+    const char *directory=getenv("PLY_AGENT_RENDERS");
+    if (!directory) return YES;
+    NSMutableDictionary *sample=[model mutableCopy];
+    sample[@"title"]=@"Verify the build";
+    sample[@"turns"]=@[@{@"id":@"demo",@"status":@"completed",@"items":@[
+        @{@"id":@"q",@"type":@"userMessage",@"content":@[@{@"type":@"text",@"text":@"How can I verify the build locally?"}]},
+        @{@"id":@"work",@"type":@"agentMessage",@"phase":@"commentary",@"text":@"I’ll check the workspace."},
+        @{@"id":@"a",@"type":@"agentMessage",@"text":@"Run the **workspace tests** from the project root. Add `--locked` to keep dependencies unchanged.\n\n```sh\ncargo nextest run --workspace --locked\n```\n\nThen check the output for failures before packaging."}
+    ]}];
+    for (NSNumber *width in @[@420,@1120]) for (NSString *theme in @[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]) {
+        NSRect rect=NSMakeRect(0,0,width.doubleValue,620);
+        NSWindow *window=[[NSWindow alloc] initWithContentRect:rect styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
+        window.appearance=[NSAppearance appearanceNamed:theme];
+        PlyAgent *pane=[[PlyAgent alloc] initWithFrame:rect];
+        window.contentView=pane;
+        [pane apply:sample];
+        [pane layoutSubtreeIfNeeded];
+        NSBitmapImageRep *bitmap=[pane bitmapImageRepForCachingDisplayInRect:rect];
+        [pane cacheDisplayInRect:rect toBitmapImageRep:bitmap];
+        NSString *name=[NSString stringWithFormat:@"%@/%@-%@.png",@(directory),width,theme];
+        if (![[bitmap representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:name atomically:YES]) return NO;
+    }
+    return YES;
+}
+
 // Exercise actual AppKit geometry, including the second action during a turn.
 static BOOL plyCheckComposerLayouts(NSDictionary *model) {
     PlyAgentComposer *view = [PlyAgentComposer new];
@@ -400,7 +427,7 @@ bool ply_agent_probe(int pane,int code) {
     if(code==24){[a route:@{@"action":@"retry"}];return true;}
     if(code==28) { extern bool ply_check_agent_keys(int); return ply_check_agent_keys(pane); }
     if(code==29)return [PlyAgentApproval exerciseQuestionControls];
-    if(code==31)return plyCheckComposerLayouts(a.model) && plyCheckRichUpdates();
+    if(code==31)return plyCheckAgentRenders(a.model) && plyCheckComposerLayouts(a.model) && plyCheckRichUpdates();
     if(code==30) {
         PlyRichText *table=[[PlyRichText alloc] initWithFrame:NSZeroRect];
         [table updateText:@"| **Type | Meaning** |\n| --- | --- |\n| Rust | Slice |" scale:1];
