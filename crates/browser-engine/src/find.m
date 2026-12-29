@@ -96,15 +96,24 @@ static void positionFind(void) {
     pageFind.layer.backgroundColor = [NSColor colorWithWhite:darkUI ? 0.16 : 1 alpha:1].CGColor;
 }
 
+static void setFindPane(int pane) {
+    int previous = findPane;
+    findPane = pane;
+    for (PlyTile *tile in canvas.subviews)
+        if (tile.webWindow && (tile.pane == previous || tile.pane == pane)) syncDock(tile);
+}
+
 void ply_find_show(int pane) {
     if (pageFind && pageFind.pane != pane) dismissFind();
     if (!pageFind) {
         pageFind = [[PlyFind alloc] initWithFrame:NSMakeRect(0,0,410,44)];
         pageFind.pane = pane;
+        setFindPane(pane);
         [root() addSubview:pageFind];
         positionFind();
         animate(pageFind.layer, @"opacity", @0, @1, duration * 0.45);
     }
+    if (!pageFind.window.isKeyWindow) [pageFind.window makeKeyWindow];
     [pageFind.field selectText:nil];
 }
 
@@ -116,6 +125,7 @@ void ply_find_hide(int pane) {
     if (pageFind && pageFind.pane == pane) {
         [pageFind removeFromSuperview];
         pageFind = nil;
+        setFindPane(-1);
     }
 }
 
@@ -143,10 +153,12 @@ static void dismissFind(void) {
 int ply_find_probe(int pane, int step) {
     if (step == 6) {
         if (pageFind) return -1;
-        id focus = canvas.window.firstResponder;
-        for (PlyTile *tile in canvas.subviews)
-            if (tile.pane == pane && [focus isKindOfClass:NSView.class] && [focus isDescendantOf:tile])
-                return 1;
+        for (PlyTile *tile in canvas.subviews) {
+            if (tile.pane != pane) continue;
+            NSView *body = tile.webWindow ? tile.dockedWindow.contentView : tile;
+            id focus = body.window.firstResponder;
+            if ([focus isKindOfClass:NSView.class] && [focus isDescendantOf:body]) return 1;
+        }
         return 0;
     }
     if (!pageFind || pageFind.pane != pane || !pageFind.field.currentEditor || pageFind.window.firstResponder != pageFind.field.currentEditor ||

@@ -547,18 +547,27 @@ void ply_remove(void *handle) {
 // Use an attached borderless window clipped to the tile's content rectangle.
 static BOOL editingAddress;
 static BOOL addressCoversPage;
+static int findPane = -1;
 static void syncDock(PlyTile *tile) {
     NSWindow *tools = tile.dockedWindow;
     if (!tools)
         return;
-    if (tile.concealed || tile.grid || (editingAddress && !tile.floating && (!tile.webWindow || addressCoversPage)) || tile.dragging) {
+    if (tile.concealed || tile.grid || tile.dragging ||
+        (editingAddress && !tile.floating && (!tile.webWindow || addressCoversPage))) {
         [tools orderOut:nil];
         return;
     }
     NSView *body = tile.subviews.firstObject;
     NSRect frame = [tile.window convertRectToScreen:[body convertRect:body.bounds toView:nil]];
+    // A child window sits above the shell's find bar. Leave room for it.
+    if (tile.webWindow && tile.pane == findPane && !tile.floating)
+        frame.size.height = MAX(1, frame.size.height - 60);
     if (!NSEqualRects(frame, tools.frame))
         [tools setFrame:frame display:YES];
+    if (tile.webWindow && tile.blank) {
+        [tools orderOut:nil];
+        return;
+    }
     if (tools.parentWindow != tile.window) {
         [tools.parentWindow removeChildWindow:tools];
         [tile.window addChildWindow:tools ordered:NSWindowAbove];
@@ -603,6 +612,13 @@ void ply_layout(void *handle, const float *r, int flags, int radius, int hint) {
             NSSize size = NSMakeSize(round(r[2]), round(r[3]));
             if (!NSEqualSizes(tile.frame.size, size)) [tile setFrameSize:size];
             if (!NSEqualRects(child.frame, tile.bounds)) child.frame = tile.bounds;
+            // The docked Chromium window owns the viewport, even while the
+            // start page hides it. Size it before the first navigation.
+            if (tile.webWindow && !NSEqualSizes(tile.dockedWindow.frame.size, size)) {
+                NSRect frame = tile.dockedWindow.frame;
+                frame.size = size;
+                [tile.dockedWindow setFrame:frame display:NO];
+            }
         }
         if (!tile.concealed) {
             if ([child isKindOfClass:PlyTerminal.class]) ghostty_surface_set_occlusion(((PlyTerminal *)child).surface,false);

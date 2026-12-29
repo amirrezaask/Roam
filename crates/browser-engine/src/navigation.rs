@@ -966,7 +966,7 @@ impl Engine {
                 // SAFETY: A focus change already removed the view. Only explicit dismissal
                 // removes a matching search view here on AppKit's main thread.
                 unsafe { ply_find_hide(pane) };
-                host.set_focus(1);
+                self.action(id, Action::Page);
             }
             return;
         }
