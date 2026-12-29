@@ -50,6 +50,8 @@ if multi:
         // the desktop must not change it during the automated split sequence.
         window.addEventListener('wheel', event => event.preventDefault(), {passive: false});
         if (performance.getEntriesByType('navigation')[0].redirectCount) {
+            // Single-page navigation must preserve the document's tab icon.
+            setTimeout(() => history.replaceState(null, '', '#section'), 1200);
             window.addEventListener('resize', () => fetch('/first-resize/' + innerHeight), {once: true});
         }
         setInterval(() => document.title = input.value + ' ' + (++count) + ' ' + scrollY, 100);
