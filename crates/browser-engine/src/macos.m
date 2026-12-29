@@ -438,6 +438,9 @@ void *ply_tile(int pane) {
     }
     PlyTile *tile = [[PlyTile alloc] initWithFrame:NSMakeRect(0, 0, 1, 1)];
     tile.pane = pane;
+    // The docked layout sets the child frame with its final header insets.
+    // AppKit autoresizing here would send Chromium a second, transient viewport.
+    tile.autoresizesSubviews = NO;
     tile.wantsLayer = YES;
     tile.layer.masksToBounds = YES;
     tile.layer.zPosition = 10;
@@ -493,6 +496,7 @@ void ply_float(void *handle, bool floating) {
         tile.layer.cornerRadius = 0;
         tile.subviews.firstObject.frame = tile.bounds;
         tile.subviews.firstObject.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
+        tile.autoresizesSubviews = YES;
         [win makeFirstResponder:tile];
         [win center];
         [win makeKeyAndOrderFront:nil];
@@ -502,6 +506,7 @@ void ply_float(void *handle, bool floating) {
     } else if (!floating && tile.floating) {
         if (tile.inspector)
             [tile.floating removeChildWindow:tile.inspector];
+        tile.autoresizesSubviews = NO;
         tile.autoresizingMask = NSViewNotSizable;
         tile.subviews.firstObject.autoresizingMask = NSViewNotSizable;
         tile.target.hidden = NO;
@@ -704,7 +709,8 @@ void ply_layout(void *handle, const float *r, int flags, int radius, int hint) {
         BOOL focusChanged = tile.selected != selected || tile.hint != hint;
         id previousColor = (__bridge id)(layer.presentationLayer ?: layer).borderColor;
         tile.selected = selected;
-        if (tile.blank != blank || tile.grid != grid || tile.header != header) tile.needsLayout = YES;
+        if (tile.blank != blank || (blank && (resized || tile.grid != grid || tile.header != header)))
+            tile.needsLayout = YES;
         tile.blank = blank;
         tile.grid = grid;
         BOOL trackingChanged = tile.header != header || resized || arriving;

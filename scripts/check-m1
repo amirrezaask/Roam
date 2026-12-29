@@ -45,6 +45,12 @@ if multi:
     input.value = crypto.randomUUID();
     let count = 0;
     if (!location.search) {
+        // This pane tests layout preserving a known offset. Wheel events from
+        // the desktop must not change it during the automated split sequence.
+        window.addEventListener('wheel', event => event.preventDefault(), {passive: false});
+        if (performance.getEntriesByType('navigation')[0].redirectCount) {
+            window.addEventListener('resize', () => fetch('/first-resize/' + innerHeight), {once: true});
+        }
         setInterval(() => document.title = input.value + ' ' + (++count) + ' ' + scrollY, 100);
     } else {
         setTimeout(() => requestAnimationFrame(frame), 600);
@@ -57,12 +63,17 @@ PAGE += b"</script>"
 
 
 viewports = []
+first_resizes = []
 
 
 class Fixture(BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path.startswith("/viewport/"):
             viewports.append(tuple(map(int, self.path.split("/")[2:])))
+            self.send_response(204)
+            self.end_headers()
+        elif self.path.startswith("/first-resize/"):
+            first_resizes.append(int(self.path.rsplit("/", 1)[1]))
             self.send_response(204)
             self.end_headers()
         elif self.path == "/start":
@@ -125,6 +136,10 @@ with HTTPServer(("127.0.0.1", 0), Fixture) as server:
                 raise SystemExit(0)
             if multi and "M2 verified" not in output:
                 raise SystemExit("Multiplexer check failed")
+            # The first split makes two equally tall columns. The original page
+            # must never see the intermediate height before header insets.
+            if multi and (len(viewports) < 2 or first_resizes != [viewports[1][1]]):
+                raise SystemExit(f"First resize {first_resizes} disagrees with split {viewports[:2]}")
             if proc.returncode or "Ply scroll " not in output:
                 raise SystemExit("Navigation or scrolling failed")
         finally:
