@@ -457,6 +457,19 @@ impl Engine {
         if (self.live && !self.checking_tabs()) || !self.extension_toolbar.watching() {
             return;
         }
+        if self.checking_tabs() {
+            // The split pages have been sampling for several seconds by
+            // the time the fixture opens the third page.
+            for page in self.pages.iter().take(2) {
+                let sample = roam_tab_sample(page.browser.identifier());
+                if self.pages.len() >= 3 {
+                    assert!(
+                        sample.memory > 0 && sample.cpu >= 0.,
+                        "missing split pane usage"
+                    );
+                }
+            }
+        }
         self.extension_toolbar.probe(close);
         if close && !self.live {
             assert!(self.extension_windows.open(ExtensionPage::Manager.url()));
@@ -562,6 +575,8 @@ impl Engine {
             return;
         }
         self.stopped = true;
+        // SAFETY: cancel AppKit sampling on the UI thread before CEF stops.
+        unsafe { navigation::roam_hide_tab_usage() };
         self.cancel_unload();
         self.extension_toolbar.stop();
         self.extension_windows.close();
@@ -640,6 +655,66 @@ impl Drop for Runtime {
         eprintln!("CEF shutdown complete");
     }
 }
+impl Engine {
+    pub fn browser_identifier(&self, pane: usize) -> Option<i32> {
+        self.page(pane).map(|page| page.browser.identifier())
+    }
+}
+
+#[repr(C)]
+struct TabSample {
+    memory: i64,
+    cpu: f64,
+}
+
+// AppKit calls only on the CEF UI thread while a tab card is open.
+#[unsafe(no_mangle)]
+extern "C" fn roam_tab_sample(browser: i32) -> TabSample {
+    let unknown = TabSample {
+        memory: -1,
+        cpu: -1.,
+    };
+    TASKS.with_borrow_mut(|tasks| {
+        if tasks.is_none() {
+            *tasks = cef::task_manager_get();
+        }
+        let Some(manager) = tasks else {
+            return unknown;
+        };
+        let task = manager.task_id_for_browser_id(browser);
+        // The generated task_info wrapper writes into a temporary clone.
+        let mut info: sys::cef_task_info_t = cef::TaskInfo::default().into();
+        let raw = manager.get_raw();
+        // SAFETY: manager owns the live UI-thread object for this call. The sized
+        // output is initialized above and its CEF-owned title is released once.
+        let ok = unsafe {
+            let Some(read) = (*raw).get_task_info else {
+                return unknown;
+            };
+            let success = task >= 0 && read(raw, task, &mut info) != 0;
+            sys::cef_string_utf16_clear(&mut info.title);
+            success
+        };
+        if !ok || info.memory == 0 {
+            return unknown;
+        }
+        TabSample {
+            memory: info.memory,
+            cpu: info.cpu_usage,
+        }
+    })
+}
+
+// CEF samples asynchronously over the lifetime of the task manager.
+thread_local! {
+    static TASKS: std::cell::RefCell<Option<TaskManager>> = const { std::cell::RefCell::new(None) };
+}
+
+#[unsafe(no_mangle)]
+extern "C" fn roam_end_sampling() {
+    TASKS.set(None);
+}
+
 #[cfg(test)]
 mod tests {
     #[test]

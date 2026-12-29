@@ -537,10 +537,13 @@ static ghostty_input_mods_e terminalMods(NSEvent *e) {
 }
 @end
 
+static NSMapTable<NSNumber *, RoamTerminal *> *terminalViews;
 void *roam_new_terminal(int pane,void *parent) {
     if (!prepareTerminal()) return NULL;
     RoamTerminal *t = [[RoamTerminal alloc] initWithFrame:NSMakeRect(0,0,640,400)];
     t.pane = pane;
+    if (!terminalViews) terminalViews = [NSMapTable strongToWeakObjectsMapTable];
+    [terminalViews setObject:t forKey:@(pane)];
     t.scrollSpeed = roam_terminal_scroll_speed().doubleValue;
     t.directory = parent && [terminal(parent) isKindOfClass:RoamTerminal.class] ? terminal(parent).directory : NSHomeDirectory();
     if (![NSFileManager.defaultManager fileExistsAtPath:t.directory]) t.directory=NSHomeDirectory();

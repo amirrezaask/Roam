@@ -1939,11 +1939,16 @@ bool roam_check_tab_close(void) {
         if (button.horizontal && NSMinX(button.frame) != NSMinX(button.row.rect) + 4) return false;
         NSPoint windowPoint = [button convertPoint:NSMakePoint(11, 11) toView:nil];
         if (closeAtPoint(windowPoint) != button) return false;
+        if (!button.panes.count || usageOwner != button || !usageTimer.valid) return false;
+        showUsage(button);
+        if (!usagePanel.visible || !usagePanel.ignoresMouseEvents ||
+            usagePanel.parentWindow != button.window) return false;
         NSView *shell = root();
         NSPoint p = [button convertPoint:NSMakePoint(11, 11) toView:shell.superview];
         if (button.hidden || [shell hitTest:p] != button) return false;
         if (!checkAction(button, 98, (int)button.tag)) return false;
         [button setRowHovered:NO];
+        if (usagePanel || usageTimer) return false;
     }
     return selected == 1;
 }

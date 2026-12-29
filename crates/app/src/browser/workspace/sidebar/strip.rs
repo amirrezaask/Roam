@@ -10,6 +10,7 @@ type TabItem = (
     Option<Id>,
     usize,
 );
+type UsagePane = (Id, String, Option<i32>, bool);
 type RailItem = (Id, String, bool, f32, f32, f32, f32);
 
 #[derive(Serialize, PartialEq)]
@@ -25,6 +26,7 @@ pub(super) struct Toolbar {
     pane_right: f32,
     pane_top: f32,
     width: f32,
+    usage: std::collections::BTreeMap<Id, Vec<UsagePane>>,
     rail: Vec<RailItem>,
     tabs: Vec<TabItem>,
     private: bool,
@@ -173,6 +175,22 @@ impl Window {
     }
     pub(in crate::browser) fn toolbar(&self, w: f32) {
         let ws = &self.ws;
+        let mut usage = std::collections::BTreeMap::new();
+        let mut describe = |tab: &Tab| {
+            usage.insert(
+                tab.key,
+                tab.ids()
+                    .map(|id| {
+                        (
+                            id,
+                            ws.pane_title(id),
+                            self.engine.browser_identifier(id),
+                            matches!(ws.panes[&id], Pane::Terminal(_)),
+                        )
+                    })
+                    .collect(),
+            );
+        };
         let mut rail = Vec::new();
         let mut tabs = Vec::new();
         if ws.horizontal() {
@@ -235,6 +253,7 @@ impl Window {
                     Row::Tab(key) => {
                         let Some(i) = ws.index(key) else { continue };
                         let t = &ws.tabs[i];
+                        describe(t);
                         let icon = ws.tab_icon(t);
                         let group = ws
                             .side
@@ -269,6 +288,7 @@ impl Window {
                 if let Row::Tab(key) = row
                     && let Some(index) = ws.index(key)
                 {
+                    describe(&ws.tabs[index]);
                     rail.push((
                         key,
                         ws.label(&ws.tabs[index]),
@@ -293,6 +313,7 @@ impl Window {
             pane_right: ws.area.get().x + ws.area.get().w,
             pane_top: ws.area.get().y,
             width: w,
+            usage,
             rail,
             tabs,
             private: browser_engine::private_window(),

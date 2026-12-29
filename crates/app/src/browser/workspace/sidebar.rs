@@ -348,7 +348,10 @@ impl Workspace {
         if !t.name.is_empty() {
             return t.name.clone();
         }
-        let pane = &self.panes[&self.tab_label_pane(t)];
+        self.pane_title(self.tab_label_pane(t))
+    }
+    fn pane_title(&self, id: Id) -> String {
+        let pane = &self.panes[&id];
         let Some(n) = pane.navigation() else {
             return pane.label().into();
         };

@@ -26,11 +26,15 @@ static RoamTabs *tabStrip;
 
 @interface RoamTabClose : RoamToolButton
 @property NSTrackingArea *row;
+@property(copy) NSArray *panes;
+@property(copy) NSString *tabTitle;
 @property BOOL selectedTab, horizontal;
 @end
+#include "tab_usage.m"
 @implementation RoamTabClose
 - (void)closeTab:(id)sender { emit(98, self.tag, 0); }
 - (void)setRowHovered:(BOOL)inside {
+    hoverUsage(self, inside);
     BOOL visible = inside || (!self.horizontal && self.selectedTab);
     if (self.horizontal && self.hidden == visible)
         [tabStrip setNeedsDisplayInRect:[tabStrip convertRect:self.row.rect fromView:self.superview]];
@@ -49,7 +53,7 @@ static RoamTabs *tabStrip;
 @end
 
 static NSMutableDictionary<NSNumber *, RoamTabClose *> *closers;
-static void placeClose(NSView *parent, NSRect row, NSArray *tab) {
+static void placeClose(NSView *parent, NSRect row, NSArray *tab, NSDictionary *usage) {
     RoamTabClose *button = closers[tab[0]];
     if (!button) {
         button = [[RoamTabClose alloc] initWithFrame:NSMakeRect(0, 0, 22, 22)];
@@ -66,9 +70,12 @@ static void placeClose(NSView *parent, NSRect row, NSArray *tab) {
         button.layer.zPosition = 20;
         closers[tab[0]] = button;
     }
+    button.panes = usage[[tab[0] stringValue]];
+    button.tabTitle = tab[1];
     button.accessibilityLabel = [@"Close " stringByAppendingString:tab[1]];
     button.selectedTab = [tab[2] boolValue];
     if (button.superview != parent || !NSEqualRects(button.row.rect, row)) {
+        hoverUsage(button, NO);
         [button.superview removeTrackingArea:button.row];
         if (button.superview != parent) [parent addSubview:button];
         button.row = [[NSTrackingArea alloc] initWithRect:row
@@ -559,6 +566,7 @@ void roam_toolbar(const unsigned char *bytes, size_t n) {
         if (!horizontal || ![tab[7] integerValue]) [unused removeObject:tab[0]];
     for (NSNumber *key in unused) {
         RoamTabClose *button = closers[key];
+        hoverUsage(button, NO);
         [button.superview removeTrackingArea:button.row];
         [button removeFromSuperview];
         [closers removeObjectForKey:key];
@@ -568,7 +576,7 @@ void roam_toolbar(const unsigned char *bytes, size_t n) {
         for (NSArray *tab in rows) {
             CGFloat y = [tab[4] doubleValue], h = [tab[6] doubleValue];
             if (!parent.isFlipped) y = NSHeight(parent.bounds) - y - h;
-            placeClose(parent, NSMakeRect([tab[3] doubleValue], y, [tab[5] doubleValue], h), tab);
+            placeClose(parent, NSMakeRect([tab[3] doubleValue], y, [tab[5] doubleValue], h), tab, m[@"usage"]);
         }
         return;
     }
@@ -591,7 +599,7 @@ void roam_toolbar(const unsigned char *bytes, size_t n) {
             if ([tab[2] boolValue]) tabStrip.selectedSegment = i;
             continue;
         }
-        placeClose(tabRow, [tabStrip convertRect:[tabStrip tabRect:i] toView:tabRow], tab);
+        placeClose(tabRow, [tabStrip convertRect:[tabStrip tabRect:i] toView:tabRow], tab, m[@"usage"]);
         NSImage *icon = nil;
         if (tab[4] != NSNull.null) {
             for (RoamTile *tile in canvas.subviews)
@@ -604,7 +612,7 @@ void roam_toolbar(const unsigned char *bytes, size_t n) {
         [tabStrip setImage:icon forSegment:i];
         [tabStrip setImageScaling:NSImageScaleProportionallyDown forSegment:i];
         [tabStrip setLabel:tab[1] forSegment:i];
-        [tabStrip setToolTip:tab[1] forSegment:i];
+        [tabStrip setToolTip:nil forSegment:i];
         if ([tab[2] boolValue])
             tabStrip.selectedSegment = i;
     }

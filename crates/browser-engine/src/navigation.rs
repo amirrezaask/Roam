@@ -102,6 +102,7 @@ unsafe extern "C" {
     fn roam_terminal_value(handle: *mut c_void, code: i32) -> *const std::ffi::c_char;
     fn roam_terminal_action(handle: *mut c_void, code: i32, query: *const std::ffi::c_char);
     fn roam_confirm_job(id: i32, tab: bool);
+    pub(super) fn roam_hide_tab_usage();
     pub(super) fn roam_terminal_shutdown();
     fn roam_test_surface(id: i32) -> *mut c_void;
     fn roam_surface_focus(handle: *mut c_void);
