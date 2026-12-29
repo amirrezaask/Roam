@@ -104,7 +104,10 @@ impl Window {
                 .offset
                 .get()
                 .saturating_add_signed(steps as isize);
-            self.ws.side.offset.set(offset);
+            self.ws
+                .side
+                .offset
+                .set(offset.min(self.ws.rows().len().saturating_sub(self.ws.capacity())));
             return Some(steps != 0.);
         }
         if code == 31 || matches!(code,1..=79|100..=108) {

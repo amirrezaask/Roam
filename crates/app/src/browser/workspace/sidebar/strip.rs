@@ -145,7 +145,7 @@ impl Window {
                         x + 8.,
                         ws.row_y(i),
                         width - 16.,
-                        ws.prefs.row().min(32.),
+                        ws.prefs.row().min(37.),
                     ));
                 }
             }

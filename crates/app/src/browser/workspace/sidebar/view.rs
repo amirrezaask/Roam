@@ -52,11 +52,13 @@ impl Workspace {
         };
         let mut lifted = None;
         let active = self.displayed();
+        let height = self.prefs.row().min(37.);
+        let center = (height / 2.).round();
         let frame = |key: String, y: f32, width: f32, left: f32| {
             el().key(key)
                 .absolute(left, y)
-                .size(width, self.prefs.row().min(32.))
-                .radius(8.)
+                .size(width, height)
+                .radius(height / 2.)
                 .transition(rune::Transition::move_edge(edge).combined(rune::Transition::opacity()))
                 .transition_motion(ease(d), ease(d * 0.65))
                 .frame_motion(ease(d * 0.86))
@@ -143,11 +145,15 @@ impl Workspace {
                 .fill(if self.side.target == Some(r) {
                     self.prefs.accent().alpha(0.24)
                 } else if active_row {
-                    theme.text.alpha(0.115)
+                    if self.prefs.dark {
+                        theme.text.alpha(0.13)
+                    } else {
+                        rune::Color::srgb(0xffffff).alpha(0.68)
+                    }
                 } else {
                     rune::Color::TRANSPARENT
                 })
-                .hover_fill(theme.text.alpha(if active_row { 0.15 } else { 0.065 }))
+                .hover_fill(theme.text.alpha(if active_row { 0.09 } else { 0.055 }))
                 .hover_motion(ease(d * 0.42), ease(d * 0.62));
             if let Some(ic) = arrow {
                 item = item.child(
@@ -158,17 +164,21 @@ impl Workspace {
             }
             if let Some(ic) = icon {
                 item = item.child(if let Some(pixels) = pixels {
-                    el().absolute(indent, 8.).size(16., 16.).pixels(pixels)
+                    el().absolute(indent, center - 9.)
+                        .size(18., 18.)
+                        .pixels(pixels)
                 } else {
-                    rune::icon(ic, 16.).absolute(indent, 8.).color(color)
+                    rune::icon(ic, 18.)
+                        .absolute(indent, center - 9.)
+                        .color(color)
                 });
-                indent += 24.;
+                indent += 27.;
             }
             item = item.child(
                 text(label)
                     .w(width - indent - reserve - if accessory.is_empty() { 28. } else { 54. })
                     .truncate_fade()
-                    .absolute(indent, if heading { 10. } else { 8. })
+                    .absolute(indent, center - if heading { 7. } else { 8. })
                     .font({
                         let mut style = rune::TextStyle::new(
                             if heading {
@@ -176,7 +186,7 @@ impl Workspace {
                             } else {
                                 self.prefs.look.size.into()
                             },
-                            if heading || active_row { 600. } else { 450. },
+                            if heading { 600. } else { 400. },
                         );
                         if self.prefs.look.mono {
                             style.family = tok::Family::Mono;
@@ -192,13 +202,13 @@ impl Workspace {
             if !accessory.is_empty() {
                 item = item.child(
                     text(accessory)
-                        .absolute(width - reserve - 42., 8.)
+                        .absolute(width - reserve - 42., center - 8.)
                         .font(rune::TextStyle::new(if heading { 16. } else { 12. }, 500.))
                         .color(theme.text_secondary),
                 );
             }
             if self.side.drag.is_some_and(|(source, _)| source == r) && self.side.delta != 0. {
-                let top = (y + self.side.delta).clamp(self.area.get().y, h - FOOT - 32.);
+                let top = (y + self.side.delta).clamp(self.area.get().y, h - FOOT - height);
                 lifted = Some(
                     item.absolute(x + 11., top)
                         .frame_motion(ease(0.))

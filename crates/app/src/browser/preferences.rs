@@ -144,7 +144,7 @@ pub struct Appearance {
     background: String,
     pub mono: bool,
     pub size: u8,
-    density: String,
+    pub density: String,
     pub tint: u8,
     pub blur: u8,
     pub gap: u8,
@@ -386,7 +386,7 @@ impl Preferences {
         match self.look.density.as_str() {
             "Compact" => 30.,
             "Relaxed" => 40.,
-            _ => 34.,
+            _ => 37.,
         }
     }
     pub fn key(&self, code: i32) -> &str {

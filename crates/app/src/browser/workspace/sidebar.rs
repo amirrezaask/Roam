@@ -190,7 +190,7 @@ impl Sidebar {
     }
     pub(super) fn width(&self, w: f32) -> f32 {
         if self.visible {
-            (w * 0.24).clamp(196., 248.)
+            (w * 0.24).clamp(180., 210.)
         } else {
             0.
         }
@@ -319,7 +319,9 @@ impl Workspace {
                 rows.push(Row::Add)
             }
         }
-        rows.push(Row::Heading("Tabs"));
+        if !rows.is_empty() && self.tabs.iter().any(|t| !t.pinned) {
+            rows.push(Row::Heading("Tabs"));
+        }
         rows.extend(
             self.tabs
                 .iter()
@@ -340,7 +342,7 @@ impl Workspace {
             .map_or(&self.tabs[self.active], |i| &self.tabs[i])
     }
     fn row_y(&self, i: usize) -> f32 {
-        self.area.get().y + 4. + i as f32 * self.prefs.row() + (self.prefs.row() - 34.) * 0.5
+        self.area.get().y + 6. + i as f32 * self.prefs.row()
     }
     fn reveal(&self) {
         let t = self.displayed();
@@ -371,7 +373,10 @@ impl Workspace {
                 Row::New
             });
         }
-        let i = ((y - a.y - 4.) / self.prefs.row()).floor() as usize;
+        if y < self.row_y(0) {
+            return None;
+        }
+        let i = ((y - self.row_y(0)) / self.prefs.row()).floor() as usize;
         if i >= self.capacity() {
             return None;
         }
@@ -752,18 +757,29 @@ mod tests {
         assert_eq!(ws.tabs[ws.active].group, Some(10));
     }
     #[test]
+    fn sidebar_hits_follow_density_and_scroll() {
+        let mut ws = workspace();
+        for density in ["Compact", "Regular", "Relaxed"] {
+            ws.prefs.look.density = density.into();
+            ws.side.offset.set(1);
+            assert_eq!(ws.hit_row(44., ws.row_y(0) - 1.), None);
+            assert_eq!(ws.hit_row(44., ws.row_y(1) - 1.), Some(Row::Tab(1)));
+            assert_eq!(ws.hit_row(44., ws.row_y(1)), Some(Row::Tab(2)));
+        }
+    }
+    #[test]
     fn right_rail_and_left_rail_hit_same_rows() {
         let mut ws = workspace();
-        assert_eq!(ws.hit_row(44., 103.), Some(Row::Tab(0)));
+        assert_eq!(ws.hit_row(44., 78.), Some(Row::Tab(0)));
         assert_eq!(ws.hit_row(220., 750.), Some(Row::Options));
         ws.side.library.right = true;
         ws.area.set(Rect {
             x: 0.,
             ..ws.area.get()
         });
-        assert_eq!(ws.hit_row(976., 103.), Some(Row::Tab(0)));
+        assert_eq!(ws.hit_row(976., 78.), Some(Row::Tab(0)));
         assert_eq!(ws.hit_row(1152., 750.), Some(Row::Options));
-        assert_eq!(ws.hit_row(44., 103.), None);
+        assert_eq!(ws.hit_row(44., 78.), None);
     }
     #[test]
     fn only_explicit_items_survive_serialization() {

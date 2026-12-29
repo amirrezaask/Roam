@@ -16,7 +16,12 @@
 @end
 @implementation PlyTabClose
 - (void)closeTab:(id)sender { emit(98, self.tag, 0); }
-- (void)setRowHovered:(BOOL)inside { self.hidden = !self.selectedTab && !inside; }
+- (void)setRowHovered:(BOOL)inside {
+    BOOL visible = self.selectedTab || inside;
+    if (visible && self.hidden)
+        animate(self.layer, @"opacity", @0, @1, duration * 0.4);
+    self.hidden = !visible;
+}
 - (void)mouseEntered:(NSEvent *)event {
     if (event.trackingArea == self.row) [self setRowHovered:YES];
     else [super mouseEntered:event];
@@ -36,8 +41,8 @@ static void placeClose(NSView *parent, NSRect row, NSArray *tab) {
         button.bordered = NO;
         button.title = @"";
         button.imagePosition = NSImageOnly;
-        button.image = [NSImage imageWithSystemSymbolName:@"xmark" accessibilityDescription:@"Close Tab"];
-        button.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:10 weight:NSFontWeightMedium];
+        button.image = [NSImage imageWithSystemSymbolName:@"xmark.circle.fill" accessibilityDescription:@"Close Tab"];
+        button.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:15 weight:NSFontWeightRegular];
         button.contentTintColor = NSColor.secondaryLabelColor;
         button.target = button;
         button.action = @selector(closeTab:);
@@ -141,7 +146,8 @@ static void tool(NSView *view, NSInteger code, NSString *symbol, NSString *title
         tools[@(code)] = button;
     }
     if (button.superview != view) [view addSubview:button];
-    if (![button.accessibilityLabel isEqual:title]) {
+    if (![button.accessibilityLabel isEqual:title] || ![button.identifier isEqual:symbol]) {
+        button.identifier = symbol;
         button.accessibilityLabel = title;
         button.image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:title];
     }
