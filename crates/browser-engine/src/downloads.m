@@ -115,7 +115,7 @@ static NSTextField *downloadLabel(NSView *parent, NSRect frame, NSString *text, 
     label.frame = frame;
     label.lineBreakMode = NSLineBreakByTruncatingMiddle;
     if (secondary) {
-        label.font = [NSFont systemFontOfSize:11];
+        label.font = plyFont(11, NSFontWeightRegular);
         label.textColor = NSColor.secondaryLabelColor;
     }
     [parent addSubview:label];
@@ -163,7 +163,7 @@ static NSButton *downloadButton(NSView *parent, NSRect frame, NSString *title, i
             [child removeFromSuperview];
     }
     NSTextField *title = downloadLabel(self, NSMakeRect(18, 14, width - 36, 27), @"Downloads", NO);
-    title.font = [NSFont systemFontOfSize:19 weight:NSFontWeightSemibold];
+    title.font = plyFont(19, NSFontWeightSemibold);
     CGFloat footer = self.manager ? 12 : 43;
     self.scroll.frame = NSMakeRect(0, 49, width, height - 49 - footer);
     if (!self.manager)

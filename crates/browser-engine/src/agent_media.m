@@ -112,7 +112,7 @@ static NSImage *plyMediaImage(NSString *path, NSString *uri, size_t maxPixel) {
         [NSGraphicsContext restoreGraphicsState];
     }
     NSString *label = self.title ?: @"Attachment";
-    NSDictionary *attrs = @{NSFontAttributeName:[NSFont systemFontOfSize:11 weight:NSFontWeightMedium],
+    NSDictionary *attrs = @{NSFontAttributeName:plyFont(11, NSFontWeightMedium),
         NSForegroundColorAttributeName:NSColor.secondaryLabelColor};
     NSMutableParagraphStyle *paragraph = [NSMutableParagraphStyle new];
     paragraph.lineBreakMode = NSLineBreakByTruncatingMiddle;

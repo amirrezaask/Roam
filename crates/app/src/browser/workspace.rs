@@ -529,9 +529,9 @@ impl Window {
         }
         self.select(tx);
     }
-    pub(super) fn preferences(&mut self) -> bool {
+    pub(super) fn preferences(&mut self, tx: &mut Tx) -> bool {
         let inspector = self.focused_kind() == PaneKind::Inspector;
-        let changed = self.ws.prefs.poll(&self.engine, inspector);
+        let changed = self.ws.prefs.poll(&self.engine, inspector, tx);
         self.ws.poll_git(&self.engine, changed);
         if !changed {
             return false;

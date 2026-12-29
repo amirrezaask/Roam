@@ -75,7 +75,7 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
         path.lineWidth = 1;
         [path stroke];
     }
-    NSFont *font = self.font ?: [NSFont systemFontOfSize:14 weight:NSFontWeightMedium];
+    NSFont *font = self.font ?: plyFont(14, NSFontWeightMedium);
     NSDictionary *attributes = @{ NSFontAttributeName:font, NSForegroundColorAttributeName:ink };
     NSSize size = [self.title sizeWithAttributes:attributes];
     [self.title drawAtPoint:NSMakePoint(NSMidX(rect) - size.width / 2, NSMidY(rect) - size.height / 2)
@@ -188,7 +188,7 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
         _fields = [NSMutableDictionary dictionary];
         _requests = @[];
         _title = [NSTextField labelWithString:@""];
-        _title.font = [NSFont systemFontOfSize:14 weight:NSFontWeightMedium];
+        _title.font = plyFont(14, NSFontWeightMedium);
         _title.textColor = NSColor.secondaryLabelColor;
         [self addSubview:_title];
         _icon = [NSImageView new];
@@ -344,7 +344,7 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
     if (!text.length) return;
     NSTextField *label = [NSTextField wrappingLabelWithString:text];
     label.font = code ? [NSFont monospacedSystemFontOfSize:plyChatCodeFont weight:NSFontWeightRegular]
-                      : [NSFont systemFontOfSize:muted ? 13 : plyChatFont];
+                      : plyFont(muted ? 13 : plyChatFont, NSFontWeightRegular);
     label.textColor = muted ? NSColor.secondaryLabelColor : NSColor.labelColor;
     label.selectable = YES;
     label.lineBreakMode = NSLineBreakByWordWrapping;
@@ -358,7 +358,7 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
 }
 - (void)addEntry:(NSString *)name secret:(BOOL)secret placeholder:(NSString *)placeholder {
     NSTextField *field = secret ? [NSSecureTextField new] : [NSTextField new];
-    field.font = [NSFont systemFontOfSize:plyChatFont];
+    field.font = plyFont(plyChatFont, NSFontWeightRegular);
     field.placeholderString = placeholder ?: @"Enter answer";
     field.stringValue = plyApprovalString([self draft][name]) ?: @"";
     field.delegate = self;
@@ -479,8 +479,8 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
     _inlineReply = NO;
     ((PlyApprovalAction *)_deny).pill = NO;
     ((PlyApprovalAction *)_allow).pill = NO;
-    _deny.font = [NSFont systemFontOfSize:13];
-    _allow.font = [NSFont systemFontOfSize:13];
+    _deny.font = plyFont(13, NSFontWeightRegular);
+    _allow.font = plyFont(13, NSFontWeightRegular);
     for (NSButton *button in @[_deny, _allow]) {
         if (button.superview != self) {
             [button removeFromSuperview];
@@ -560,7 +560,7 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
             ((PlyApprovalAction *)_deny).pill = YES;
             ((PlyApprovalAction *)_allow).pill = YES;
             ((PlyApprovalAction *)_allow).primary = YES;
-            _deny.font = _allow.font = [NSFont systemFontOfSize:14 weight:NSFontWeightMedium];
+            _deny.font = _allow.font = plyFont(14, NSFontWeightMedium);
             for (NSButton *button in @[_deny, _allow]) {
                 [button removeFromSuperview];
                 [_replySurface addSubview:button];

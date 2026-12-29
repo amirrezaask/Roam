@@ -8,7 +8,7 @@ static NSString *const PlyRichQuoteAttribute = @"PlyRichQuote";
 static NSString *const PlyRichTextDidChangeHeight = @"PlyRichTextDidChangeHeight";
 
 static NSFont *PlyRichFont(CGFloat size, NSFontWeight weight) {
-    return [NSFont systemFontOfSize:size weight:weight];
+    return plyFont(size, weight);
 }
 static NSFont *PlyRichMono(CGFloat size, NSFontWeight weight) {
     return [NSFont monospacedSystemFontOfSize:size weight:weight];

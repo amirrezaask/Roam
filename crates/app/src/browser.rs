@@ -149,7 +149,7 @@ fn poll(s: &mut Window, _: f64, tx: &mut Tx) -> bool {
         s.editing || s.check.is_some() || s.nav.loading || s.engine.agent_count() > 0,
     ));
     s.engine.pump();
-    let mut dirty = s.preferences();
+    let mut dirty = s.preferences(tx);
     dirty |= s.update_pages(tx);
     if s.initial.is_none()
         && let Some(url) = s.engine.external_link()
@@ -231,6 +231,11 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
 }
 
 pub fn run() {
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(contents) = exe.parent().and_then(std::path::Path::parent)
+    {
+        preferences::register_fonts(&contents.join("Resources/Fonts"));
+    }
     let ws = Workspace::new();
     let engine = Engine::browser(ws.prefs.startup.remember);
     let runtime = engine.runtime();

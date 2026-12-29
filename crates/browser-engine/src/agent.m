@@ -144,10 +144,10 @@ static NSButton *agentButton(NSString *name,NSString *tip,id target, SEL action)
     _history.submit=_composer.submit=_timeline.submit=_approval.submit=submit;
     _approval.relayout=_composer.relayout=^{ [weak setNeedsLayout:YES]; };
     _titleField=[NSTextField labelWithString:@"New conversation"];
-    _titleField.font=[NSFont systemFontOfSize:14 weight:NSFontWeightSemibold];
+    _titleField.font=plyFont(14, NSFontWeightSemibold);
     _titleField.lineBreakMode=NSLineBreakByTruncatingTail;
     _status=[NSTextField labelWithString:@"Connecting…"];
-    _status.font=[NSFont systemFontOfSize:11 weight:NSFontWeightMedium];
+    _status.font=plyFont(11, NSFontWeightMedium);
     _status.textColor=NSColor.secondaryLabelColor;
     _more=agentButton(@"ellipsis.circle",@"Agent Options",self,@selector(options:));
     _paneButtons=@[agentButton(@"xmark",@"Close Pane",self,@selector(paneControl:)),
@@ -156,7 +156,7 @@ static NSButton *agentButton(NSString *name,NSString *tip,id target, SEL action)
     for (NSButton *button in _paneButtons) [self addSubview:button];
     _notice=[NSTextField labelWithString:@""];
     _notice.lineBreakMode=NSLineBreakByTruncatingTail;
-    _notice.font=[NSFont systemFontOfSize:12];
+    _notice.font=plyFont(12, NSFontWeightRegular);
     _recover=[NSButton buttonWithTitle:@"" target:self action:@selector(resolve:)];
     _recover.bezelStyle=NSBezelStyleAccessoryBarAction;
     _dismiss=agentButton(@"xmark",@"Dismiss",self,@selector(dismiss:));

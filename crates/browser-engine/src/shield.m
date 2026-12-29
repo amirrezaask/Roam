@@ -36,7 +36,7 @@ void ply_shield(const unsigned char *bytes, size_t len, NSUInteger pane) {
     shield.contentView = body;
     NSTextField *heading =
         label(body, NSMakeRect(27, 18, 424, 27), host.length ? host : @"Site protection", NO);
-    heading.font = [NSFont systemFontOfSize:19 weight:NSFontWeightSemibold];
+    heading.font = plyFont(19, NSFontWeightSemibold);
     heading.toolTip = host;
     NSString *detail =
         host.length ? [NSString stringWithFormat:@"%@ %@ blocked on this page", data[@"blocked"],
@@ -62,7 +62,7 @@ void ply_shield(const unsigned char *bytes, size_t len, NSUInteger pane) {
     if (local) {
         NSTextField *title =
             label(body, NSMakeRect(28, 201, 420, 21), @"Filter lists for all sites", NO);
-        title.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
+        title.font = plyFont(13, NSFontWeightSemibold);
         label(body, NSMakeRect(28, 225, 425, 20),
               @"Selected lists refresh daily. Built-in rules work offline.", YES);
         easyCheck = shieldCheck(body, 250, @"EasyList", [sources containsObject:easy]);

@@ -176,7 +176,7 @@ typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
         }
         NSMutableParagraphStyle *paragraph = [[NSMutableParagraphStyle alloc] init];
         paragraph.lineBreakMode = NSLineBreakByTruncatingTail;
-        NSDictionary *attributes = @{NSFontAttributeName:self.font ?: [NSFont systemFontOfSize:12],
+        NSDictionary *attributes = @{NSFontAttributeName:self.font ?: plyFont(12, NSFontWeightRegular),
             NSForegroundColorAttributeName:color, NSParagraphStyleAttributeName:paragraph};
         NSString *title = self.title ?: @"";
         CGFloat height = ceil(self.font.ascender - self.font.descender + self.font.leading);
@@ -211,10 +211,10 @@ typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
     style.alignment=NSTextAlignmentCenter;
     style.lineBreakMode=NSLineBreakByTruncatingTail;
     CGFloat width=NSWidth(self.bounds)-12;
-    NSDictionary *heading=@{NSFontAttributeName:[NSFont systemFontOfSize:19 weight:NSFontWeightMedium],
+    NSDictionary *heading=@{NSFontAttributeName:plyFont(19, NSFontWeightMedium),
         NSForegroundColorAttributeName:NSColor.systemBlueColor, NSParagraphStyleAttributeName:style};
     [self.effort drawInRect:NSMakeRect(6,4,width,24) withAttributes:heading];
-    NSDictionary *detail=@{NSFontAttributeName:[NSFont systemFontOfSize:14],
+    NSDictionary *detail=@{NSFontAttributeName:plyFont(14, NSFontWeightRegular),
         NSForegroundColorAttributeName:NSColor.secondaryLabelColor, NSParagraphStyleAttributeName:style};
     CGFloat textWidth=MIN(width-14,ceil([self.title sizeWithAttributes:detail].width));
     CGFloat x=floor((NSWidth(self.bounds)-textWidth-12)/2);
@@ -560,7 +560,7 @@ static NSArray *plyComposerArray(id value) {
 }
 static NSTextField *plyComposerLabel(NSString *text, CGFloat size, NSColor *color) {
     NSTextField *label = [NSTextField labelWithString:text ?: @""];
-    label.font = [NSFont systemFontOfSize:size];
+    label.font = plyFont(size, NSFontWeightRegular);
     label.textColor = color;
     label.lineBreakMode = NSLineBreakByTruncatingTail;
     return label;
@@ -570,7 +570,7 @@ static PlyComposerButton *plyComposerButton(NSString *title, NSString *symbol, N
     PlyComposerButton *button = [[PlyComposerButton alloc] initWithFrame:NSZeroRect];
     button.bordered = NO;
     button.buttonType = NSButtonTypeMomentaryPushIn;
-    button.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
+    button.font = plyFont(12, NSFontWeightMedium);
     button.title = title ?: @"";
     if (symbol.length) {
         button.image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:tip];
@@ -596,7 +596,7 @@ static CGFloat plyComposerButtonWidth(NSButton *button, CGFloat maxWidth) {
     if (!self.string.length) {
         NSString *hint = [@"Work with " stringByAppendingString:self.composer.state[@"harnessName"] ?: @"agent"];
         [hint drawAtPoint:NSMakePoint(0, 3) withAttributes:@{
-            NSFontAttributeName:self.font ?: [NSFont systemFontOfSize:14],
+            NSFontAttributeName:self.font ?: plyFont(14, NSFontWeightRegular),
             NSForegroundColorAttributeName:[NSColor.labelColor colorWithAlphaComponent:.48]
         }];
     }
@@ -717,7 +717,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     _editorUndo = [NSUndoManager new];
     _editor.importsGraphics = NO;
     _editor.drawsBackground = NO;
-    _editor.font = [NSFont systemFontOfSize:plyChatFont];
+    _editor.font = plyFont(plyChatFont, NSFontWeightRegular);
     _editor.textColor = NSColor.labelColor;
     _editor.insertionPointColor = NSColor.controlAccentColor;
     _editor.textContainerInset = NSMakeSize(0, 3);
@@ -747,10 +747,10 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     _sendButton = plyComposerButton(@"", @"arrow.up", @"Send message", self, @selector(send:));
     _stopButton = plyComposerButton(@"", @"stop.fill", @"Stop running turn", self, @selector(stop:));
     _modelButton.composerStyle = PlyComposerButtonFooter;
-    _modelButton.font = [NSFont systemFontOfSize:13 weight:NSFontWeightRegular];
+    _modelButton.font = plyFont(13, NSFontWeightRegular);
     _permissionButton = plyComposerButton(@"Default", nil, @"Choose permission mode", self, @selector(permissionMenu:));
     _permissionButton.composerStyle = PlyComposerButtonFooter;
-    _permissionButton.font = [NSFont systemFontOfSize:13 weight:NSFontWeightRegular];
+    _permissionButton.font = plyFont(13, NSFontWeightRegular);
     _modelButton.titleColor = NSColor.labelColor;
     _permissionButton.titleColor = NSColor.labelColor;
     _sendButton.composerStyle = _stopButton.composerStyle = PlyComposerButtonPrimary;
@@ -825,7 +825,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     BOOL queueing = running && (self.editingIndex >= 0 ||
         [draft stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length);
     CGFloat actions = 2 + 53 + 12 + 64 + 41 + (queueing ? 41 : 0) + (width >= 342 ? 28 : 0);
-    CGFloat textWidth = ceil([draft sizeWithAttributes:@{NSFontAttributeName:self.editor.font ?: [NSFont systemFontOfSize:plyChatFont]}].width);
+    CGFloat textWidth = ceil([draft sizeWithAttributes:@{NSFontAttributeName:self.editor.font ?: plyFont(plyChatFont, NSFontWeightRegular)}].width);
     return textWidth + 8 <= MAX(0, width - actions);
 }
 - (CGFloat)queueHeight {
@@ -1014,13 +1014,13 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
         NSString *name = path.lastPathComponent ?: path;
         PlyComposerPanel *panel = [[PlyComposerPanel alloc] initWithFrame:NSZeroRect];
         panel.radius = 10;
-        CGFloat textWidth = ceil([name sizeWithAttributes:@{NSFontAttributeName:[NSFont systemFontOfSize:12 weight:NSFontWeightMedium]}].width);
+        CGFloat textWidth = ceil([name sizeWithAttributes:@{NSFontAttributeName:plyFont(12, NSFontWeightMedium)}].width);
         CGFloat width = MIN(220, MAX(82, textWidth + 67));
         panel.frame = NSMakeRect(x, 2, width, 40);
         PlyComposerButton *preview = plyComposerButton(name, nil, [@"Preview " stringByAppendingString:path],
                                                         self, @selector(previewAttachment:));
         preview.composerStyle = PlyComposerButtonAttachment;
-        preview.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
+        preview.font = plyFont(12, NSFontWeightMedium);
         preview.attachmentImage = plyComposerAttachmentImage(path);
         preview.tag = idx;
         preview.frame = NSMakeRect(3, 3, width - 27, 34);
@@ -1046,7 +1046,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     image.imageScaling = NSImageScaleProportionallyDown;
     [view addSubview:image];
     NSTextField *name = plyComposerLabel(path.lastPathComponent, 14, NSColor.labelColor);
-    name.font = [NSFont systemFontOfSize:14 weight:NSFontWeightSemibold];
+    name.font = plyFont(14, NSFontWeightSemibold);
     name.frame = NSMakeRect(16, 192, 288, 20);
     [view addSubview:name];
     NSTextField *location = plyComposerLabel(path, 11, NSColor.secondaryLabelColor);
@@ -1783,7 +1783,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
         row.action=@selector(selectModel:);
         row.bordered=NO;
         row.focusRingType=NSFocusRingTypeNone;
-        row.font=[NSFont systemFontOfSize:13];
+        row.font=plyFont(13, NSFontWeightRegular);
         row.title=plyModelName(name.length ? name : identifier);
         row.composerStyle=PlyComposerButtonFooter;
         row.titleColor=NSColor.labelColor;
@@ -1909,13 +1909,13 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     CGFloat height = 48;
     for (NSArray *row in rows) height += row.count > 2 ? 66 : 46;
     NSTextField *heading = plyComposerLabel(@"Usage and limits", 16, NSColor.labelColor);
-    heading.font = [NSFont systemFontOfSize:16 weight:NSFontWeightSemibold];
+    heading.font = plyFont(16, NSFontWeightSemibold);
     heading.frame = NSMakeRect(16,height-35,292,22);
     [root addSubview:heading];
     CGFloat y = height-63;
     for (NSArray<NSString *> *row in rows) {
         NSTextField *label = plyComposerLabel(row[0], 13, NSColor.labelColor);
-        label.font = [NSFont systemFontOfSize:13 weight:NSFontWeightMedium];
+        label.font = plyFont(13, NSFontWeightMedium);
         label.frame = NSMakeRect(16,y,292,18);
         [root addSubview:label];
         NSTextField *value = plyComposerLabel(row[1], 12, NSColor.secondaryLabelColor);
@@ -2042,7 +2042,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
         PlyComposerButton *back=plyComposerButton(@"Reasoning effort",nil,@"Back to reasoning effort",self,@selector(showEffortContent));
         back.composerStyle=PlyComposerButtonFooter;
         back.decorSymbol=@"chevron.left";
-        back.font=[NSFont systemFontOfSize:14 weight:NSFontWeightMedium];
+        back.font=plyFont(14, NSFontWeightMedium);
         self.modelBack=back;
         [self.modelContent addSubview:back];
         self.chooseModel=[[PlyModelChoice alloc] initWithFrame:NSMakeRect(45,59,242,56)];
@@ -2089,7 +2089,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     if (!choices.count) return nil;
     NSMenu *menu=[[NSMenu alloc] initWithTitle:spec[@"title"]];
     menu.autoenablesItems=NO;
-    menu.font=[NSFont systemFontOfSize:16];
+    menu.font=plyFont(16, NSFontWeightRegular);
     menu.minimumWidth=410;
     __weak typeof(self) weakSelf=self;
     NSString *key=self.conversationKey;

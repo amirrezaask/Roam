@@ -150,7 +150,8 @@ int ply_command(PlyEvent *output) {
     return 1;
 }
 
-static BOOL darkUI = YES, monoUI;
+#include "interface_font.m"
+static BOOL darkUI = YES;
 
 // Only invalidate the control that changed. Tracking never becomes first responder
 // or intercepts clicks intended for Chromium or the pane drag handler.
@@ -292,11 +293,7 @@ static NSImage *symbol(NSString *name) {
         style.lineBreakMode = NSLineBreakByTruncatingTail;
         [self.domain drawInRect:NSMakeRect(34, 8, MAX(1, w - (agent ? 155 : 133)), 17)
                  withAttributes:@{
-                     NSFontAttributeName :
-                         (monoUI ? [NSFont monospacedSystemFontOfSize:textSize - 1
-                                                               weight:NSFontWeightMedium]
-                                 : [NSFont systemFontOfSize:textSize - 1
-                                                     weight:NSFontWeightMedium]),
+                     NSFontAttributeName : plyFont(textSize - 1, NSFontWeightMedium),
                      NSForegroundColorAttributeName : primary,
                      NSParagraphStyleAttributeName : style
                  }];
@@ -1092,7 +1089,7 @@ void ply_address_show(const uint8_t *bytes, size_t n, bool anchored) {
     field.drawsBackground = NO;
     field.focusRingType = NSFocusRingTypeNone;
     field.usesSingleLineMode = YES;
-    field.font = [NSFont systemFontOfSize:anchored ? 13 : 18];
+    field.font = plyFont(anchored ? 13 : 18, NSFontWeightRegular);
     field.placeholderString = anchored ? @"Search or enter website name" : @"Search Google or enter an address";
     field.accessibilityLabel = @"Address or search";
     field.stringValue = [[NSString alloc] initWithBytes:bytes
@@ -1206,10 +1203,10 @@ void ply_suggestions(const uint8_t *bytes, size_t n) {
                      stringByAppendingString:@"…"];
         NSMutableAttributedString *label = [[NSMutableAttributedString alloc]
             initWithString:[NSString stringWithFormat:@"   %@   ", title]
-                attributes:@{NSFontAttributeName:[NSFont systemFontOfSize:13 weight:NSFontWeightMedium],
+                attributes:@{NSFontAttributeName:plyFont(13, NSFontWeightMedium),
                              NSForegroundColorAttributeName:NSColor.labelColor}];
         [label appendAttributedString:[[NSAttributedString alloc] initWithString:row[1]
-            attributes:@{NSFontAttributeName:[NSFont systemFontOfSize:12],
+            attributes:@{NSFontAttributeName:plyFont(12, NSFontWeightRegular),
                          NSForegroundColorAttributeName:NSColor.secondaryLabelColor}]];
         button.attributedTitle = label;
         button.toolTip = row[1];

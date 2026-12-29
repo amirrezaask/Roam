@@ -323,7 +323,7 @@ impl Workspace {
                                 400.
                             },
                         );
-                        if self.prefs.look.mono {
+                        if self.prefs.look.font == "Monospaced" {
                             style.family = tok::Family::Mono;
                         }
                         style

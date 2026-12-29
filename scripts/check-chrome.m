@@ -3,7 +3,8 @@
 #import <QuartzCore/QuartzCore.h>
 // Minimal shell for the settings implementation. No browser process or live profile.
 static NSString *addressHint;
-static BOOL darkUI,monoUI;
+#include "interface_font.m"
+static BOOL darkUI;
 static NSColor *accent;
 static CGFloat textSize;
 static NSView *canvas;

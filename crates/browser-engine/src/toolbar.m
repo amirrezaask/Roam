@@ -109,7 +109,7 @@ static PlyTabClose *closeAtPoint(NSPoint windowPoint) {
     NSUInteger count = self.items.count, headers = 0;
     if (!count) { self.frames = nil; return; }
     CGFloat average = width / count, desired = 0;
-    NSDictionary *bold = @{NSFontAttributeName:[NSFont systemFontOfSize:13 weight:NSFontWeightSemibold]};
+    NSDictionary *bold = @{NSFontAttributeName:plyFont(13, NSFontWeightSemibold)};
     NSMutableArray *sizes = [NSMutableArray array];
     for (NSArray *item in self.items) {
         CGFloat size = 0;
@@ -158,7 +158,7 @@ static PlyTabClose *closeAtPoint(NSPoint windowPoint) {
     }
     NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
     style.lineBreakMode = NSLineBreakByTruncatingTail;
-    NSDictionary *attrs = @{NSFontAttributeName:[NSFont systemFontOfSize:13 weight:darkUI ? NSFontWeightMedium : NSFontWeightRegular],
+    NSDictionary *attrs = @{NSFontAttributeName:plyFont(13, darkUI ? NSFontWeightMedium : NSFontWeightRegular),
         NSForegroundColorAttributeName:NSColor.labelColor, NSParagraphStyleAttributeName:style};
     for (NSInteger i = 0; i < self.segmentCount; i++) {
         NSRect rect = [self tabRect:i];
@@ -195,7 +195,7 @@ static PlyTabClose *closeAtPoint(NSPoint windowPoint) {
             [pill fill];
         }
         if ([item[7] integerValue]) {
-            NSDictionary *bold = @{NSFontAttributeName:[NSFont systemFontOfSize:13 weight:NSFontWeightSemibold],
+            NSDictionary *bold = @{NSFontAttributeName:plyFont(13, NSFontWeightSemibold),
                 NSForegroundColorAttributeName:NSColor.labelColor, NSParagraphStyleAttributeName:style};
             NSString *count = [item[7] stringValue];
             CGFloat countWidth = ceil([count sizeWithAttributes:attrs].width);
@@ -391,7 +391,7 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
         tabStrip.segmentStyle = NSSegmentStyleSeparated;
         privateLabel = [NSTextField labelWithString:@"Private"];
         privateLabel.textColor = NSColor.systemPurpleColor;
-        privateLabel.font = [NSFont systemFontOfSize:12 weight:NSFontWeightSemibold];
+        privateLabel.font = plyFont(12, NSFontWeightSemibold);
         privateLabel.autoresizingMask = tabStrip.autoresizingMask;
         [view addSubview:privateLabel];
     }
@@ -500,7 +500,7 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
         NSButton *folder=tools[@113];
         folder.frame=NSMakeRect(74,2,contextWidth-76,32);
         folder.imagePosition=w>820 ? NSImageLeft : NSImageOnly;
-        folder.font=[NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
+        folder.font=plyFont(12, NSFontWeightMedium);
         folder.cell.lineBreakMode=NSLineBreakByTruncatingTail;
         folder.title=[NSString stringWithFormat:@"  %@  ·  %@",[m[@"directory"] lastPathComponent],m[@"shell"]];
         folder.toolTip=m[@"directory"];
@@ -511,7 +511,7 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
             location.action = @selector(sidebarAction:);
             location.bordered = NO;
             location.tag = 1;
-            location.font = [NSFont systemFontOfSize:13];
+            location.font = plyFont(13, NSFontWeightRegular);
             location.cell.lineBreakMode = NSLineBreakByTruncatingMiddle;
             location.accessibilityLabel = @"Search or enter an address";
         }

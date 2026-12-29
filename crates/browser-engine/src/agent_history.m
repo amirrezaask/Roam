@@ -68,9 +68,9 @@ static NSTextField *plyHistoryLabel(NSFont *font, NSColor *color) {
 - (instancetype)initWithFrame:(NSRect)frame {
     if (!(self = [super initWithFrame:frame]))
         return nil;
-    _titleField = plyHistoryLabel([NSFont systemFontOfSize:13 weight:NSFontWeightSemibold], NSColor.labelColor);
-    _detailField = plyHistoryLabel([NSFont systemFontOfSize:11 weight:NSFontWeightMedium], NSColor.secondaryLabelColor);
-    _pathField = plyHistoryLabel([NSFont systemFontOfSize:11], NSColor.secondaryLabelColor);
+    _titleField = plyHistoryLabel(plyFont(13, NSFontWeightSemibold), NSColor.labelColor);
+    _detailField = plyHistoryLabel(plyFont(11, NSFontWeightMedium), NSColor.secondaryLabelColor);
+    _pathField = plyHistoryLabel(plyFont(11, NSFontWeightRegular), NSColor.secondaryLabelColor);
     [self addSubview:_titleField];
     [self addSubview:_detailField];
     [self addSubview:_pathField];
@@ -321,7 +321,7 @@ static NSTextField *plyHistoryLabel(NSFont *font, NSColor *color) {
                             accessibilityDescription:nil];
     icon.contentTintColor = NSColor.secondaryLabelColor;
     [body addSubview:icon];
-    NSTextField *heading = plyHistoryLabel([NSFont systemFontOfSize:16 weight:NSFontWeightSemibold], NSColor.labelColor);
+    NSTextField *heading = plyHistoryLabel(plyFont(16, NSFontWeightSemibold), NSColor.labelColor);
     heading.stringValue = activity ? @"Agent activity" : @"Conversation history";
     [body addSubview:heading];
 
@@ -364,7 +364,7 @@ static NSTextField *plyHistoryLabel(NSFont *font, NSColor *color) {
     scroll.documentView = table;
     self.table = table;
 
-    NSTextField *empty = plyHistoryLabel([NSFont systemFontOfSize:13], NSColor.secondaryLabelColor);
+    NSTextField *empty = plyHistoryLabel(plyFont(13, NSFontWeightRegular), NSColor.secondaryLabelColor);
     empty.alignment = NSTextAlignmentCenter;
     [listArea addSubview:empty];
     self.emptyLabel = empty;
@@ -373,7 +373,7 @@ static NSTextField *plyHistoryLabel(NSFont *font, NSColor *color) {
     separator.translatesAutoresizingMaskIntoConstraints = NO;
     separator.boxType = NSBoxSeparator;
     [body addSubview:separator];
-    NSTextField *count = plyHistoryLabel([NSFont systemFontOfSize:11], NSColor.secondaryLabelColor);
+    NSTextField *count = plyHistoryLabel(plyFont(11, NSFontWeightRegular), NSColor.secondaryLabelColor);
     [body addSubview:count];
     self.countLabel = count;
     NSButton *more = [NSButton buttonWithTitle:@"Load More" target:self action:@selector(loadMore:)];

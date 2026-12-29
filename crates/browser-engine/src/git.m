@@ -48,7 +48,7 @@ void ply_git_panel(const unsigned char *data, size_t len, bool open) {
     BOOL busy = [model[@"busy"] boolValue], conflict = [model[@"conflict"] boolValue];
     NSString *remote = model[@"remote"];
     NSTextField *title = label(body, NSMakeRect(26, 20, 430, 28), @"Git Sync", NO);
-    title.font = [NSFont systemFontOfSize:20 weight:NSFontWeightSemibold];
+    title.font = plyFont(20, NSFontWeightSemibold);
     label(body, NSMakeRect(27, 52, 440, 20),
           @"Settings, shortcuts, bookmarks, saved groups and public filter presets", YES);
     if (!remote.length) {

@@ -7,6 +7,15 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
+// AppKit registers the bundle's Fonts directory. Rune has its own collection.
+pub(super) fn register_fonts(dir: &Path) -> [Vec<String>; 2] {
+    ["AnthropicSans.ttf", "AnthropicSans-Italic.ttf"].map(|name| {
+        fs::read(dir.join(name))
+            .map(rune::text::add_font)
+            .unwrap_or_default()
+    })
+}
+
 #[derive(Serialize)]
 pub struct Command {
     pub name: String,
@@ -148,7 +157,8 @@ pub struct Appearance {
     pub topics: String,
     accent: String,
     background: String,
-    pub mono: bool,
+    #[serde(alias = "mono", deserialize_with = "interface_font")]
+    pub font: String,
     pub size: u8,
     pub density: String,
     pub tint: u8,
@@ -166,7 +176,7 @@ impl Default for Appearance {
             topics: "Automatically Create Topics".into(),
             accent: "#0A84FF".into(),
             background: String::new(),
-            mono: false,
+            font: "Anthropic Sans".into(),
             size: 13,
             density: "Regular".into(),
             tint: 2,
@@ -182,6 +192,20 @@ fn rgb(s: &str) -> Option<u32> {
         .filter(|v| v.len() == 6 && v.bytes().all(|b| b.is_ascii_hexdigit()))
         .and_then(|v| u32::from_str_radix(v, 16).ok())
 }
+fn interface_font<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum SavedFont {
+        Name(String),
+        Mono(bool),
+    }
+    Ok(match SavedFont::deserialize(d)? {
+        SavedFont::Name(name) => name,
+        SavedFont::Mono(true) => "Monospaced".into(),
+        SavedFont::Mono(false) => "Anthropic Sans".into(),
+    })
+}
+
 fn split_preference<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
     let value = String::deserialize(d)?;
     Ok(if value == "Ask" {
@@ -201,6 +225,10 @@ impl Appearance {
             || !matches!(
                 self.topics.as_str(),
                 "Automatically Create Topics" | "Show Related Tabs" | "Never"
+            )
+            || !matches!(
+                self.font.as_str(),
+                "Anthropic Sans" | "System" | "Monospaced"
             )
             || !matches!(self.motion.as_str(), "Normal" | "Fast" | "Off")
             || !matches!(self.density.as_str(), "Compact" | "Regular" | "Relaxed")
@@ -505,7 +533,12 @@ impl Preferences {
         self.error = self.load(dir).err().unwrap_or_default();
         true
     }
-    pub fn poll(&mut self, engine: &browser_engine::Engine, inspector: bool) -> bool {
+    pub fn poll(
+        &mut self,
+        engine: &browser_engine::Engine,
+        inspector: bool,
+        tx: &mut rune::Tx,
+    ) -> bool {
         let request = engine.settings_request();
         let first = self.checked.is_none();
         let mut changed = first;
@@ -547,6 +580,12 @@ impl Preferences {
             self.dark = dark;
         }
         if changed {
+            let sans = match self.look.font.as_str() {
+                "Monospaced" => "ui-monospace",
+                "System" => "system-ui",
+                _ => "Anthropic Sans, system-ui",
+            };
+            tx.set_font_families(sans, "ui-monospace");
             let model = serde_json::json!({
                 "chromeStatus":self.chrome_status, "importing":self.chrome.is_some(),
                 "startup":self.startup, "private":browser_engine::private_window(),
@@ -563,6 +602,32 @@ impl Preferences {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rune_recognizes_both_bundled_faces() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/Fonts");
+        for names in register_fonts(&dir) {
+            assert_eq!(names, ["Anthropic Sans"]);
+        }
+    }
+
+    #[test]
+    fn interface_font_defaults_and_migration() {
+        for (saved, expected) in [
+            ("", "Anthropic Sans"),
+            ("mono = false", "Anthropic Sans"),
+            ("mono = true", "Monospaced"),
+            ("font = 'System'", "System"),
+        ] {
+            let appearance: Appearance = toml::from_str(saved).unwrap();
+            assert_eq!(appearance.font, expected);
+            appearance.validate().unwrap();
+            let saved = toml::to_string(&appearance).unwrap();
+            assert_eq!(toml::from_str::<Appearance>(&saved).unwrap(), appearance);
+        }
+        let invalid: Appearance = toml::from_str("font = 'unknown'").unwrap();
+        assert!(invalid.validate().is_err());
+    }
+
     #[test]
     fn split_defaults_to_browser_and_migrates_old_picker() {
         assert_eq!(Appearance::default().split, "Browser");

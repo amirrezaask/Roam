@@ -75,10 +75,11 @@ static PlyButton *button(NSView *parent, NSRect frame, NSString *title,
 static NSTextField *label(NSView *parent, NSRect frame, NSString *title, BOOL muted) {
     NSTextField *l = [NSTextField labelWithString:title];
     l.frame = frame;
+    l.font = plyFont(13, NSFontWeightRegular);
     l.lineBreakMode = NSLineBreakByTruncatingTail;
     if (muted) {
         l.textColor = NSColor.secondaryLabelColor;
-        l.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
+        l.font = plyFont(12, NSFontWeightMedium);
     }
     [parent addSubview:l];
     return l;
@@ -259,9 +260,7 @@ static PlySettings *prefs;
                                                 (int)round(c.blueComponent * 255)];
     } else {
         NSString *v = [(NSPopUpButton *)control titleOfSelectedItem];
-        _look[key] = [key isEqual:@"mono"]
-                         ? @([v isEqual:@"Monospaced"])
-                         : ([_look[key] isKindOfClass:NSNumber.class] ? @(v.intValue) : v);
+        _look[key] = [_look[key] isKindOfClass:NSNumber.class] ? @(v.intValue) : v;
     }
     [self send:@"edit" value:_look path:nil];
 }
@@ -275,7 +274,7 @@ static PlySettings *prefs;
              @[ @"Organize tabs", @"topics", @[ @"Automatically Create Topics", @"Show Related Tabs", @"Never" ] ],
              @[ @"Accent", @"accent" ],
              @[ @"Background", @"background" ],
-             @[ @"Interface font", @"mono", @[ @"System", @"Monospaced" ] ],
+             @[ @"Interface font", @"font", @[ @"Anthropic Sans", @"System", @"Monospaced" ] ],
              @[ @"Text size", @"size", @11, @17 ],
              @[ @"Sidebar density", @"density", @[ @"Compact", @"Regular", @"Relaxed" ] ],
              @[ @"Sidebar tint (%)", @"tint", @0, @20 ], @[ @"Sidebar blur", @"blur", @0, @32 ],
@@ -298,14 +297,13 @@ static PlySettings *prefs;
         } else {
             NSPopUpButton *pop =
                 [[NSPopUpButton alloc] initWithFrame:NSMakeRect(389, y + 2, 203, 29) pullsDown:NO];
+            pop.font = plyFont(13, NSFontWeightRegular);
             if (row.count == 3)
                 [pop addItemsWithTitles:row[2]];
             else
                 for (int i = [row[2] intValue]; i <= [row[3] intValue]; i++)
                     [pop addItemWithTitle:@(i).stringValue];
-            [pop selectItemWithTitle:[key isEqual:@"mono"]
-                                         ? ([_look[key] boolValue] ? @"Monospaced" : @"System")
-                                         : [_look[key] description]];
+            [pop selectItemWithTitle:[_look[key] description]];
             control = pop;
         }
         control.identifier = key;
@@ -465,7 +463,7 @@ static PlySettings *prefs;
 }
 - (CGFloat)chromeControls:(NSView *)doc top:(CGFloat)y {
     NSTextField *heading = label(doc, NSMakeRect(30, y, 250, 22), @"Import from Chrome", NO);
-    heading.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
+    heading.font = plyFont(13, NSFontWeightSemibold);
     if (!_profiles.count) {
         if (!_profiles) [self scanChrome];
         label(doc, NSMakeRect(30, y + 28, 430, 22),
@@ -640,7 +638,7 @@ static PlySettings *prefs;
     for (NSArray *row in rows) {
         if (row.count == 1) {
             NSTextField *heading = label(doc, NSMakeRect(29, y + 5, 550, 23), row[0], YES);
-            heading.font = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
+            heading.font = plyFont(13, NSFontWeightSemibold);
             y += 34;
             continue;
         }
@@ -764,7 +762,7 @@ void ply_settings_sync(const unsigned char *bytes, size_t len) {
     darkUI = [snapshot[@"dark"] boolValue];
     accent = hexColor(snapshot[@"look"][@"accent"]);
     textSize = [snapshot[@"look"][@"size"] doubleValue];
-    monoUI = [snapshot[@"look"][@"mono"] boolValue];
+    interfaceFont = snapshot[@"look"][@"font"] ?: @"Anthropic Sans";
     NSAppearance *style =
         [NSAppearance appearanceNamed:darkUI ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
     root().window.appearance = style;

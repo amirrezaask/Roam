@@ -110,7 +110,7 @@
     [icon drawInRect:NSMakeRect(p.x-w/2, p.y-h/2-(self.compact ? 0 : 10), w, h)
             fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
     if (self.compact) return;
-    NSDictionary *attrs = @{NSFontAttributeName:[NSFont systemFontOfSize:13 weight:NSFontWeightMedium],
+    NSDictionary *attrs = @{NSFontAttributeName:plyFont(13, NSFontWeightMedium),
                             NSForegroundColorAttributeName:NSColor.labelColor};
     CGFloat width = [self.title sizeWithAttributes:attrs].width;
     [self.title drawAtPoint:NSMakePoint(round(p.x-width/2), round(p.y+5)) withAttributes:attrs];

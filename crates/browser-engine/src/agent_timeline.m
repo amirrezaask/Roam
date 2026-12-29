@@ -22,7 +22,7 @@ static NSString *plyTLJSON(id value) {
 }
 static NSFont *plyTLFont(BOOL mono, CGFloat size) {
     return mono ? [NSFont monospacedSystemFontOfSize:size weight:NSFontWeightRegular]
-                : [NSFont systemFontOfSize:size];
+                : plyFont(size, NSFontWeightRegular);
 }
 #import "agent_media.m"
 #import "agent_rich.m"
@@ -59,7 +59,7 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
         self.bordered = NO;
         self.buttonType = NSButtonTypeMomentaryPushIn;
         self.bezelStyle = NSBezelStyleInline;
-        self.font = [NSFont systemFontOfSize:12 weight:NSFontWeightMedium];
+        self.font = plyFont(12, NSFontWeightMedium);
         self.contentTintColor = NSColor.secondaryLabelColor;
         self.imagePosition = NSImageLeft;
         self.alignment = NSTextAlignmentLeft;
@@ -334,7 +334,7 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
             if ([descriptor[@"time"] doubleValue]>0) {
                 NSDate *date=[NSDate dateWithTimeIntervalSince1970:[descriptor[@"time"] doubleValue]];
                 _timeLabel=[NSTextField labelWithString:[NSDateFormatter localizedStringFromDate:date dateStyle:NSDateFormatterNoStyle timeStyle:NSDateFormatterShortStyle]];
-                _timeLabel.font=[NSFont systemFontOfSize:12*scale];
+                _timeLabel.font=plyFont(12*scale, NSFontWeightRegular);
                 _timeLabel.textColor=NSColor.secondaryLabelColor;
                 [self addSubview:_timeLabel];
             }
@@ -363,7 +363,7 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
         }
         PlyTLButton *label=[[PlyTLButton alloc] initWithFrame:NSZeroRect];
         label.title=plyTLString(descriptor[@"title"]);
-        label.font=[NSFont systemFontOfSize:13*scale];
+        label.font=plyFont(13*scale, NSFontWeightRegular);
         label.image=nil;
         label.action=NULL;
         label.accessibilityRole=NSAccessibilityStaticTextRole;
@@ -376,7 +376,7 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
     if ([kind isEqual:@"fold"] || [kind isEqual:@"diff"] || [kind isEqual:@"agent"] || [kind isEqual:@"action"]) {
         PlyTLButton *button = [[PlyTLButton alloc] initWithFrame:NSZeroRect];
         button.title = plyTLString(descriptor[@"title"]);
-        button.font = [NSFont systemFontOfSize:13 * scale];
+        button.font = plyFont(13 * scale, NSFontWeightRegular);
         button.contentTintColor=NSColor.secondaryLabelColor;
         NSString *symbol = [descriptor[@"expanded"] boolValue] ? @"chevron.down" : @"chevron.right";
         button.image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil];
@@ -433,7 +433,7 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
             PlyTLButton *link = [[PlyTLButton alloc] initWithFrame:NSZeroRect];
             NSString *status = plyTLString(agent[@"status"]);
             link.title = status.length ? [NSString stringWithFormat:@"Open thread · %@", status] : @"Open thread";
-            link.font = [NSFont systemFontOfSize:12 * scale weight:NSFontWeightMedium];
+            link.font = plyFont(12 * scale, NSFontWeightMedium);
             link.toolTip = tid;
             link.contentTintColor = NSColor.linkColor;
             link.image = [NSImage imageWithSystemSymbolName:@"arrow.up.right.square" accessibilityDescription:nil];
@@ -816,11 +816,11 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
     _emptyIcon.contentTintColor = NSColor.tertiaryLabelColor;
     [self addSubview:_emptyIcon];
     _emptyTitle = [NSTextField labelWithString:@"What should we work on?"];
-    _emptyTitle.font = [NSFont systemFontOfSize:17 weight:NSFontWeightSemibold];
+    _emptyTitle.font = plyFont(17, NSFontWeightSemibold);
     _emptyTitle.alignment = NSTextAlignmentCenter;
     [self addSubview:_emptyTitle];
     _emptyDetail = [NSTextField wrappingLabelWithString:@""];
-    _emptyDetail.font = [NSFont systemFontOfSize:13];
+    _emptyDetail.font = plyFont(13, NSFontWeightRegular);
     _emptyDetail.textColor = NSColor.secondaryLabelColor;
     _emptyDetail.alignment = NSTextAlignmentCenter;
     [self addSubview:_emptyDetail];
@@ -1003,8 +1003,8 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
     id fontScale = _model[@"fontScale"];
     CGFloat scale = [fontScale isKindOfClass:NSNumber.class] ? [fontScale doubleValue] : 1;
     scale = MAX(.75, MIN(2, scale));
-    _emptyTitle.font = [NSFont systemFontOfSize:23 * scale weight:NSFontWeightSemibold];
-    _emptyDetail.font = [NSFont systemFontOfSize:13 * scale];
+    _emptyTitle.font = plyFont(23 * scale, NSFontWeightSemibold);
+    _emptyDetail.font = plyFont(13 * scale, NSFontWeightRegular);
     CGFloat center = (height-self.bottomOverlap) * .42;
     _emptyIcon.frame = NSMakeRect((width - 36) / 2, MAX(0, center - 43), 36, 36);
     CGFloat titleHeight = ceil(31 * scale);

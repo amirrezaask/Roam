@@ -48,6 +48,7 @@ fn main() {
     println!("cargo:rustc-link-lib=framework=Metal");
     println!("cargo:rerun-if-changed=src/macos.m");
     println!("cargo:rerun-if-changed=src/pane_wheel.m");
+    println!("cargo:rerun-if-changed=src/interface_font.m");
     println!("cargo:rerun-if-changed=src/landscape.m");
     println!("cargo:rerun-if-changed=src/settings.m");
     println!("cargo:rerun-if-changed=src/chrome_profiles.m");
