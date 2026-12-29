@@ -29,6 +29,20 @@ scripts/check-m9              # Mixed native panes and Chromium
 scripts/check-m10             # Embedded Ghostty, shell lifecycle and input
 ```
 
+### Optional local H.264 and AAC playback
+
+The official CEF build lacks the codecs used by sites such as Telewebion. To opt in, download the Apple Silicon `macosarm64_minimal.tar.bz2` from [Anomaly’s CEF 158.0.7 release](https://github.com/anomalyco/cef-builds/releases/tag/158.0.7%2Bg8900448%2Bchromium-158.0.8127.108). This third-party engine runs every site you visit. The installer checks the pinned SHA-256 before extraction.
+
+```sh
+scripts/cef-sdk --install-codecs ~/Downloads/cef_binary_158.0.7+g8900448+chromium-158.0.8127.108_macosarm64_minimal.tar.bz2
+scripts/ply --build-only
+scripts/check-media           # Offline playback test with FFmpeg, libx264 and AAC
+```
+
+The selection lives under `target/m0` and applies to `scripts/ply` and `scripts/package --app-only`. Cleaning the target directory removes it. To use the official SDK for one build, run `CEF_PATH="$PWD/target/m0/sdk" scripts/ply`. DMG builds default to the official SDK. An explicit `CEF_PATH` overrides either default.
+
+### Browser controls
+
 Use ⌘T for a new tab with the address field focused. In Settings → Appearance choose vertical tabs (default) or horizontal tabs in a separate row below the toolbar. Both layouts hide the tab bar for a single tab, even with split panes. Opening a second tab restores the chosen layout. Both layouts show site favicons and distinct terminal and agent icons. ⌘S toggles the sidebar or lists all horizontal tabs. Right-click a tab to manage it. Right-click empty sidebar space for placement, hover reveal and Control-Tab previews. Related browser tabs group into topics automatically. Click a topic to collapse or expand it. Right-click it to ungroup or close its tabs. Settings → Appearance → Organize tabs also offers Show Related Tabs for suggestions and Never to disable grouping.
 
 With a browser pane focused, press ⌘L or click the toolbar address to edit the full URL or search Google. Return opens it and Escape cancels editing. Use ⌘[ and ⌘] for history, ⌘R to reload and ⌥⌘I to toggle Chromium DevTools in an adjacent pane. After building, launch again with `open target/debug/Ply.app`.

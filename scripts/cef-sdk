@@ -1,0 +1,28 @@
+#!/bin/bash
+# Keep the optional local engine separate from the official SDK and distributable builds.
+set -euo pipefail
+target="${CARGO_TARGET_DIR:-$PWD/target}/m0"
+version=158.0.7+g8900448+chromium-158.0.8127.108
+sdk="$target/anomaly-$version"
+if [[ "${1:-}" == --install-codecs ]]; then
+    archive="${2:?Supply the Anomaly macosarm64 minimal .tar.bz2 archive}"
+    digest=cdf694e055f7158de553ce39f71d65f69cba7f315092114ae72fa6dba66a72da
+    echo "$digest  $archive" | shasum -a 256 -c -
+    mkdir -p "$target"
+    stage=$(mktemp -d "$target/stage.XXXXXXXX")
+    trap 'rm -rf "$stage"' EXIT
+    tar -xjf "$archive" -C "$stage" --strip-components=1
+    test -f "$stage/Release/Chromium Embedded Framework.framework/Chromium Embedded Framework"
+    grep -Fq "#define CEF_VERSION \"$version\"" "$stage/include/cef_version.h"
+    # cef-dll-sys uses this metadata to validate CEF_PATH before falling back to a download.
+    sha1=$(shasum -a 1 < "$archive" | cut -d' ' -f1)
+    printf '{"name":"cef_binary_%s_macosarm64_minimal.tar.bz2","type":"minimal","size":%s,"sha1":"%s","last_modified":"2026-12-10T21:21:36Z"}\n' \
+        "$version" "$(stat -f %z "$archive")" "$sha1" > "$stage/archive.json"
+    if [[ -e "$sdk" ]]; then echo "Already installed at $sdk" >&2; exit 1; fi
+    mv "$stage" "$sdk"
+    trap - EXIT
+fi
+if [[ "${1:-}" == --distribution || ! -f "$sdk/archive.json" ]]; then
+    sdk="$target/sdk"
+fi
+echo "$sdk"

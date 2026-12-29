@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
 export CARGO_PROFILE_DEV_DEBUG=0
 scripts/ghostty
-export CEF_PATH="${CEF_PATH:-$CARGO_TARGET_DIR/m0/sdk}"
+export CEF_PATH="${CEF_PATH:-$(scripts/cef-sdk)}"
 if [[ "${1:-}" == "--stage-release" ]]; then
     bin="$2"
     profile=release
@@ -55,9 +55,15 @@ cp assets/Ply.icns "$bin/Ply.app/Contents/Resources/"
 plutil -insert CFBundleIconFile -string Ply.icns "$bin/Ply.app/Contents/Info.plist"
 fw="$bin/Ply.app/Contents/Frameworks"
 mkdir -p "$fw"
-if [[ ! -d "$fw/$framework" || "$source/Chromium Embedded Framework" -nt "$fw/$framework/Chromium Embedded Framework" ]]; then
-    cp -cR "$source" "$fw/"
-fi
+# Signing changes the bundled framework's mtime. A newer timestamp can
+# therefore hide a switch between SDKs with the same CEF version.
+stage=$(mktemp -d "$bin/cef.XXXXXXXX")
+trap 'rm -rf "$stage"' EXIT
+cp -cR "$source" "$stage/"
+if [[ -d "$fw/$framework" ]]; then mv "$fw/$framework" "$stage/previous"; fi
+mv "$stage/$framework" "$fw/"
+rm -rf "$stage"
+trap - EXIT
 for role in '' GPU Renderer Plugin Alerts; do
     bundle "$fw" "Ply Helper${role:+ ($role)}" ply-helper ".helper${role:+.$role}" true
 done
