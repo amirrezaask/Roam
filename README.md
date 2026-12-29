@@ -4,7 +4,7 @@ Ply is a keyboard-first browser for Apple Silicon Macs. **Each tab is a workspac
 
 Keep a local preview open while you run tests below it and discuss a failure with Codex in the next column. Switch tabs to work on something else. When you come back, the preview, shell and conversation are still together.
 
-[Watch the 33-second demo (MP4)](docs/demo.mp4) · [Run Ply](#run-ply) · [Developer guide](docs/development.md)
+[Watch the 30-second demo (MP4)](docs/demo.mp4) · [Run Ply](#run-ply) · [Developer guide](docs/development.md)
 
 [![Ply showing two independently scrolled views of the Rust homepage beside a Codex Agent pane](docs/screenshots/workspace.png)](docs/demo.mp4)
 
