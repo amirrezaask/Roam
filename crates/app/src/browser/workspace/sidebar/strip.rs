@@ -127,27 +127,85 @@ impl Window {
         let mut rail = Vec::new();
         let mut tabs = Vec::new();
         if ws.horizontal() {
-            let members = ws.members();
-            let active = ws.displayed();
-            let index = members
+            let rows = ws.topic_rows(&ws.members());
+            let active = ws.displayed().key;
+            let index = rows
                 .iter()
-                .position(|&i| ws.tabs[i].key == active.key)
+                .position(|row| match *row {
+                    Row::Tab(k) => k == active,
+                    Row::Topic(k) => ws
+                        .side
+                        .topics
+                        .header(k)
+                        .is_some_and(|g| g.collapsed && g.keys.contains(&active)),
+                    _ => false,
+                })
                 .unwrap_or_default();
-            let count = members
+            let min_width = if ws.side.topics.groups.is_empty() {
+                116.
+            } else {
+                96.
+            };
+            let count = rows
                 .len()
-                .min(((w - 16.) / 116.).floor().max(1.) as usize);
-            let start = index.saturating_sub(count / 2).min(members.len() - count);
-            for &i in members.iter().skip(start).take(count) {
-                let t = &ws.tabs[i];
-                let icon = ws.tab_icon(t);
-                tabs.push((
-                    t.key,
-                    ws.label(t),
-                    t.key == active.key,
-                    icon.symbol,
-                    icon.favicon,
-                    icon.favicon.is_some_and(|id| ws.side.icons[&id].dark),
-                ));
+                .min(((w - 16.) / min_width).floor().max(1.) as usize);
+            let start = index.saturating_sub(count / 2).min(rows.len() - count);
+            let mut visible = rows[start..start + count].to_vec();
+            if count > 1
+                && let Some(group) = ws.side.topics.containing(active)
+                && !group.suggested
+                && !group.collapsed
+                && !visible.contains(&Row::Topic(group.keys[0]))
+            {
+                visible[0] = Row::Topic(group.keys[0]);
+            }
+            for row in visible {
+                match row {
+                    Row::Topic(key) => {
+                        let Some(g) = ws.side.topics.header(key) else {
+                            continue;
+                        };
+                        let symbol = if g.suggested {
+                            "plus"
+                        } else if g.collapsed {
+                            "chevron.right"
+                        } else {
+                            "chevron.down"
+                        };
+                        tabs.push((
+                            key,
+                            g.name.clone(),
+                            g.collapsed && g.keys.contains(&active),
+                            symbol,
+                            None,
+                            false,
+                            Some(key),
+                            g.keys.len(),
+                        ));
+                    }
+                    Row::Tab(key) => {
+                        let Some(i) = ws.index(key) else { continue };
+                        let t = &ws.tabs[i];
+                        let icon = ws.tab_icon(t);
+                        let group = ws
+                            .side
+                            .topics
+                            .containing(key)
+                            .filter(|g| !g.suggested)
+                            .map(|g| g.keys[0]);
+                        tabs.push((
+                            key,
+                            ws.label(t),
+                            key == active,
+                            icon.symbol,
+                            icon.favicon,
+                            icon.favicon.is_some_and(|id| ws.side.icons[&id].dark),
+                            group,
+                            0,
+                        ));
+                    }
+                    _ => {}
+                }
             }
         } else if ws.side.visible && !ws.side.busy() {
             let width = ws.side.width(w);

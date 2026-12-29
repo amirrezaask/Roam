@@ -74,6 +74,13 @@ impl Workspace {
             {
                 return false;
             }
+            if let Some(k) = key
+                .strip_prefix("rail-topic-")
+                .and_then(|id| id.parse().ok())
+            {
+                s.ws.side.topics.toggle(k);
+                return true;
+            }
             let Some(k) = key.strip_prefix("rail-tab-").and_then(|id| id.parse().ok()) else {
                 return false;
             };
@@ -120,6 +127,22 @@ impl Workspace {
             let mut color = theme.text_secondary;
             let mut arrow = None;
             let (label, icon) = match r {
+                Row::Topic(k) => {
+                    let Some(g) = self.side.topics.header(k) else {
+                        continue;
+                    };
+                    active_row = g.collapsed && g.keys.contains(&active.key);
+                    accessory = g.keys.len().to_string();
+                    arrow = Some(if g.suggested {
+                        &ADD
+                    } else if g.collapsed {
+                        &FORWARD
+                    } else {
+                        &EXPAND
+                    });
+                    indent = 12.;
+                    (g.name.clone(), None)
+                }
                 Row::Heading(s) => {
                     if s == "Groups" && !self.side.groups.is_empty() {
                         accessory = "+".into()
@@ -168,10 +191,18 @@ impl Workspace {
                 }
                 _ => continue,
             };
-            let reserve = if matches!(r, Row::Tab(_)) { 24. } else { 0. };
+            let reserve = if matches!(r, Row::Tab(_)) {
+                24.
+            } else if matches!(r, Row::Topic(_)) {
+                14.
+            } else {
+                0.
+            };
             let heading = matches!(r, Row::Heading(_));
+            let topic = matches!(r, Row::Topic(_));
             let key = match r {
                 Row::Tab(k) => format!("rail-tab-{k}"),
+                Row::Topic(k) => format!("rail-topic-{k}"),
                 _ => format!("rail-{r:?}"),
             };
             let fill = |hover: bool| {
@@ -183,6 +214,14 @@ impl Workspace {
                     } else {
                         rune::Color::srgb(0xffffff).alpha(if hover { 0.94 } else { 0.76 })
                     }
+                } else if topic {
+                    theme.text.alpha(if hover {
+                        0.16
+                    } else if self.prefs.dark {
+                        0.11
+                    } else {
+                        0.085
+                    })
                 } else if hover {
                     theme.text.alpha(0.055)
                 } else {
@@ -211,6 +250,11 @@ impl Workspace {
                     .hover_fill(fill(true))
                     .hover_motion(ease(d * 0.42), ease(d * 0.62));
             }
+            if topic {
+                item = item
+                    .a11y_actions(&[rune::a11y::Action::Click])
+                    .label(format!("{label}, {accessory} tabs"));
+            }
             if let Row::Tab(k) = r {
                 item = item
                     .role("tab")
@@ -235,7 +279,7 @@ impl Workspace {
             if let Some(ic) = arrow {
                 item = item.child(
                     rune::icon(ic, 12.)
-                        .absolute(7., 10.)
+                        .absolute(if topic { width - 38. } else { 7. }, center - 6.)
                         .color(theme.text_secondary),
                 );
             }
@@ -271,7 +315,7 @@ impl Workspace {
                             } else {
                                 self.prefs.look.size.into()
                             },
-                            if heading {
+                            if heading || topic {
                                 600.
                             } else if active_row || self.prefs.dark {
                                 500.
@@ -296,8 +340,11 @@ impl Workspace {
             );
             if !accessory.is_empty() {
                 item = item.child(
-                    text(accessory)
-                        .absolute(width - reserve - 42., center - 8.)
+                    text(&accessory)
+                        .absolute(
+                            width - reserve - 42. - 8. * (accessory.len().saturating_sub(1) as f32),
+                            center - 8.,
+                        )
                         .font(rune::TextStyle::new(if heading { 16. } else { 12. }, 500.))
                         .color(theme.text_secondary),
                 );

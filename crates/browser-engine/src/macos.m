@@ -1763,9 +1763,11 @@ static BOOL checkCrowdedStrip(void) {
         NSRect rect = [strip tabRect:i];
         if (NSMinX(rect) != edge || fabs(NSWidth(rect) - 147.625) >= 1) return NO;
         edge = NSMaxX(rect);
-        [tabs addObject:@[@(-1 - i), @"", @(i == 4), @"globe", NSNull.null, @NO]];
+        [tabs addObject:@[@(-1 - i), @"", @(i == 4), @"globe", NSNull.null, @NO, NSNull.null, @0]];
         [strip setLabel:i % 2 ? @"A long tab title that needs truncation" : @"New Tab" forSegment:i];
     }
+    tabs[6] = @[@(-8), @"Research", @NO, @"chevron.down", NSNull.null, @NO, @(-8), @2];
+    tabs[7] = @[@(-8), @"Example", @NO, @"globe", NSNull.null, @NO, @(-8), @0];
     strip.items = tabs;
     strip.selectedSegment = 4;
     NSBitmapImageRep *image = [strip bitmapImageRepForCachingDisplayInRect:strip.bounds];
@@ -1777,6 +1779,7 @@ static BOOL checkCrowdedStrip(void) {
     };
     NSColor *track = sample(1, 5);
     return edge == NSWidth(strip.bounds) && track && ![track isEqual:sample(1, 0)] &&
+           ![track isEqual:sample(6, 0)] && [track isEqual:sample(7, 0)] &&
            [track isEqual:sample(5, 0)] && ![track isEqual:sample(4, 6)];
 }
 

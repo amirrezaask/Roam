@@ -144,6 +144,7 @@ pub struct Appearance {
     pub split: String,
     mode: String,
     pub tabs: String,
+    pub topics: String,
     accent: String,
     background: String,
     pub mono: bool,
@@ -161,6 +162,7 @@ impl Default for Appearance {
             split: "Ask".into(),
             mode: "System".into(),
             tabs: "Vertical".into(),
+            topics: "Automatically Create Topics".into(),
             accent: "#0A84FF".into(),
             background: String::new(),
             mono: false,
@@ -186,6 +188,10 @@ impl Appearance {
             "Ask" | "Browser" | "Terminal" | "Agent" | "Same type"
         ) || !matches!(self.mode.as_str(), "System" | "Light" | "Dark")
             || !matches!(self.tabs.as_str(), "Vertical" | "Horizontal")
+            || !matches!(
+                self.topics.as_str(),
+                "Automatically Create Topics" | "Show Related Tabs" | "Never"
+            )
             || !matches!(self.motion.as_str(), "Normal" | "Fast" | "Off")
             || !matches!(self.density.as_str(), "Compact" | "Regular" | "Relaxed")
             || rgb(&self.accent).is_none()

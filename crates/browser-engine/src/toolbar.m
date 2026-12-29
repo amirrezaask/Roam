@@ -111,7 +111,16 @@ static PlyTabClose *closeAtPoint(NSPoint windowPoint) {
     NSColor *track = darkUI ? [NSColor colorWithSRGBRed:0.235 green:0.235 blue:0.235 alpha:1] :
         [NSColor colorWithSRGBRed:219./255 green:219./255 blue:222./255 alpha:1];
     [track setFill];
-    [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:16 yRadius:16] fill];
+    // Each topic and its expanded tabs share a track, separated by a six-point gutter.
+    for (NSInteger start = 0; start < self.segmentCount;) {
+        NSInteger end = start;
+        while (end + 1 < self.segmentCount && [self.items[start][6] isEqual:self.items[end + 1][6]]) end++;
+        NSRect run = NSUnionRect([self tabRect:start], [self tabRect:end]);
+        if (start) {run.origin.x += 3; run.size.width -= 3;}
+        if (end + 1 < self.segmentCount) run.size.width -= 3;
+        [[NSBezierPath bezierPathWithRoundedRect:run xRadius:16 yRadius:16] fill];
+        start = end + 1;
+    }
     NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
     style.lineBreakMode = NSLineBreakByTruncatingTail;
     NSDictionary *attrs = @{NSFontAttributeName:[NSFont systemFontOfSize:13 weight:darkUI ? NSFontWeightMedium : NSFontWeightRegular],
@@ -119,9 +128,13 @@ static PlyTabClose *closeAtPoint(NSPoint windowPoint) {
     for (NSInteger i = 0; i < self.segmentCount; i++) {
         NSRect rect = [self tabRect:i];
         if (!NSIntersectsRect(rect, dirty)) continue;
+        NSArray *item = self.items[i];
+        BOOL starts = i && ![item[6] isEqual:self.items[i - 1][6]];
+        if (starts) {rect.origin.x += 3; rect.size.width -= 3;}
+        if (i + 1 < self.segmentCount && ![item[6] isEqual:self.items[i + 1][6]]) rect.size.width -= 3;
         BOOL active = self.selectedSegment == i;
         PlyTabClose *close = closers[self.items[i][0]];
-        BOOL hovered = close && !close.hidden;
+        BOOL hovered = ![item[7] integerValue] && close && !close.hidden;
         NSBezierPath *pill = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(rect, 2, 2)
                                                             xRadius:14 yRadius:14];
         if (active) {
@@ -146,7 +159,23 @@ static PlyTabClose *closeAtPoint(NSPoint windowPoint) {
             [[NSColor colorWithWhite:1 alpha:darkUI ? 0.08 : 0.33] setFill];
             [pill fill];
         }
-        if (i && !active && self.selectedSegment != i - 1) {
+        if ([item[7] integerValue]) {
+            NSDictionary *bold = @{NSFontAttributeName:[NSFont systemFontOfSize:13 weight:NSFontWeightSemibold],
+                NSForegroundColorAttributeName:NSColor.labelColor, NSParagraphStyleAttributeName:style};
+            NSString *count = [item[7] stringValue];
+            CGFloat countWidth = ceil([count sizeWithAttributes:attrs].width);
+            CGFloat available = NSWidth(rect) - countWidth - 44;
+            CGFloat labelWidth = MIN(available, ceil([item[1] sizeWithAttributes:bold].width));
+            CGFloat left = round(NSMidX(rect) - (labelWidth + countWidth + 22) / 2);
+            [item[1] drawInRect:NSMakeRect(left, 8, labelWidth, 17) withAttributes:bold];
+            left += labelWidth + 6;
+            [count drawAtPoint:NSMakePoint(left, 8) withAttributes:@{NSFontAttributeName:attrs[NSFontAttributeName],
+                NSForegroundColorAttributeName:NSColor.secondaryLabelColor}];
+            [symbol(item[3]) drawInRect:NSMakeRect(left + countWidth + 5, 11, 10, 10) fromRect:NSZeroRect
+                operation:NSCompositingOperationSourceOver fraction:0.75 respectFlipped:YES hints:nil];
+            continue;
+        }
+        if (i && !starts && ![self.items[i-1][7] integerValue] && !active && self.selectedSegment != i - 1) {
             [[NSColor colorWithWhite:darkUI ? 1 : 0 alpha:darkUI ? 0.12 : 0.05] setFill];
             NSRectFillUsingOperation(NSMakeRect(NSMinX(rect), 8, 1, 16), NSCompositingOperationSourceOver);
         }
@@ -171,13 +200,13 @@ static PlyTabClose *closeAtPoint(NSPoint windowPoint) {
 - (void)selectTab:(id)sender {
     NSInteger i = self.selectedSegment;
     if (i >= 0 && (NSUInteger)i < self.items.count)
-        emit(96, [self.items[i][0] floatValue], 0);
+        emit([self.items[i][7] integerValue] ? 99 : 96, [self.items[i][0] floatValue], 0);
 }
 - (void)rightMouseDown:(NSEvent *)event {
     CGFloat x = [self convertPoint:event.locationInWindow fromView:nil].x;
     NSInteger i = floor(x * self.segmentCount / self.bounds.size.width);
     if (i >= 0 && (NSUInteger)i < self.items.count)
-        emit(97, [self.items[i][0] floatValue], 0);
+        emit([self.items[i][7] integerValue] ? 109 : 97, [self.items[i][0] floatValue], 0);
 }
 @end
 
@@ -476,7 +505,8 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
     tabRow.hidden = !horizontal;
     NSArray *rows = horizontal ? tabs : m[@"rail"];
     NSMutableSet *unused = [NSMutableSet setWithArray:closers.allKeys];
-    for (NSArray *tab in rows) [unused removeObject:tab[0]];
+    for (NSArray *tab in rows)
+        if (!horizontal || ![tab[7] integerValue]) [unused removeObject:tab[0]];
     for (NSNumber *key in unused) {
         PlyTabClose *button = closers[key];
         [button.superview removeTrackingArea:button.row];
@@ -502,6 +532,14 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
     tabStrip.segmentCount = tabs.count;
     for (NSUInteger i = 0; i < tabs.count; i++) {
         NSArray *tab = tabs[i];
+        if ([tab[7] integerValue]) {
+            NSString *label = [NSString stringWithFormat:@"%@, %@ tabs", tab[1], tab[7]];
+            [tabStrip setLabel:label forSegment:i];
+            [tabStrip setToolTip:label forSegment:i];
+            [tabStrip setImage:nil forSegment:i];
+            if ([tab[2] boolValue]) tabStrip.selectedSegment = i;
+            continue;
+        }
         placeClose(tabRow, [tabStrip convertRect:[tabStrip tabRect:i] toView:tabRow], tab);
         NSImage *icon = nil;
         if (tab[4] != NSNull.null) {

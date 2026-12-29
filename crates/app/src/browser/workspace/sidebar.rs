@@ -6,6 +6,7 @@ mod palette;
 mod session;
 mod strip;
 mod terminal;
+mod topics;
 mod view;
 use super::*;
 use serde::{Deserialize, Serialize};
@@ -122,6 +123,7 @@ enum Mode {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Row {
+    Topic(Id),
     Tab(Id),
     Group(Id),
     Heading(&'static str),
@@ -140,6 +142,7 @@ pub(super) enum Editor {
     Tags,
 }
 pub(super) struct Sidebar {
+    topics: topics::Topics,
     groups: Vec<Group>,
     next: Id,
     pub(super) library: Library,
@@ -179,6 +182,7 @@ impl Sidebar {
             .and_then(|data| serde_json::from_slice(&data).ok())
             .unwrap_or_default();
         Self {
+            topics: topics::Topics::default(),
             groups: vec![],
             next: 1,
             visible: library.mode == Mode::Fixed,
@@ -358,12 +362,15 @@ impl Workspace {
         if !rows.is_empty() && self.tabs.iter().any(|t| !t.pinned) {
             rows.push(Row::Heading("Tabs"));
         }
-        rows.extend(
-            self.tabs
-                .iter()
-                .filter(|t| !t.pinned && (!TAB_GROUPS || t.group.is_none()))
-                .map(|t| Row::Tab(t.key)),
-        );
+        let ordinary = self
+            .order()
+            .into_iter()
+            .filter(|&i| {
+                let t = &self.tabs[i];
+                !t.pinned && (!TAB_GROUPS || t.group.is_none())
+            })
+            .collect::<Vec<_>>();
+        rows.extend(self.topic_rows(&ordinary));
         rows
     }
     fn capacity(&self) -> usize {
@@ -385,7 +392,7 @@ impl Workspace {
         let rows = self.rows();
         let pos = rows.iter().position(|r| *r == Row::Tab(t.key)).or_else(|| {
             rows.iter()
-                .position(|r| matches!(r,Row::Group(k) if Some(*k)==t.group))
+                .position(|r| matches!(r,Row::Group(k) if Some(*k)==t.group) || matches!(r, Row::Topic(k) if self.side.topics.header(*k).is_some_and(|g|g.keys.contains(&t.key))))
         });
         if let Some(i) = pos {
             self.side.offset.set(
@@ -443,6 +450,23 @@ impl Workspace {
                     + 2
             }
         });
+        if !self.side.topics.groups.is_empty() {
+            let mut first = BTreeMap::new();
+            for (position, &i) in order.iter().enumerate() {
+                let key = self.tabs[i].key;
+                first.insert(key, position);
+            }
+            order.sort_by_key(|&i| {
+                let key = self.tabs[i].key;
+                self.side
+                    .topics
+                    .containing(key)
+                    .filter(|g| !g.suggested)
+                    .and_then(|g| first.get(&g.keys[0]))
+                    .copied()
+                    .unwrap_or(first[&key])
+            });
+        }
         order
     }
     pub(in crate::browser) fn home_rect(&self, w: f32) -> (f32, f32) {
@@ -574,6 +598,7 @@ impl Window {
         }
         self.ws.side.recent.insert(0, key);
         self.ws.active = i;
+        self.ws.side.topics.expand(key);
         self.ws.reveal();
         self.select(tx);
     }
@@ -742,6 +767,36 @@ mod tests {
             });
         }
         ws
+    }
+    #[test]
+    fn topics_share_order_and_collapse_state_across_layouts() {
+        let mut ws = workspace();
+        for key in [1, 3] {
+            ws.panes.insert(
+                key,
+                Pane::browser(Navigation {
+                    url: format!("http://127.0.0.1/{key}"),
+                    ..Default::default()
+                }),
+            );
+        }
+        ws.active = 3;
+        assert!(ws.update_topics(Instant::now()));
+        assert_eq!(ws.side.topics.header(1).unwrap().name, "127.0.0.1");
+        assert_eq!(ws.order(), [0, 1, 3, 2]);
+        assert_eq!(ws.rows(), ws.topic_rows(&ws.members()));
+        ws.side.topics.toggle(1);
+        ws.prefs.look.tabs = "Horizontal".into();
+        assert_eq!(
+            ws.topic_rows(&ws.members()),
+            [Row::Tab(0), Row::Topic(1), Row::Tab(2)]
+        );
+        assert_eq!(ws.id(), 3);
+        ws.side.topics.expand(3);
+        assert!(ws.rows().contains(&Row::Tab(3)));
+        ws.tabs[1].pinned = true;
+        ws.update_topics(Instant::now());
+        assert!(ws.side.topics.groups.is_empty());
     }
     #[test]
     fn horizontal_tabs_include_all_restored_tabs_without_changing_panes() {

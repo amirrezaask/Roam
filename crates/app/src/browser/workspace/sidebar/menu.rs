@@ -17,6 +17,19 @@ impl Window {
         self.ws.side.hide_at = None;
         let mut items: Vec<String> = match row {
             Row::Picker => self.ws.picker_items(),
+            Row::Topic(key) => {
+                let Some(g) = self.ws.side.topics.header(key) else {
+                    return;
+                };
+                let action = if g.suggested {
+                    "Create Topic"
+                } else if g.collapsed {
+                    "Expand Topic"
+                } else {
+                    "Collapse Topic"
+                };
+                vec![action.into(), "Ungroup Tabs".into(), "Close Tabs".into()]
+            }
             Row::Group(_) => [
                 "New Tab in Group",
                 "Rename Group",
@@ -149,6 +162,25 @@ impl Window {
         }
         match row {
             Row::Picker => self.pick(i, tx),
+            Row::Topic(key) => match i {
+                0 => self.ws.side.topics.toggle(key),
+                1 => self.ws.side.topics.dismiss(key),
+                2 => {
+                    let Some(group) = self.ws.side.topics.header(key) else {
+                        return;
+                    };
+                    let keys = group.keys.clone();
+                    if self.ws.tabs.iter().all(|t| keys.contains(&t.key)) {
+                        self.create_tab(HOME, None, String::new(), tx);
+                    }
+                    for key in keys {
+                        if let Some(idx) = self.ws.index(key) {
+                            self.close_tab(idx, tx);
+                        }
+                    }
+                }
+                _ => {}
+            },
             Row::Tab(k) => {
                 let Some(idx) = self.ws.index(k) else { return };
                 let t = &self.ws.tabs[idx];

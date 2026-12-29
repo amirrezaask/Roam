@@ -54,6 +54,14 @@ impl Window {
                 return Some(true);
             }
         }
+        if matches!(code, 99 | 109) {
+            if code == 109 {
+                self.show_menu(Row::Topic(x as Id));
+            } else {
+                self.ws.side.topics.toggle(x as Id);
+            }
+            return Some(true);
+        }
         if matches!(code, 96..=98) {
             self.tab_action(code, x as Id, tx);
             return Some(true);
@@ -151,13 +159,14 @@ impl Window {
         if code == 88 {
             // AppKit only sends this event for a context click inside the rail.
             self.show_menu(match hit {
-                Some(row @ (Row::Group(_) | Row::Tab(_))) => row,
+                Some(row @ (Row::Group(_) | Row::Topic(_) | Row::Tab(_))) => row,
                 _ => Row::Options,
             });
             return Some(true);
         }
         let row = hit?;
         match row {
+            Row::Topic(key) if code == 81 => self.ws.side.topics.toggle(key),
             Row::Add => self.sidebar_command(34, tx),
             Row::Tab(k) => {
                 self.activate(self.ws.index(k).unwrap(), tx);

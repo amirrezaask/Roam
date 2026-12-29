@@ -11,6 +11,8 @@ pub(super) struct Session {
 
 #[derive(Clone, Serialize, Deserialize, PartialEq)]
 struct SessionTab {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    topic: Option<(String, bool)>,
     link: Link,
     group: Option<Id>,
     pinned: bool,
@@ -139,6 +141,12 @@ impl Workspace {
                     active = tabs.len();
                 }
                 tabs.push(SessionTab {
+                    topic: self
+                        .side
+                        .topics
+                        .containing(tab.key)
+                        .filter(|g| !g.suggested)
+                        .map(|g| (g.name.clone(), g.collapsed)),
                     link,
                     group: tab.group,
                     pinned: tab.pinned,
@@ -223,6 +231,7 @@ impl Window {
                     self.ws.side.groups.push(group);
                 }
                 let mut selected = 0;
+                let mut topics = BTreeMap::<String, topics::Topic>::new();
                 for (index, (original, tab)) in tabs.into_iter().enumerate() {
                     let group = tab.group.and_then(|id| groups.get(&id).map(|g| g.0));
                     if index == 0 {
@@ -245,6 +254,21 @@ impl Window {
                             self.ws.side.restoring.insert(last.focused());
                         }
                     }
+                    if let Some((name, collapsed)) = tab.topic
+                        && !tab.pinned
+                        && !name.is_empty()
+                    {
+                        topics
+                            .entry(name.clone())
+                            .or_insert_with(|| topics::Topic {
+                                name,
+                                collapsed,
+                                suggested: false,
+                                keys: Vec::new(),
+                            })
+                            .keys
+                            .push(self.ws.tabs[index].key);
+                    }
                     if original == session.active {
                         selected = index;
                     }
@@ -255,6 +279,11 @@ impl Window {
                     }
                 }
                 self.activate(selected, tx);
+                if self.ws.prefs.look.topics != "Never" {
+                    self.ws.side.topics.groups =
+                        topics.into_values().filter(|g| g.keys.len() >= 2).collect();
+                    self.ws.reveal();
+                }
                 return;
             }
         }

@@ -4,7 +4,7 @@ use std::time::Duration;
 use url::Url;
 use workspace::Workspace;
 
-// Keep saved membership and session formats intact while group UI is paused.
+// Legacy manual groups remain dormant. Automatic topics have independent membership.
 const TAB_GROUPS: bool = false;
 const BAR: f32 = 52.;
 const HOME: &str = "about:blank";
@@ -154,6 +154,7 @@ fn poll(s: &mut Window, _: f64, tx: &mut Tx) -> bool {
     dirty |= s.update_agents(tx);
     if s.last_tick.elapsed() >= Duration::from_millis(300) {
         s.lifecycle(std::time::Instant::now());
+        dirty |= s.ws.update_topics(std::time::Instant::now());
         s.local_tick(s.ws.prefs.startup.restore, false);
         s.last_tick = std::time::Instant::now();
     }

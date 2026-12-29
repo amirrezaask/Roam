@@ -272,6 +272,7 @@ static PlySettings *prefs;
              @[ @"New split", @"split", @[ @"Ask", @"Browser", @"Terminal", @"Agent", @"Same type" ] ],
              @[ @"Mode", @"mode", @[ @"System", @"Light", @"Dark" ] ],
              @[ @"Tab layout", @"tabs", @[ @"Vertical", @"Horizontal" ] ],
+             @[ @"Organize tabs", @"topics", @[ @"Automatically Create Topics", @"Show Related Tabs", @"Never" ] ],
              @[ @"Accent", @"accent" ],
              @[ @"Background", @"background" ],
              @[ @"Interface font", @"mono", @[ @"System", @"Monospaced" ] ],
