@@ -85,18 +85,18 @@ impl Window {
         if !matches!(self.ws.side.editor, Editor::Address | Editor::New(_)) {
             return;
         }
-        let labels = if let Some((kind, query)) = prefix(value.trim()) {
-            self.matches(kind, query)
+        if let Some((kind, query)) = prefix(value.trim()) {
+            let labels = self
+                .matches(kind, query)
                 .into_iter()
                 .take(7)
                 .map(|(s, _)| s.replace(['\r', '\n'], " "))
                 .collect::<Vec<_>>()
-                .join("\n")
+                .join("\n");
+            self.engine.results(&labels);
         } else {
             self.request_completion(value);
-            String::new()
-        };
-        self.engine.results(&labels);
+        }
     }
     pub(in crate::browser::workspace) fn finish_editor(
         &mut self,
@@ -107,6 +107,10 @@ impl Window {
     ) {
         let input = raw.trim();
         let editor = self.ws.side.editor;
+        if input.is_empty() && editor == Editor::Address {
+            self.perform(Action::Page, tx);
+            return;
+        }
         if editor == Editor::Tags {
             if self.ws.bookmarks.save(input).is_err() {
                 self.engine.address_error("Could not save bookmark");

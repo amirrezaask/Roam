@@ -110,6 +110,7 @@ unsafe extern "C" {
     fn ply_check_close();
     fn ply_check_tab_close() -> bool;
     fn ply_check_address() -> bool;
+    fn ply_check_suggestions() -> bool;
     fn ply_find_show(pane: i32);
     fn ply_find_probe(pane: i32, step: i32) -> i32;
     fn ply_find_query(pane: i32) -> *const std::ffi::c_char;
@@ -537,6 +538,11 @@ impl Engine {
         // SAFETY: the isolated browser fixture owns the live AppKit window on the main thread.
         let valid = unsafe { ply_check_address() };
         assert!(valid, "address field placement or focus failed");
+    }
+    pub fn check_suggestions(&self) {
+        // SAFETY: the isolated browser fixture owns the live AppKit editor on the main thread.
+        let valid = unsafe { ply_check_suggestions() };
+        assert!(valid, "address suggestion navigation failed");
     }
     pub fn check_tab_close(&self) {
         // SAFETY: the isolated M3 fixture owns the live AppKit controls on the main thread.

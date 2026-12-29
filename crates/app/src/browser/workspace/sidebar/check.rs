@@ -45,7 +45,12 @@ impl Window {
                 self.engine.check_address();
                 assert_eq!(self.engine.address_text().unwrap(), draft);
             }
-            self.perform(Action::Page, tx);
+            self.engine.check_suggestions();
+            let url = self.nav.url.clone();
+            self.finish_editor("  ", false, 0, tx);
+            assert!(!self.editing);
+            assert_eq!(self.nav.url, url);
+            assert_eq!(self.ws.tabs.len(), 2);
             self.engine.check_tab_close();
         }
         let background = self.ws.tabs[self.ws.active].key;

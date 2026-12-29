@@ -718,6 +718,37 @@ void ply_focus_shell(void) {
 #include "find.m"
 static NSButton *location;
 void ply_address_hide(void);
+
+// Hover is transient. Only the keyboard selection changes the address preview.
+@interface PlyAddressRow : NSButton
+@property BOOL hovered, chosen;
+@end
+@implementation PlyAddressRow
+- (instancetype)initWithFrame:(NSRect)frame {
+    if (!(self = [super initWithFrame:frame])) return nil;
+    self.bordered = NO;
+    self.alignment = NSTextAlignmentLeft;
+    self.wantsLayer = YES;
+    self.layer.cornerRadius = 8;
+    self.lineBreakMode = NSLineBreakByTruncatingTail;
+    [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
+        options:NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect
+        owner:self userInfo:nil]];
+    return self;
+}
+- (void)drawRect:(NSRect)dirty {
+    if (self.image) [self.cell drawWithFrame:NSInsetRect(self.bounds, 9, 0) inView:self];
+    else [super drawRect:dirty];
+}
+- (void)updateTint {
+    CGFloat opacity = self.chosen ? (darkUI ? 0.16 : 0.10) : self.hovered ? (darkUI ? 0.09 : 0.05) : 0;
+    self.layer.backgroundColor = [NSColor colorWithWhite:darkUI ? 1 : 0 alpha:opacity].CGColor;
+    self.accessibilitySelected = self.chosen;
+}
+- (void)mouseEntered:(NSEvent *)event { self.hovered = YES; [self updateTint]; }
+- (void)mouseExited:(NSEvent *)event { self.hovered = NO; [self updateTint]; }
+@end
+
 @interface PlyAddress : NSView <NSTextFieldDelegate>
 @property(nonatomic, strong) NSView *panel;
 @property(nonatomic, strong) NSTextField *field;
@@ -734,6 +765,7 @@ void ply_address_hide(void);
 
 @end
 static __weak PlyAddress *address;
+static void showDirect(NSString *value);
 
 @implementation PlyAddress
 - (BOOL)isFlipped {
@@ -759,7 +791,9 @@ static __weak PlyAddress *address;
         for (NSView *row in self.results.subviews)
             row.frame = NSMakeRect(0, extra - 32 * (++i), w-12, 31);
         self.error.frame = NSMakeRect(14, 8, w-28, 20);
-        if (opening) animate(self.panel.layer, @"opacity", @0, @1, duration * 0.55);
+        self.panel.layer.shadowPath = [NSBezierPath bezierPathWithRoundedRect:self.panel.bounds
+            xRadius:16 yRadius:16].CGPath;
+        if (opening) animate(self.panel.layer, @"opacity", @0, @1, duration * 0.45);
         return;
     }
     CGFloat h = (self.error.hidden ? 60 : 88) + extra;
@@ -786,10 +820,13 @@ static __weak PlyAddress *address;
 - (void)controlTextDidChange:(NSNotification *)note {
     self.error.hidden = YES;
     self.destinations = nil;
-    self.results.subviews = @[];
     self.chosen = 0;
     self.typed = self.field.stringValue;
     NSTextView *editor = (NSTextView *)self.field.currentEditor;
+    // Replace stale destinations immediately, without closing and reopening the
+    // panel on every keystroke while the history worker is running.
+    if (self.anchored && !editor.hasMarkedText) showDirect(self.typed);
+    else self.results.subviews = @[];
     unsigned short key = NSApp.currentEvent.type == NSEventTypeKeyDown ? NSApp.currentEvent.keyCode : 0;
     self.deleting = key == 51 || key == 117;
     if (!editor.hasMarkedText) emit(92, 0, 0);
@@ -825,7 +862,10 @@ static __weak PlyAddress *address;
         (selector == @selector(moveDown:) || selector == @selector(moveUp:))) {
         NSInteger n = self.results.subviews.count;
         self.chosen = (self.chosen + n + (selector == @selector(moveDown:) ? 1 : -1)) % n;
-        if (self.destinations) [self fill:self.typed selectedFrom:self.typed.length];
+        if (self.destinations) {
+            NSString *value = self.destinations[self.chosen];
+            [self fill:value selectedFrom:self.chosen == 0 ? value.length : 0];
+        }
         [self highlight];
         return YES;
     }
@@ -840,10 +880,10 @@ static __weak PlyAddress *address;
     return NO;
 }
 - (void)highlight {
-    for (NSButton *button in self.results.subviews)
-        button.layer.backgroundColor = [NSColor colorWithWhite:darkUI ? 1 : 0
-                                                         alpha:button.tag == self.chosen ? 0.12 : 0]
-                                           .CGColor;
+    for (PlyAddressRow *button in self.results.subviews) {
+        button.chosen = button.tag == self.chosen;
+        [button updateTint];
+    }
 }
 - (void)choose:(NSButton *)sender {
     [self submit:sender.tag command:32];
@@ -928,8 +968,12 @@ void ply_address_show(const uint8_t *bytes, size_t n, bool anchored) {
     if (!anchored) [panel addSubview:addressSymbol(@"return")];
     else {
         panel.hidden = YES;
-        panel.layer.shadowOpacity = 0.18;
+        panel.clipsToBounds = NO;
+        panel.layer.borderColor = [NSColor colorWithWhite:darkUI ? 1 : 0 alpha:darkUI ? 0.18 : 0.12].CGColor;
+        panel.layer.shadowColor = NSColor.blackColor.CGColor;
+        panel.layer.shadowOpacity = darkUI ? 0.32 : 0.18;
         panel.layer.shadowRadius = 14;
+        panel.layer.shadowOffset = CGSizeMake(0, -5);
         location.alphaValue = 0;
         location.accessibilityHidden = YES;
     }
@@ -959,19 +1003,29 @@ static void showRows(NSArray<NSString *> *labels) {
     for (NSString *title in labels) {
         if (32 * (count + 1) > a.bounds.size.height - 104)
             break;
-        NSButton *btn = [NSButton buttonWithTitle:[@"   " stringByAppendingString:title]
-                                           target:a
-                                           action:@selector(choose:)];
-        btn.bordered = NO;
-        btn.alignment = NSTextAlignmentLeft;
-        btn.wantsLayer = YES;
+        PlyAddressRow *btn = [[PlyAddressRow alloc] initWithFrame:NSZeroRect];
+        btn.title = [@"   " stringByAppendingString:title];
+        btn.target = a;
+        btn.action = @selector(choose:);
         btn.tag = count++;
-        btn.layer.cornerRadius = 7;
-        btn.lineBreakMode = NSLineBreakByTruncatingTail;
         [a.results addSubview:btn];
     }
     [a highlight];
     a.needsLayout = YES;
+}
+static void styleSuggestion(NSButton *button) {
+    NSString *symbol = button.tag == 0 ? @"return" : @"clock.arrow.circlepath";
+    NSString *label = button.tag == 0 ? @"Open or search" : @"Browsing history";
+    button.image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:label];
+    button.accessibilityLabel = label;
+    button.imagePosition = NSImageLeft;
+    button.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:12 weight:NSFontWeightRegular];
+    button.contentTintColor = NSColor.secondaryLabelColor;
+}
+static void showDirect(NSString *value) {
+    NSString *query = [value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    showRows(query.length ? @[[query stringByReplacingOccurrencesOfString:@"\n" withString:@" "]] : @[]);
+    styleSuggestion(address.results.subviews.firstObject);
 }
 void ply_results(const uint8_t *bytes, size_t n) {
     NSString *list = [[NSString alloc] initWithBytes:bytes length:n encoding:NSUTF8StringEncoding];
@@ -992,7 +1046,7 @@ void ply_suggestions(const uint8_t *bytes, size_t n) {
         ![query isEqual:a.field.stringValue]) return;
     NSMutableArray *values = [NSMutableArray arrayWithObject:query];
     NSMutableArray *labels = [NSMutableArray arrayWithObject:
-        [NSString stringWithFormat:@"↵   %@", [query stringByReplacingOccurrencesOfString:@"\n" withString:@" "]]];
+        [query stringByReplacingOccurrencesOfString:@"\n" withString:@" "]];
     for (NSArray *row in rows) {
         [values addObject:row[1]];
         [labels addObject:[NSString stringWithFormat:@"%@   ·   %@", row[1], row[0]]];
@@ -1000,6 +1054,7 @@ void ply_suggestions(const uint8_t *bytes, size_t n) {
     showRows(labels);
     a.destinations = values;
     for (NSButton *button in a.results.subviews) {
+        styleSuggestion(button);
         if (button.tag == 0) continue;
         NSArray *row = rows[button.tag - 1];
         NSString *title = row[0];
@@ -1293,8 +1348,8 @@ void ply_monitor(void) {
           emit(6, 0, 0);
       }
       if (address) {
-          if (event.type == NSEventTypeKeyDown && event.keyCode == 36 &&
-              mods == NSEventModifierFlagCommand) {
+          if (event.type == NSEventTypeKeyDown && (event.keyCode == 36 || event.keyCode == 76) &&
+              mods == NSEventModifierFlagCommand && ![(NSTextView *)address.field.currentEditor hasMarkedText]) {
               [address submit:address.chosen command:39];
               return nil;
           }
@@ -1518,6 +1573,33 @@ bool ply_check_address(void) {
     NSPoint middle = NSMakePoint(NSMidX(field), NSMidY(field));
     NSView *hit = [shell hitTest:[address convertPoint:middle toView:shell.superview]];
     return hit == address.field || [hit isDescendantOf:address.field] || hit == address.field.currentEditor;
+}
+
+bool ply_check_suggestions(void) {
+    PlyAddress *a = address;
+    NSTextView *editor = (NSTextView *)a.field.currentEditor;
+    if (!a.anchored || !editor) return false;
+    const char fixture[] = "{\"query\":\"nav\",\"rows\":[[\"Navigation check\",\"https://example.test/one\"]]}";
+    NSString *url = @"https://example.test/one";
+    a.typed = @"nav";
+    [a fill:a.typed selectedFrom:a.typed.length];
+    showDirect(a.typed);
+    [a layoutSubtreeIfNeeded];
+    if (a.panel.hidden || a.results.subviews.count != 1) return false;
+    ply_suggestions((const uint8_t *)fixture, sizeof(fixture) - 1);
+    [a layoutSubtreeIfNeeded];
+    if (a.results.subviews.count != 2 || !NSContainsRect(a.bounds, a.panel.frame)) return false;
+    PlyAddressRow *match = a.results.subviews.lastObject;
+    if (![a control:a.field textView:editor doCommandBySelector:@selector(moveDown:)] ||
+        ![a.field.stringValue isEqual:url] || !match.chosen || !match.accessibilitySelected ||
+        ![match.accessibilityLabel isEqual:@"Browsing history"]) return false;
+    if (![a control:a.field textView:editor doCommandBySelector:@selector(moveUp:)] ||
+        ![a.field.stringValue isEqual:a.typed] || match.chosen) return false;
+    if (![a control:a.field textView:editor doCommandBySelector:@selector(insertTab:)] ||
+        ![a.field.stringValue isEqual:url] || a.results.subviews.count) return false;
+    // A reply already in flight must not overwrite an accepted completion.
+    ply_suggestions((const uint8_t *)fixture, sizeof(fixture) - 1);
+    return a.results.subviews.count == 0 && [a.field.stringValue isEqual:url];
 }
 
 bool ply_check_tab_close(void) {
