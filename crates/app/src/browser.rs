@@ -175,7 +175,7 @@ fn poll(s: &mut Window, _: f64, tx: &mut Tx) -> bool {
         }
     }
     while let Some(input) = s.engine.input() {
-        if s.check.is_none() || matches!(input.code, 30 | 73 | 75 | 76 | 127..=131) {
+        if s.check.is_none() || matches!(input.code, 30 | 75 | 76 | 127..=131) {
             dirty |= s.input(input, tx);
         }
     }
@@ -220,10 +220,12 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 .absolute(20., s.ws.chrome_height() + 3.),
         );
     }
-    if home && s.single() {
+    let start = home && s.single();
+    if start {
         root = root.child(s.ws.start_page(w, h, d));
     }
     let root = s.tiles(root, w, h, top, d);
+    s.engine.landscape(start, s.ws.prefs.dark, d > 0.);
     s.toolbar(w);
     root
 }

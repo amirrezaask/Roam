@@ -103,6 +103,8 @@ pub(super) struct Library {
     #[serde(default)]
     right: bool,
     #[serde(default)]
+    width: Option<f32>,
+    #[serde(default)]
     mode: Mode,
     #[serde(default)]
     switching: Switching,
@@ -155,6 +157,7 @@ pub(super) struct Sidebar {
     pub(super) restoring: std::collections::BTreeSet<Id>,
     offset: Cell<usize>,
     wheel: f32,
+    resize_offset: Option<f32>,
     pub(super) measured: Cell<f32>,
     pub(super) icons: BTreeMap<Id, Favicon>,
     delta: f32,
@@ -196,6 +199,7 @@ impl Sidebar {
             restoring: std::collections::BTreeSet::new(),
             offset: Cell::new(0),
             wheel: 0.,
+            resize_offset: None,
             measured: Cell::new(0.),
             icons: BTreeMap::new(),
             delta: 0.,
@@ -215,16 +219,22 @@ impl Sidebar {
     }
     pub(super) fn width(&self, w: f32) -> f32 {
         if self.visible {
-            (w * 400. / 1920.).round().clamp(180., 400.)
+            Self::bounded_width(w, self.library.width.unwrap_or(w * 400. / 1920.))
         } else {
             0.
         }
+    }
+    fn bounded_width(w: f32, width: f32) -> f32 {
+        width.round().clamp(180., 400.).min((w * 0.45).floor())
+    }
+    pub(super) fn resizing(&self) -> bool {
+        self.resize_offset.is_some()
     }
     pub(super) fn right(&self) -> bool {
         self.library.right
     }
     pub(super) fn busy(&self) -> bool {
-        self.drag.is_some() || self.preview.is_some()
+        self.resizing() || self.drag.is_some() || self.preview.is_some()
     }
     pub(super) fn hover(&self) -> bool {
         self.library.mode == Mode::Hover
@@ -1009,6 +1019,17 @@ mod tests {
         assert_eq!(ws.capacity(), 3);
         assert_eq!(ws.hit_row(44., 151.), Some(Row::Tab(2)));
         assert_eq!(ws.hit_row(44., 175.), None);
+    }
+    #[test]
+    fn custom_width_survives_narrow_windows_and_restart() {
+        let mut ws = workspace();
+        ws.side.library.width = Some(380.);
+        assert_eq!(ws.side.width(540.), 243.);
+        let json = serde_json::to_string(&ws.side.library).unwrap();
+        ws.side.library = serde_json::from_str(&json).unwrap();
+        assert_eq!(ws.side.width(1180.), 380.);
+        assert_eq!(Sidebar::bounded_width(1180., -5.), 180.);
+        assert_eq!(Sidebar::bounded_width(1180., 600.), 400.);
     }
     #[test]
     fn right_rail_and_left_rail_hit_same_rows() {

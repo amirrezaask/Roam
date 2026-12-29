@@ -444,17 +444,6 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
     for (NSButton *button in tools.allValues)
         button.hidden = YES;
     CGFloat rail = [m[@"sidebar"] doubleValue];
-    BOOL separate = browser && !compact && rail > 0 && ![m[@"rightSidebar"] boolValue];
-    NSView *navigation = capsule(0, 84, browser && !separate ? 108 : 36);
-    tool(navigation, 28, (horizontal || [m[@"singleTab"] boolValue]) ? @"rectangle.stack" :
-         [m[@"rightSidebar"] boolValue] ? @"sidebar.right" : @"sidebar.left", @"Tabs", 2, YES);
-    NSView *history = capsule(4, rail + 8, separate ? 72 : 0);
-    if (browser) {
-        CGFloat x = separate ? 2 : 38;
-        tool(separate ? history : navigation, 2, @"chevron.left", @"Back", x, [m[@"back"] boolValue]);
-        tool(separate ? history : navigation, 3, @"chevron.right", @"Forward", x+36, [m[@"forward"] boolValue]);
-    }
-    CGFloat start = browser ? (separate ? rail + 88 : 200) : 128;
     BOOL isTerminal=[m[@"terminal"] boolValue];
     BOOL agent=[m[@"agent"] boolValue];
     BOOL activeAgents=!agent && [m[@"working"] intValue]>0;
@@ -463,6 +452,16 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
     if (devTools) rightWidth += 36;
     CGFloat right = w - rightWidth - 18;
     privateLabel.hidden = ![m[@"private"] boolValue];
+    // Move history above a wide sidebar before it squeezes the address field.
+    CGFloat minimum = 88 + (privateLabel.hidden ? 0 : 66) + 180;
+    BOOL separate = browser && !compact && rail > 0 && right - rail >= minimum && ![m[@"rightSidebar"] boolValue];
+    CGFloat historyX = separate ? rail + 8 : 84;
+    NSView *history = capsule(0, historyX, browser ? 72 : 0);
+    if (browser) {
+        tool(history, 2, @"chevron.left", @"Back", 2, [m[@"back"] boolValue]);
+        tool(history, 3, @"chevron.right", @"Forward", 38, [m[@"forward"] boolValue]);
+    }
+    CGFloat start = browser ? historyX + 80 : 84;
     privateLabel.frame = NSMakeRect(start, 17, 62, 18);
     if (!privateLabel.hidden) start += 66;
     // Reserve room for the focused location before allocating action slots.

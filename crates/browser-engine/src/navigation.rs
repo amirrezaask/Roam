@@ -100,7 +100,6 @@ unsafe extern "C" {
     fn ply_surface_clear(handle: *mut c_void);
     fn ply_surface_dirty(handle: *mut c_void) -> bool;
     fn ply_surface_probe(handle: *mut c_void, compose: bool) -> bool;
-    fn ply_pick_pane(test: bool, down: bool, x: f32, y: f32);
     fn ply_pane_action(index: usize, code: *mut i32) -> *const std::ffi::c_char;
     fn ply_dispatch_pane(pane: i32, code: i32);
     fn ply_detached(pane: i32) -> bool;
@@ -109,6 +108,7 @@ unsafe extern "C" {
     fn ply_link_modifier() -> i32;
     fn ply_check_close();
     fn ply_check_tab_close() -> bool;
+    fn ply_click_blank(pane: i32, action: i32) -> bool;
     fn ply_check_address() -> bool;
     fn ply_check_browser_menus() -> bool;
     fn ply_check_suggestions() -> bool;
@@ -127,6 +127,7 @@ unsafe extern "C" {
     fn ply_address_hide();
     fn ply_address_error(bytes: *const u8, n: usize);
     fn ply_address_text() -> *const std::ffi::c_char;
+    fn ply_landscape(visible: bool, night: bool, moving: bool);
     fn ply_canvas(width: f32, top: f32, right: bool, hover: bool, duration: f32);
     fn ply_suggestions(bytes: *const u8, n: usize);
     fn ply_results(bytes: *const u8, n: usize);
@@ -534,6 +535,10 @@ impl Engine {
             self.click(i, x, y);
         }
     }
+    pub fn click_blank(&self, id: usize, code: i32) {
+        // SAFETY: the isolated UI check runs on the main thread with a live window.
+        assert!(unsafe { ply_click_blank(id as i32, code) });
+    }
     pub fn check_address(&self) {
         // SAFETY: the isolated browser fixture owns the live AppKit window on the main thread.
         let valid = unsafe { ply_check_address() };
@@ -781,10 +786,6 @@ impl Engine {
         // SAFETY: UI thread, nil alert is a no-op.
         unsafe { ply_cancel_test_quit() }
     }
-    pub fn pick_pane(&self, test: bool, down: bool, x: f32, y: f32) {
-        // SAFETY: the menu is queued on the AppKit thread.
-        unsafe { ply_pick_pane(test, down, x, y) }
-    }
     fn handle(&self, id: usize) -> Option<*mut c_void> {
         if let Some(view) = self.surfaces.get(&id) {
             return Some(view.as_ptr());
@@ -834,6 +835,10 @@ impl Engine {
     pub fn canvas(&self, width: f32, top: f32, right: bool, hover: bool, duration: f32) {
         // SAFETY: the Rune view calls this on the main thread.
         unsafe { ply_canvas(width, top, right, hover, duration) }
+    }
+    pub fn landscape(&self, visible: bool, night: bool, moving: bool) {
+        // SAFETY: the Rune view calls this after laying out the canvas on the UI thread.
+        unsafe { ply_landscape(visible, night, moving) }
     }
     pub fn arrange(&self, id: usize, t: &Tile) {
         if let Some(handle) = self.handle(id) {

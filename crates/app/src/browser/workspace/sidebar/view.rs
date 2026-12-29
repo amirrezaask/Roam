@@ -391,11 +391,11 @@ impl Workspace {
             .filter(|(_, _, url)| url != HOME)
             .take(columns)
             .collect();
-        let center = (h - self.chrome_height()) * 0.46;
+        let center = (h - self.chrome_height()) * 0.39;
         let width_used = favorites.len() as f32 * 94.;
         let x = ((width - width_used) / 2.).round();
         if !favorites.is_empty() {
-            let top = (center - 80.).max(40.);
+            let top = (center - 48.).max(40.);
             home = home.child(
                 text("Favorites")
                     .absolute(x + 11., top - 35.)
@@ -446,36 +446,12 @@ impl Workspace {
             }
         } else {
             home = home.child(
-                el().absolute(0., center - 50.)
+                el().absolute(0., center - 30.)
                     .size(width, 60.)
                     .center()
                     .child(
                         text(if private { "Private Browsing" } else { "Ply" })
                             .font(rune::TextStyle::new(if private { 27. } else { 42. }, 600.))
-                            .color(theme.text),
-                    ),
-            );
-        }
-        let y = center + 40.;
-        let actions = [("Bookmarks", 58), ("History", 59), ("Downloads", 61)];
-        let pitch = ((width - 20.) / 3.).min(118.);
-        for (i, (label, code)) in actions.into_iter().enumerate() {
-            home = home.child(
-                el().key(format!("start-{code}"))
-                    .absolute(((width - 3. * pitch) / 2. + i as f32 * pitch).round(), y)
-                    .size(pitch - 4., 34.)
-                    .radius(17.)
-                    .center()
-                    .role("button")
-                    .label(label)
-                    .help(self.prefs.hint(label, code))
-                    .fill(theme.text.alpha(0.045))
-                    .hover_fill(theme.text.alpha(0.10))
-                    .hover_motion(ease(d * 0.4), ease(d * 0.55))
-                    .on_press(move |s: &mut Window, tx: &mut Tx| s.command(code, tx))
-                    .child(
-                        text(label)
-                            .font(rune::TextStyle::new(13., 450.))
                             .color(theme.text),
                     ),
             );

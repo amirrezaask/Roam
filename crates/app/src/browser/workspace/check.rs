@@ -176,14 +176,16 @@ impl Check {
             0 => {
                 self.inspector = s.ws.id();
                 self.pages = s.engine.browser_count();
-                s.command(69, tx);
-                assert!(s.ws.pending_split.is_some());
+                s.command(13, tx);
+                assert_ne!(self.inspector, s.ws.id());
+                assert!(s.editing);
             }
             1 => {
-                assert!(s.ws.pending_split.is_none());
-                assert_eq!(self.inspector, s.ws.id());
-                s.ws.pending_split = Some((self.inspector, false));
-                s.command(71, tx);
+                s.engine.click_blank(s.ws.id(), 71);
+                let event = std::iter::from_fn(|| s.engine.input())
+                    .find(|e| e.code == 132 && e.y == 71.)
+                    .expect("inline Metal action");
+                s.input(event, tx);
                 assert_eq!(s.focused_kind(), PaneKind::Metal);
                 self.metal = s.ws.id();
             }

@@ -269,7 +269,7 @@ static PlySettings *prefs;
     _look = [snapshot[@"look"] mutableCopy];
     CGFloat y = 4;
     for (NSArray *row in @[
-             @[ @"New split", @"split", @[ @"Ask", @"Browser", @"Terminal", @"Agent", @"Same type" ] ],
+             @[ @"New split", @"split", @[ @"Browser", @"Terminal", @"Agent", @"Same type" ] ],
              @[ @"Mode", @"mode", @[ @"System", @"Light", @"Dark" ] ],
              @[ @"Tab layout", @"tabs", @[ @"Vertical", @"Horizontal" ] ],
              @[ @"Organize tabs", @"topics", @[ @"Automatically Create Topics", @"Show Related Tabs", @"Never" ] ],

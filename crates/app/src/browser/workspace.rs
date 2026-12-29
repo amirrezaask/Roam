@@ -57,7 +57,6 @@ pub(super) struct Workspace {
     active: usize,
     next: Id,
     closed: Vec<Closed>,
-    pending_split: Option<(Id, bool)>,
     confirming_quit: bool,
     test_panes: bool,
     floating: Vec<Id>,
@@ -99,7 +98,6 @@ impl Workspace {
             active: 0,
             next: 1,
             closed: vec![],
-            pending_split: None,
             confirming_quit: false,
             test_panes: std::env::var("PLY_TEST_PANES").as_deref() == Ok("1"),
             floating: vec![],
@@ -180,7 +178,7 @@ impl Workspace {
 
 impl Window {
     pub(super) fn duration(&self) -> f32 {
-        if self.engine.reduce_motion() {
+        if self.ws.side.resizing() || self.engine.reduce_motion() {
             0.
         } else {
             self.ws.motion.seconds()
@@ -453,9 +451,8 @@ impl Window {
             57 | 63 | 64 if self.focused_kind() != PaneKind::Browser => return,
             57..=64 => return self.library_command(code, tx),
             33..=38 => return self.sidebar_command(code, tx),
-            13 | 14 | 69 => return self.request_split(code == 14, code == 69, tx),
-            68 => return self.split(false, "", tx),
-            70..=73 => return self.finish_split(code, tx),
+            13 | 14 => return self.request_split(code == 14, tx),
+            68 | 69 => return self.split(false, "", tx),
             74 => return self.engine.clear_surface(id),
             77..=79 => return self.engine.zoom_content(id, code),
             75 | 76 if self.ws.confirming_quit => {
@@ -598,10 +595,13 @@ impl Window {
                 self.select(tx);
             }
         }
-        if (133..=138).contains(&code) {
+        if matches!(code, 71 | 72 | 138) {
+            self.replace_blank(code, tx);
+            return true;
+        }
+        if (133..=137).contains(&code) {
             match code {
                 133 => self.agent_split(false, "", tx),
-                138 => self.finish_split(code, tx),
                 136 => self.engine.agent_command(self.ws.id(), code),
                 _ if self.focused_kind() == PaneKind::Agent => {
                     self.engine.agent_command(self.ws.id(), code)
@@ -922,7 +922,7 @@ impl Window {
                     rect: [r.x, r.y, r.w, r.h],
                     selected: tab.focused() == id,
                     grip,
-                    resizing: matches!(ws.drag, Some(Drag::Divider(..))),
+                    resizing: ws.side.resizing() || matches!(ws.drag, Some(Drag::Divider(..))),
                     hidden: pos.is_none() || (!header && blank),
                     blank,
                     overview: tab.overview,

@@ -12,11 +12,6 @@ static BOOL paneZoom, multiplePanes, canDetach;
 static int activePane;
 static void paneItem(NSMenu *menu, int pane, int code, NSString *title, NSString *icon);
 static void appendPaneActions(NSMenu *menu, int pane);
-@interface PlySplitMenu : NSMenu
-@property NSPoint anchor;
-@end
-@implementation PlySplitMenu
-@end
 @interface PlyApplication : NSApplication
 @property(nonatomic, getter=isHandlingSendEvent) BOOL handlingSendEvent;
 @end
@@ -47,17 +42,6 @@ static BOOL pumping;
 - (void)browserDefaults:(id)sender {
     [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:
         @"x-apple.systempreferences:com.apple.Desktop-Settings.extension"]];
-}
-- (void)showPaneMenu:(PlySplitMenu *)menu {
-    if (getenv("PLY_CHECK_M9") && getenv("PLY_CHECK_URL"))
-        [menu performSelector:@selector(cancelTracking) withObject:nil afterDelay:0.06
-                      inModes:@[NSEventTrackingRunLoopMode]];
-    NSView *view = root();
-    NSPoint anchor = menu.anchor;
-    anchor.x -= menu.size.width / 2;
-    anchor.y = view.isFlipped ? anchor.y : view.bounds.size.height - anchor.y;
-    if (![menu popUpMenuPositioningItem:nil atLocation:anchor inView:view])
-        emit(73, 0, 0);
 }
 - (void)showSidebarMenu:(NSMenu *)menu {
     [menu popUpMenuPositioningItem:nil atLocation:NSEvent.mouseLocation inView:nil];
@@ -210,7 +194,7 @@ static void drawHover(NSPoint center, CGFloat diameter, BOOL pressed) {
 @property NSUInteger hideEpoch;
 @property NSString *domain;
 @property NSImage *icon;
-@property NSButton *openLocation;
+@property NSArray<NSButton *> *blankActions;
 @property BOOL selected, blank, grid, header;
 @property BOOL dragging, leaving, placed, concealed;
 @property NSWindow *floating;
@@ -329,36 +313,52 @@ static NSImage *symbol(NSString *name) {
     }
 }
 
-- (void)openBlankPane:(id)sender {
-    // A detached pane must rejoin the workspace before it can use the toolbar.
-    emit(132, self.pane, self.floating ? 90 : 1);
+
+- (void)openBlankPane:(NSButton *)sender {
+    emit(132, self.pane, self.floating ? 90 : sender.tag);
 }
 - (void)layout {
     [super layout];
-    if (!self.blank || self.grid || NSHeight(self.bounds) < 84 || NSWidth(self.bounds) < 76) {
-        self.openLocation.hidden = YES;
-        return;
+    CGFloat width = NSWidth(self.bounds), top = self.header ? 31 : 0;
+    CGFloat height = NSHeight(self.bounds) - top;
+    for (NSButton *button in self.blankActions) button.hidden = YES;
+    if (!self.blank || self.grid || height < 38 || width < 50) return;
+    if (!self.blankActions) {
+        NSMutableArray *buttons = [NSMutableArray array];
+        const char *test = getenv("PLY_TEST_PANES");
+        for (NSNumber *tag in @[@1, @72, @138, @71]) {
+            if (tag.intValue == 71 && (!test || strcmp(test, "1"))) continue;
+            NSButton *button = [NSButton buttonWithTitle:@"" target:self action:@selector(openBlankPane:)];
+            button.tag = tag.intValue;
+            button.bezelStyle = NSBezelStyleRounded;
+            [self addSubview:button];
+            [buttons addObject:button];
+        }
+        self.blankActions = buttons;
     }
-    if (!self.openLocation) {
-        self.openLocation = [NSButton buttonWithTitle:@"" target:self action:@selector(openBlankPane:)];
-        self.openLocation.bezelStyle = NSBezelStyleRounded;
-        [self addSubview:self.openLocation];
-    }
-    NSButton *button = self.openLocation;
-    button.hidden = NO;
-    button.title = button.accessibilityLabel = self.floating ? @"Return to Workspace" : @"Open Location…";
-    button.toolTip = self.floating ? button.title : (addressHint ?: button.title);
-    button.image = [NSImage imageWithSystemSymbolName:self.floating ? @"rectangle.inset.filled" : @"magnifyingglass"
-                               accessibilityDescription:button.title];
-    button.imagePosition = NSImageLeft;
-    [button sizeToFit];
-    if (NSWidth(button.frame) > NSWidth(self.bounds) - 24) {
-        button.imagePosition = NSImageOnly;
+    NSArray *titles = @[@"Open Location…", @"Terminal", @"Agent", @"Metal Test"];
+    NSArray *icons = @[@"magnifyingglass", @"terminal", @"sparkles", @"cube"];
+    NSInteger count = self.floating ? 1 : self.blankActions.count;
+    BOOL vertical = height >= count * 38;
+    CGFloat slot = vertical ? width : width / count;
+    for (NSInteger i = 0; i < count; i++) {
+        NSButton *button = self.blankActions[i];
+        button.hidden = NO;
+        button.title = button.accessibilityLabel = self.floating ? @"Return to Workspace" : titles[i];
+        button.toolTip = !i && !self.floating ? (addressHint ?: button.title) : button.title;
+        button.image = [NSImage imageWithSystemSymbolName:self.floating ? @"rectangle.inset.filled" : icons[i]
+                                    accessibilityDescription:nil];
+        button.imagePosition = NSImageLeft;
         [button sizeToFit];
+        if (NSWidth(button.frame) > slot - 10) {
+            button.imagePosition = NSImageOnly;
+            [button sizeToFit];
+        }
+        CGFloat x = vertical ? width / 2 : slot * (i + 0.5);
+        CGFloat y = top + height / 2 + (vertical ? (i - (count - 1) / 2.) * 38 : 0);
+        CGFloat w = MIN(slot, NSWidth(button.frame));
+        button.frame = NSMakeRect(round(x - w/2), round(y - NSHeight(button.frame)/2), w, NSHeight(button.frame));
     }
-    CGFloat inset = self.header ? 31 : 0;
-    [button setFrameOrigin:NSMakePoint(round((NSWidth(self.bounds) - NSWidth(button.frame)) / 2),
-        round((NSHeight(self.bounds) + inset - NSHeight(button.frame)) / 2))];
 }
 @end
 
@@ -451,6 +451,15 @@ void ply_depart(void *handle) {
     animate(tile.layer, @"transform.scale", @1, @0.93, duration * 0.56);
 }
 
+@interface PlyRailGrip : NSView
+@end
+@implementation PlyRailGrip
+- (void)resetCursorRects {
+    [self addCursorRect:self.bounds cursor:NSCursor.resizeLeftRightCursor];
+}
+- (BOOL)mouseDownCanMoveWindow { return NO; }
+@end
+
 static CGFloat railWidth, chromeHeight = 52;
 static BOOL railRight, railHover, nearEdge;
 void ply_canvas(float width, float top, bool right, bool hover, float seconds) {
@@ -466,6 +475,14 @@ void ply_canvas(float width, float top, bool right, bool hover, float seconds) {
     frame.size.height -= top;
     if (parent.isFlipped)
         frame.origin.y = top;
+    static PlyRailGrip *grip;
+    if (!grip && width > 0) {
+        grip = [PlyRailGrip new];
+        grip.toolTip = @"Drag to resize sidebar. Double-click to reset.";
+        [parent addSubview:grip];
+    }
+    grip.hidden = width == 0;
+    grip.frame = NSMakeRect(right ? NSMaxX(frame) : left - 8, NSMinY(frame), 8, NSHeight(frame));
     if (!NSEqualRects(frame, canvas.frame))
         canvas.frame = frame;
 }
@@ -527,6 +544,11 @@ void ply_float(void *handle, bool floating) {
         tile.dragging = NO;
         tile.placed = NO;
         tile.layer.zPosition = 10;
+        // Commit any edits held by the original window's shared field editor.
+        if ([tile.window.firstResponder isKindOfClass:NSTextView.class] &&
+            [(NSTextView *)tile.window.firstResponder isFieldEditor] &&
+            [(NSView *)tile.window.firstResponder isDescendantOf:tile])
+            [tile.window makeFirstResponder:nil];
         [win.contentView addSubview:tile];
         tile.frame = win.contentView.bounds;
         tile.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -1232,6 +1254,7 @@ int ply_link_modifier(void) {
 }
 #include "settings.m"
 #include "browser_menus.m"
+#include "landscape.m"
 #include "toolbar.m"
 
 // Composer shortcuts belong to the focused editor and its containing pane.
@@ -1711,7 +1734,18 @@ static BOOL checkHover(PlyHover *hover) {
     return ![[idle colorAtX:x y:y] isEqual:[over colorAtX:x y:y]] &&
             [[idle colorAtX:1 y:1] isEqual:[over colorAtX:1 y:1]];
 }
+bool ply_click_blank(int pane, int action) {
+    [root() layoutSubtreeIfNeeded];
+    for (PlyTile *tile in canvas.subviews) {
+        if (![tile isKindOfClass:PlyTile.class] || tile.pane != pane) continue;
+        for (NSButton *button in tile.blankActions)
+            if (button.tag == action && !button.hidden)
+                return plyCheckButtonClick(button, NSMidY(button.bounds));
+    }
+    return false;
+}
 bool ply_check_address(void) {
+    if (tools[@28]) return false;
     NSView *shell = root();
     [shell layoutSubtreeIfNeeded];
     [address layoutSubtreeIfNeeded];

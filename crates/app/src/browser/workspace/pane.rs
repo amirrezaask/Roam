@@ -101,28 +101,9 @@ impl Window {
             tx.quit();
         }
     }
-    pub(super) fn request_split(&mut self, down: bool, choose: bool, tx: &mut Tx) {
+    pub(super) fn request_split(&mut self, down: bool, tx: &mut Tx) {
         let default = self.ws.prefs.look.split.as_str();
-        if choose || default == "Ask" {
-            if self.ws.pending_split.is_none() {
-                self.ws.pending_split = Some((self.ws.id(), down));
-                let area = self.ws.area.get();
-                let r = self
-                    .ws
-                    .tab()
-                    .layout(area, self.ws.gap)
-                    .into_iter()
-                    .find(|(id, _)| *id == self.ws.id())
-                    .map_or(area, |(_, r)| r);
-                self.engine.pick_pane(
-                    self.ws.test_panes,
-                    down,
-                    r.x + r.w / 2.,
-                    r.y + (r.h / 4.).min(60.),
-                );
-            }
-        } else if default == "Agent"
-            || (default == "Same type" && self.focused_kind() == PaneKind::Agent)
+        if default == "Agent" || (default == "Same type" && self.focused_kind() == PaneKind::Agent)
         {
             self.agent_split(down, "", tx);
         } else if default == "Terminal"
@@ -135,19 +116,38 @@ impl Window {
             self.split(down, "", tx);
         }
     }
-    pub(super) fn finish_split(&mut self, code: i32, tx: &mut Tx) {
-        let Some((source, down)) = self.ws.pending_split.take() else {
+
+    // An AppKit action may arrive after navigation started. Never discard a live page.
+    pub(super) fn replace_blank(&mut self, code: i32, tx: &mut Tx) {
+        let old = self.ws.id();
+        let Some(nav) = self.engine.navigation(old, None) else {
             return;
         };
-        if source != self.ws.id() {
+        if self.single()
+            || self.ws.inspector_for(old).is_some()
+            || nav.loading
+            || nav.back
+            || nav.forward
+            || !(nav.url.is_empty() || nav.url == HOME)
+        {
             return;
         }
-        match code {
-            70 => self.split(down, "", tx),
-            72 => self.insert_pane(Pane::Terminal("Terminal".into()), down, tx),
-            138 => self.agent_split(down, "", tx),
-            71 => self.insert_pane(Pane::Metal, down, tx),
-            _ => {}
+        let pane = match code {
+            72 => Pane::Terminal("Terminal".into()),
+            138 => Pane::Agent {
+                title: "Agent".into(),
+                state: String::new(),
+            },
+            71 => Pane::Metal,
+            _ => return,
+        };
+        if let Some(id) = self.create_pane(pane) {
+            self.ws.tab_mut().replace_focused(id);
+            self.ws.panes.remove(&old);
+            self.ws.side.icons.remove(&old);
+            self.ws.side.restoring.remove(&old);
+            self.engine.close_pane(old);
+            self.select(tx);
         }
     }
 }

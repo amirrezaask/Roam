@@ -11,6 +11,21 @@ impl Window {
             s.menu_action(1000 + index, tx);
         };
         let current = self.ws.active;
+        let rail = self.ws.rail_width();
+        let width = self.ws.area.get().w + rail;
+        assert!(rail > 0.);
+        for right in [true, false] {
+            self.ws.side.library.right = right;
+            let x = |edge| if right { width - edge } else { edge };
+            for (code, edge) in [(81, rail - 4.), (83, 210.), (84, 215.)] {
+                self.side_input(code, x(edge), 78., tx);
+            }
+            assert_eq!(self.ws.side.width(width), 219.);
+            assert!(!self.ws.side.resizing());
+            self.side_input(82, x(rail - 4.), 78., tx);
+            assert_eq!(self.ws.side.library.width, None);
+            assert_eq!(self.ws.active, current);
+        }
         self.ws.prefs.look.tabs = "Horizontal".into();
         menu(self, Row::Picker, 2, tx);
         assert_eq!(self.ws.active, 0);
@@ -44,11 +59,13 @@ impl Window {
             self.ws.prefs.look.tabs = layout.into();
             self.perform(Action::Address, tx);
             let draft = self.engine.address_text().unwrap();
+            self.ws.side.library.width = Some(400.);
             for w in [540., 610., 779., 780., 899., 900., 1050.] {
                 self.toolbar(w);
                 self.engine.check_address();
                 assert_eq!(self.engine.address_text().unwrap(), draft);
             }
+            self.ws.side.library.width = None;
             if !self.ws.horizontal() {
                 let visible = self.ws.side.visible;
                 for expected in [!visible, visible] {

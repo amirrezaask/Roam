@@ -149,22 +149,6 @@ static NSMenu *headerMenu(int pane, BOOL web, BOOL terminal, BOOL agent) {
     appendPaneActions(menu,pane);
     return menu;
 }
-void ply_pick_pane(bool test, bool down, float x, float y) {
-    PlySplitMenu *menu = [[PlySplitMenu alloc] initWithTitle:@"New Pane"];
-    menu.anchor = NSMakePoint(x,y);
-    menu.minimumWidth = 212;
-    [menu addItem:[NSMenuItem sectionHeaderWithTitle:down ? @"Split Down" : @"Split Right"]];
-    for (int i = 0; i < (test ? 4 : 3); ++i) {
-        NSMenuItem *item = [menu addItemWithTitle:@[@"Browser",@"Terminal",@"Agent",@"Metal Test"][i]
-                                            action:@selector(sidebarAction:) keyEquivalent:@[@"b",@"t",@"a",@"m"][i]];
-        item.keyEquivalentModifierMask = 0;
-        item.target = NSApp;
-        item.tag = i == 1 ? 72 : i == 2 ? 138 : i == 3 ? 71 : 70;
-        item.image = [NSImage imageWithSystemSymbolName:@[@"globe",@"terminal",@"sparkles",@"cube"][i]
-                               accessibilityDescription:nil];
-    }
-    [NSApp performSelector:@selector(showPaneMenu:) withObject:menu afterDelay:0];
-}
 static NSAlert *quitAlert;
 void ply_confirm_quit(void) {
     quitAlert = [NSAlert new];

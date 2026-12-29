@@ -133,6 +133,33 @@ impl Window {
         if !matches!(code, 81..=84 | 88) {
             return None;
         }
+        let rail = self.ws.rail_width();
+        let width = self.ws.area.get().w + rail;
+        let edge = if self.ws.side.right() { width - x } else { x };
+        if matches!(code, 81 | 82) {
+            self.ws.side.resize_offset = None;
+            if rail > 0. && (rail - 8. ..rail).contains(&edge) {
+                if code == 82 {
+                    self.ws.side.library.width = None;
+                    self.ws.persist();
+                } else {
+                    self.ws.side.resize_offset = Some(rail - edge);
+                }
+                return Some(true);
+            }
+        } else if matches!(code, 83 | 84)
+            && let Some(offset) = self.ws.side.resize_offset
+        {
+            let next = Sidebar::bounded_width(width, edge + offset);
+            if next != rail {
+                self.ws.side.library.width = Some(next);
+            }
+            if code == 84 {
+                self.ws.side.resize_offset = None;
+                self.ws.persist();
+            }
+            return Some(true);
+        }
         let hit = self.ws.hit_row(x, y);
         if matches!(code, 83 | 84) && matches!(self.ws.drag, Some(Drag::Header(..))) {
             self.ws.side.target = if code == 83 { hit } else { None };

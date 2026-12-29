@@ -141,6 +141,7 @@ fn commands() -> Vec<Command> {
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(default, deny_unknown_fields)]
 pub struct Appearance {
+    #[serde(deserialize_with = "split_preference")]
     pub split: String,
     mode: String,
     pub tabs: String,
@@ -159,7 +160,7 @@ pub struct Appearance {
 impl Default for Appearance {
     fn default() -> Self {
         Self {
-            split: "Ask".into(),
+            split: "Browser".into(),
             mode: "System".into(),
             tabs: "Vertical".into(),
             topics: "Automatically Create Topics".into(),
@@ -181,11 +182,20 @@ fn rgb(s: &str) -> Option<u32> {
         .filter(|v| v.len() == 6 && v.bytes().all(|b| b.is_ascii_hexdigit()))
         .and_then(|v| u32::from_str_radix(v, 16).ok())
 }
+fn split_preference<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    let value = String::deserialize(d)?;
+    Ok(if value == "Ask" {
+        "Browser".into()
+    } else {
+        value
+    })
+}
+
 impl Appearance {
     fn validate(&self) -> Result<(), String> {
         if !matches!(
             self.split.as_str(),
-            "Ask" | "Browser" | "Terminal" | "Agent" | "Same type"
+            "Browser" | "Terminal" | "Agent" | "Same type"
         ) || !matches!(self.mode.as_str(), "System" | "Light" | "Dark")
             || !matches!(self.tabs.as_str(), "Vertical" | "Horizontal")
             || !matches!(
@@ -399,21 +409,6 @@ impl Preferences {
             _ => 37.,
         }
     }
-    pub fn key(&self, code: i32) -> &str {
-        self.commands
-            .iter()
-            .find(|c| c.code == code)
-            .and_then(|c| self.bindings()[&c.name].first())
-            .map_or("", String::as_str)
-    }
-    pub fn hint(&self, label: &str, code: i32) -> String {
-        let key = self.key(code);
-        if key.is_empty() {
-            label.into()
-        } else {
-            format!("{label}  {key}")
-        }
-    }
     pub fn bindings(&self) -> &Bindings {
         if self.inspector {
             &self.keys.inspector
@@ -569,6 +564,18 @@ impl Preferences {
 mod tests {
     use super::*;
     #[test]
+    fn split_defaults_to_browser_and_migrates_old_picker() {
+        assert_eq!(Appearance::default().split, "Browser");
+        for (saved, expected) in [
+            ("Ask", "Browser"),
+            ("Agent", "Agent"),
+            ("Same type", "Same type"),
+        ] {
+            let appearance: Appearance = toml::from_str(&format!("split = '{saved}'")).unwrap();
+            assert_eq!(appearance.split, expected);
+        }
+    }
+    #[test]
     fn existing_shortcuts_take_priority_over_new_pane_defaults() {
         let mut keys = Keymap::default();
         keys.browser.insert("New Tab".into(), vec!["⌃⌘B".into()]);
@@ -609,9 +616,9 @@ mod tests {
             .insert("Open Address".into(), vec!["⌥⌘U".into(), "⌃L".into()]);
         p.keys.complete(&p.commands).unwrap();
         assert_eq!(p.bindings()["New Tab"], ["⌘L"]);
-        assert_eq!(p.hint("Address", 1), "Address  ⌥⌘U");
+        assert_eq!(p.bindings()["Open Address"], ["⌥⌘U", "⌃L"]);
         p.inspector = true;
-        assert_eq!(p.hint("Address", 1), "Address  ⌘L");
+        assert_eq!(p.bindings()["Open Address"], ["⌘L"]);
         assert_eq!(p.bindings()["New Tab"], ["⌘T"]);
         for k in ["A", "⇧F", "⌘Q", "⌃Tab", "⌘,", "⌘⌘A"] {
             assert!(!valid(k));

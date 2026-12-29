@@ -91,6 +91,12 @@ impl Canvas {
         let rows = &self.cols[x].rows;
         rows[y.min(rows.len() - 1)].id
     }
+    pub fn replace_focused(&mut self, id: Id) {
+        assert!(!self.ids().any(|other| other == id));
+        let (i, j) = self.pos(self.focus);
+        self.cols[i].rows[j].id = id;
+        self.focus = id;
+    }
     pub fn insert(&mut self, id: Id, d: Direction) {
         let (i, j) = self.pos(self.focus);
         let slot = Slot { id, weight: 1. };
@@ -316,6 +322,17 @@ mod tests {
         w: 1000.,
         h: 700.,
     };
+    #[test]
+    fn replacement_preserves_resized_stack() {
+        let mut c = stack();
+        c.resize(c.focused(), 42., 28., AREA, 6.);
+        let old = c.focused();
+        let mut expected = c.layout(AREA, 6.);
+        expected.iter_mut().find(|(id, _)| *id == old).unwrap().0 = 99;
+        c.replace_focused(99);
+        assert_eq!(c.focused(), 99);
+        assert_eq!(c.layout(AREA, 6.), expected);
+    }
     fn stack() -> Canvas {
         let mut c = Canvas::new(0);
         c.insert(1, Right);
