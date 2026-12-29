@@ -824,8 +824,24 @@ bool ply_agent_probe(int pane,int code) {
            [c permissionChoices].itemArray[ask].state!=NSControlStateValueOn) return false;
         for (PlyAgentButton *button in @[c.attachButton,c.modelButton,c.usageButton,c.voiceButton,c.sendButton,c.permissionButton])
             if (!button.hidden && !plyCheckButtonFeedback(button)) return false;
+        [c usageMenu:c.usageButton];
+        PlyComposerButton *usageAnchor=[c visibleAnchor:c.usageButton];
+        if (!c.usagePopover.shown || c.usagePopover.anchor!=usageAnchor || !usageAnchor.selectedTint) return false;
         [c effortMenu:c.modelButton];
-        if(!c.effortPopover.shown || c.effortLevels.count!=4) return false;
+        PlyComposerButton *anchor=[c visibleAnchor:c.modelButton];
+        if (!c.effortPopover.shown || c.usagePopover.shown || c.effortLevels.count!=4 ||
+            c.effortPopover.anchor!=anchor || !anchor.selectedTint ||
+            (anchor!=usageAnchor && usageAnchor.selectedTint)) return false;
+        NSSize original=c.frame.size;
+        [c setFrameSize:NSMakeSize(238,original.height)];
+        PlyComposerButton *compact=[c visibleAnchor:c.modelButton];
+        BOOL followed=c.modelButton.hidden && !compact.hidden && c.effortPopover.anchor==compact && compact.selectedTint;
+        [c setFrameSize:original];
+        if (!followed || c.effortPopover.anchor!=anchor || !anchor.selectedTint ||
+            (anchor!=compact && compact.selectedTint)) {
+            fprintf(stderr,"M11 picker did not follow its visible anchor across a resize\n");
+            return false;
+        }
         if (!plyCheckModelPicker(c)) return false;
         [c modelMenu:nil];
         NSResponder *current=c.effortPopover.firstResponder;
@@ -854,8 +870,12 @@ bool ply_agent_probe(int pane,int code) {
         BOOL preview=[c.chooseModel.effort isEqual:@"High"] && [c.modelButton.suffix isEqual:@"Medium"];
         [window sendEvent:pointer(NSEventTypeLeftMouseUp,.65)];
         if (!preview) return false;
-        [c.effortPopover close];
-        if(![c.modelButton.suffix isEqual:@"High"]) return false;
+        [NSApp sendEvent:plyCheckKey(c.effortPopover,53,@"\033")];
+        if (![c.modelButton.suffix isEqual:@"High"] || c.effortPopover.shown ||
+            c.effortPopover.anchor || anchor.selectedTint) {
+            fprintf(stderr,"M11 Escape did not dismiss the picker cleanly\n");
+            return false;
+        }
     }
     NSString *text=@[@"approve",@"question",@"hold",@"next",@"steer",@"child",@"Saved draft",@"disconnect",@"after",@"Show a Rust example"][code-10];
     [c.editor setSelectedRange:NSMakeRange(0,c.editor.string.length)];

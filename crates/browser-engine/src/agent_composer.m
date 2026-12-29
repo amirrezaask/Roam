@@ -241,7 +241,7 @@ typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
     return self;
 }
 - (void)activate:(PlyComposerButton *)row keyboard:(BOOL)keyboard {
-    if (_activeRow==row && row.selectedTint==keyboard) return;
+    if (_activeRow==row && (!row || (row.selectedTint==keyboard && row.hovered!=keyboard))) return;
     _activeRow.hovered=NO;
     _activeRow.selectedTint=NO;
     _activeRow=row;
@@ -446,16 +446,17 @@ static NSString *plyModelName(NSString *value) {
 - (BOOL)canBecomeKeyWindow { return YES; }
 - (BOOL)isShown { return self.isVisible; }
 - (void)showAt:(NSView *)anchor size:(NSSize)size {
-    self.anchor = anchor;
     NSWindow *parent = anchor.window;
     if (!parent) return;
+    self.anchor = anchor;
     NSRect rect = [anchor convertRect:anchor.bounds toView:nil];
     rect = [parent convertRectToScreen:rect];
     NSRect visible = (parent.screen ?: NSScreen.mainScreen).visibleFrame;
     CGFloat x = MIN(NSMaxX(visible)-size.width-6, MAX(NSMinX(visible)+6, NSMinX(rect)));
     CGFloat y = NSMaxY(rect)+6;
     if (y+size.height > NSMaxY(visible)-6) y = MAX(NSMinY(visible)+6, NSMinY(rect)-size.height-6);
-    [self setFrame:NSMakeRect(x,y,size.width,size.height) display:YES];
+    NSRect frame=NSMakeRect(x,y,size.width,size.height);
+    if (!NSEqualRects(frame,self.frame)) [self setFrame:frame display:YES];
     if (self.isShown) return;
     [parent addChildWindow:self ordered:NSWindowAbove];
     [self makeKeyAndOrderFront:nil];
@@ -484,6 +485,7 @@ static NSString *plyModelName(NSString *value) {
 - (void)close {
     [NSNotificationCenter.defaultCenter removeObserver:self name:NSApplicationDidResignActiveNotification object:nil];
     if (self.eventMonitor) { [NSEvent removeMonitor:self.eventMonitor]; self.eventMonitor = nil; }
+    self.anchor=nil;
     [self.parentWindow removeChildWindow:self];
     [super close];
 }
@@ -509,6 +511,7 @@ static NSString *plyModelName(NSString *value) {
 @property(nonatomic, strong) NSView *surface, *backdrop;
 @property(nonatomic, strong) PlyComposerList *suggestView;
 @property(nonatomic, strong) PlyComposerButton *attachButton, *modelButton, *moreButton;
+@property(nonatomic, weak) PlyComposerButton *menuAnchor;
 @property(nonatomic,strong) PlyComposerPopup *effortPopover;
 @property(nonatomic,strong) PlyComposerPopup *usagePopover;
 @property(nonatomic,strong) NSView *effortContent, *modelContent;
@@ -988,6 +991,9 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     }
     self.editor.frame = NSMakeRect(0, 0, MAX(0, self.editorScroll.contentSize.width),
                                    MAX(self.editorScroll.contentSize.height, ceil([self.editor.layoutManager usedRectForTextContainer:self.editor.textContainer].size.height+6)));
+    // Resizing a split may move the active control into Composer options.
+    PlyComposerPopup *open=self.effortPopover.shown ? self.effortPopover : self.usagePopover;
+    if (open.shown) [self showPopup:open size:open.frame.size];
 }
 - (BOOL)measureEditor {
     if (!self.editor || self.changing) return NO;
@@ -1157,7 +1163,8 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     self.modelButton.decorSymbol = [model[@"fast"] boolValue] ? @"bolt.fill" : nil;
     self.modelButton.decorColor = NSColor.systemBlueColor;
     NSString *effort = plyComposerString(model[@"effort"]);
-    if (newKey) { [self.effortPopover close]; [self.usagePopover close]; }
+    if (self.effortPopover.shown && (newKey || [model[@"disabled"] boolValue])) [self.effortPopover close];
+    if (newKey && self.usagePopover.shown) [self.usagePopover close];
     if (!effort.length) effort=plyComposerString([self selectedModel][@"defaultReasoningEffort"]);
     self.modelButton.suffix = plyEffortName(effort);
     self.modelButton.accessibilityLabel = [NSString stringWithFormat:@"%@ %@, model and reasoning effort", self.modelButton.title,self.modelButton.suffix];
@@ -1205,7 +1212,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     self.sendButton.decorSymbol = self.editingIndex >= 0 ? @"checkmark" : running ? @"arrow.down" : @"arrow.up";
     [self.sendButton setNeedsDisplay:YES];
     self.sendButton.enabled = !disabled && ([self.editor.string stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length > 0 || self.attachments.count > 0);
-    self.modelButton.selectedTint = self.effortPopover.shown || [model[@"plan"] boolValue];
+    [self updateMenuHighlights];
     self.usageButton.toolTip = [context stringByAppendingString:@" · Show usage and limits"];
     self.permissionButton.toolTip = selected
         ? [NSString stringWithFormat:@"%@ · Changes apply to the next turn", selected[@"detail"] ?: selected[@"title"]]
@@ -1703,9 +1710,35 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     item.representedObject = [handler copy];
     [menu addItem:item];
 }
-- (void)showComposerMenu:(NSMenu *)menu at:(NSView *)anchor {
-    if (!anchor || anchor.hidden) anchor = self.moreButton.hidden ? self.attachButton : self.moreButton;
-    [menu popUpMenuPositioningItem:nil atLocation:NSMakePoint(0, 0) inView:anchor];
+- (PlyComposerButton *)visibleAnchor:(PlyComposerButton *)preferred {
+    if (preferred && !preferred.hidden) return preferred;
+    return self.moreButton.hidden ? self.attachButton : self.moreButton;
+}
+- (void)updateMenuHighlights {
+    NSView *active=self.menuAnchor ?: self.effortPopover.anchor ?: self.usagePopover.anchor;
+    self.attachButton.selectedTint=active==self.attachButton;
+    self.moreButton.selectedTint=active==self.moreButton;
+    self.usageButton.selectedTint=active==self.usageButton;
+    self.permissionButton.selectedTint=active==self.permissionButton;
+    self.modelButton.selectedTint=active==self.modelButton || [self.state[@"plan"] boolValue];
+}
+- (void)showPopup:(PlyComposerPopup *)panel size:(NSSize)size {
+    PlyComposerButton *button=panel==self.effortPopover ? self.modelButton : self.usageButton;
+    [panel showAt:[self visibleAnchor:button] size:size];
+    [self updateMenuHighlights];
+}
+- (void)showComposerMenu:(NSMenu *)menu at:(PlyComposerButton *)button above:(BOOL)above {
+    [self.effortPopover close];
+    [self.usagePopover close];
+    PlyComposerButton *previous=self.menuAnchor;
+    PlyComposerButton *anchor=[self visibleAnchor:button];
+    self.menuAnchor=anchor;
+    [self updateMenuHighlights];
+    NSPoint location=NSZeroPoint;
+    if (above) location.y=anchor.isFlipped ? -menu.size.height-5 : NSHeight(anchor.bounds)+menu.size.height+5;
+    [menu popUpMenuPositioningItem:nil atLocation:location inView:anchor];
+    self.menuAnchor=previous;
+    [self updateMenuHighlights];
 }
 - (void)changeOptions:(NSDictionary *)updates {
     NSMutableDictionary *next = [self.state mutableCopy];
@@ -1789,8 +1822,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
         if ([child isKindOfClass:PlyModelRow.class]) [child setFrameSize:NSMakeSize(width-gutter,34)];
     [self.modelListScroll.contentView scrollToPoint:NSZeroPoint];
     [self.modelListScroll reflectScrolledClipView:self.modelListScroll.contentView];
-    NSView *anchor = self.modelButton.hidden ? (self.moreButton.hidden ? self.attachButton : self.moreButton) : self.modelButton;
-    [self.effortPopover showAt:anchor size:NSMakeSize(332, listHeight+50)];
+    [self showPopup:self.effortPopover size:NSMakeSize(332, listHeight+50)];
     plyChatReveal(self.modelContent,8,0);
     [self.effortPopover makeFirstResponder:active ?: self.modelBack];
 }
@@ -1824,8 +1856,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     self.modelContent.hidden = YES;
     self.effortContent.hidden = NO;
     [self refreshEffort];
-    NSView *anchor = self.modelButton.hidden ? (self.moreButton.hidden ? self.attachButton : self.moreButton) : self.modelButton;
-    [self.effortPopover showAt:anchor size:NSMakeSize(332,126)];
+    [self showPopup:self.effortPopover size:NSMakeSize(332,126)];
     if (returning) plyChatReveal(self.effortContent,-8,0);
     [self.effortPopover makeFirstResponder:self.effortSlider.enabled ? self.effortSlider : self.chooseModel];
 }
@@ -1900,8 +1931,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
         }
         y -= row.count > 2 ? 66 : 46;
     }
-    NSView *anchor = self.usageButton.hidden ? (self.moreButton.hidden ? self.attachButton : self.moreButton) : self.usageButton;
-    [self.usagePopover showAt:anchor size:NSMakeSize(324,height)];
+    [self showPopup:self.usagePopover size:NSMakeSize(324,height)];
 }
 - (void)refreshEffort {
     NSDictionary *model = [self selectedModel];
@@ -1980,9 +2010,9 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     if (note.object == self.effortPopover) {
         [self.modelList activate:nil keyboard:NO];
         self.effortSlider.pointerTracking = NO;
-        self.modelButton.selectedTint = [self.state[@"plan"] boolValue];
-        [self.modelButton setNeedsDisplay:YES];
+        self.effortSlider.hovered = NO;
     }
+    [self updateMenuHighlights];
 }
 - (void)effortMenu:(id)sender {
     if (self.effortPopover.shown) { [self.effortPopover close]; return; }
@@ -2052,8 +2082,6 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     }
     [self.usagePopover close];
     [self showEffortContent];
-    self.modelButton.selectedTint = YES;
-    [self.modelButton setNeedsDisplay:YES];
 }
 - (NSMenu *)permissionChoices {
     NSDictionary *spec=self.state[@"permissionMenu"];
@@ -2110,13 +2138,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
 - (void)permissionMenu:(id)sender {
     NSMenu *menu=[self permissionChoices];
     if (!menu) return;
-    NSView *anchor=self.permissionButton.hidden ? (self.moreButton.hidden ? self.attachButton : self.moreButton) : self.permissionButton;
-    self.permissionButton.selectedTint=YES;
-    [self.permissionButton setNeedsDisplay:YES];
-    NSPoint above=NSMakePoint(0,anchor.isFlipped ? -menu.size.height-5 : NSHeight(anchor.bounds)+menu.size.height+5);
-    [menu popUpMenuPositioningItem:nil atLocation:above inView:anchor];
-    self.permissionButton.selectedTint=NO;
-    [self.permissionButton setNeedsDisplay:YES];
+    [self showComposerMenu:menu at:self.permissionButton above:YES];
 }
 - (void)optionsMenu:(id)sender {
     __weak PlyAgentComposer *weakSelf = self;
@@ -2145,7 +2167,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     }];
     [menu addItem:NSMenuItem.separatorItem];
     [self addMenuItem:menu title:@"Usage and limits…" checked:NO enabled:YES handler:^{ [weakSelf usageMenu:nil]; }];
-    [self showComposerMenu:menu at:[sender isKindOfClass:NSView.class] ? sender : self.moreButton];
+    [self showComposerMenu:menu at:[sender isKindOfClass:PlyComposerButton.class] ? sender : self.moreButton above:NO];
 }
 - (void)attach:(id)sender {
     __weak PlyAgentComposer *weakSelf = self;
@@ -2157,6 +2179,6 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     [self addMenuItem:menu title:@"Take screenshot…" checked:NO enabled:YES handler:^{ [weakSelf captureScreen:nil]; }];
     [self addMenuItem:menu title:@"Paste image" checked:NO enabled:[NSImage canInitWithPasteboard:NSPasteboard.generalPasteboard]
              handler:^{ [weakSelf pasteImage:nil]; }];
-    [self showComposerMenu:menu at:self.attachButton];
+    [self showComposerMenu:menu at:self.attachButton above:NO];
 }
 @end
