@@ -234,6 +234,15 @@ impl Window {
             let first = self.initial.take().unwrap();
             self.restore_pins(self.ws.prefs.startup.restore, tx);
             self.incoming(tx);
+            if first.is_empty()
+                && self.ws.id() == 0
+                && !self.ws.side.restoring.contains(&0)
+                && self.focused_kind() == PaneKind::Browser
+                && !self.editing
+                && (self.nav.url.is_empty() || self.nav.url == HOME)
+            {
+                self.perform(Action::Address, tx);
+            }
             if !first.is_empty() {
                 if self.ws.prefs.startup.restore
                     && !self.ws.side.restoring.is_empty()

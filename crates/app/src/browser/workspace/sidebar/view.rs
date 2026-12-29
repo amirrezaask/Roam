@@ -257,3 +257,117 @@ impl Workspace {
         )
     }
 }
+
+impl Workspace {
+    pub(in crate::browser) fn start_page(&self, w: f32, h: f32, d: f32) -> El {
+        let (left, width) = self.home_rect(w);
+        let theme = self.prefs.theme();
+        let private = browser_engine::private_window();
+        let mut home = el()
+            .key("home")
+            .transition(rune::Transition::opacity())
+            .transition_motion(ease(d * 0.6), ease(d * 0.35))
+            .size(width, h - BAR)
+            .absolute(left, BAR)
+            .frame_motion(ease(d));
+        let columns = ((width - 40.) / 94.).floor().clamp(1., 8.) as usize;
+        let favorites: Vec<_> = self
+            .tabs
+            .iter()
+            .filter(|t| t.favorite && t.key != self.displayed().key)
+            .filter_map(|t| Some((t.key, self.label(t), self.link(t)?.url)))
+            .filter(|(_, _, url)| url != HOME)
+            .take(columns)
+            .collect();
+        let center = (h - BAR) * 0.46;
+        let width_used = favorites.len() as f32 * 94.;
+        let x = ((width - width_used) / 2.).round();
+        if !favorites.is_empty() {
+            let top = (center - 80.).max(40.);
+            home = home.child(
+                text("Favorites")
+                    .absolute(x + 11., top - 35.)
+                    .font(rune::TextStyle::new(21., 600.))
+                    .color(theme.text),
+            );
+            for (i, (key, label, url)) in favorites.into_iter().enumerate() {
+                let initial = label
+                    .chars()
+                    .find(|c| c.is_alphanumeric())
+                    .unwrap_or('★')
+                    .to_uppercase()
+                    .collect::<String>();
+                let color = tok::accent(key % 6, self.prefs.dark);
+                home = home.child(
+                    el().key(format!("favorite-{key}"))
+                        .absolute(x + i as f32 * 94., top)
+                        .size(94., 100.)
+                        .role("button")
+                        .label(label.clone())
+                        .help(url.clone())
+                        .on_press(move |s: &mut Window, tx: &mut Tx| s.submit(&url, tx))
+                        .child(
+                            el().absolute(11., 0.)
+                                .size(72., 72.)
+                                .radius(17.)
+                                .fill(color.alpha(0.16))
+                                .hover_fill(color.alpha(0.25))
+                                .hover_motion(ease(d * 0.4), ease(d * 0.55))
+                                .center()
+                                .child(
+                                    text(initial)
+                                        .font(rune::TextStyle::new(34., 500.))
+                                        .color(color),
+                                ),
+                        )
+                        .child(
+                            el().absolute(3., 78.).size(88., 18.).center().child(
+                                text(label)
+                                    .w(86.)
+                                    .align(rune::Align::Center)
+                                    .truncate_fade()
+                                    .font(rune::TextStyle::new(12., 400.))
+                                    .color(theme.text),
+                            ),
+                        ),
+                );
+            }
+        } else {
+            home = home.child(
+                el().absolute(0., center - 50.)
+                    .size(width, 60.)
+                    .center()
+                    .child(
+                        text(if private { "Private Browsing" } else { "Ply" })
+                            .font(rune::TextStyle::new(if private { 27. } else { 42. }, 600.))
+                            .color(theme.text),
+                    ),
+            );
+        }
+        let y = center + 40.;
+        let actions = [("Bookmarks", 58), ("History", 59), ("Downloads", 61)];
+        let pitch = ((width - 20.) / 3.).min(118.);
+        for (i, (label, code)) in actions.into_iter().enumerate() {
+            home = home.child(
+                el().key(format!("start-{code}"))
+                    .absolute(((width - 3. * pitch) / 2. + i as f32 * pitch).round(), y)
+                    .size(pitch - 4., 34.)
+                    .radius(17.)
+                    .center()
+                    .role("button")
+                    .label(label)
+                    .help(self.prefs.hint(label, code))
+                    .fill(theme.text.alpha(0.045))
+                    .hover_fill(theme.text.alpha(0.10))
+                    .hover_motion(ease(d * 0.4), ease(d * 0.55))
+                    .on_press(move |s: &mut Window, tx: &mut Tx| s.command(code, tx))
+                    .child(
+                        text(label)
+                            .font(rune::TextStyle::new(13., 450.))
+                            .color(theme.text),
+                    ),
+            );
+        }
+        home
+    }
+}

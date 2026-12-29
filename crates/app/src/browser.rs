@@ -217,41 +217,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
         );
     }
     if home && s.single() {
-        let (left, width) = s.ws.home_rect(w);
-        root = root.child(
-            el().key("home")
-                .transition(rune::Transition::scale(0.965).combined(rune::Transition::opacity()))
-                .transition_motion(ease(d), ease(d * 0.5))
-                .size(width, h - BAR)
-                .absolute(left, BAR)
-                .frame_motion(ease(d))
-                .center()
-                .child(
-                    rune::col()
-                        .center()
-                        .gap(14.)
-                        .child(
-                            text("Ply")
-                                .font(rune::TextStyle::new(54., 600.))
-                                .color(t.text),
-                        )
-                        .child(
-                            text(s.ws.prefs.hint("Search or enter an address", 1))
-                                .color(t.text_secondary),
-                        )
-                        .child(
-                            text(if browser_engine::private_window() {
-                                "Private window"
-                            } else if s.ws.prefs.startup.restore {
-                                "Restore tabs on launch"
-                            } else {
-                                "Fresh start"
-                            })
-                            .font(rune::TextStyle::new(12., 400.))
-                            .color(t.text_secondary),
-                        ),
-                ),
-        );
+        root = root.child(s.ws.start_page(w, h, d));
     }
     let root = s.tiles(root, w, h, top, d);
     s.toolbar(w);

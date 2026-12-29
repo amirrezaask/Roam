@@ -73,10 +73,25 @@ impl History {
         let mut stmt = self.db.prepare(
             "SELECT title, url FROM visits
             WHERE instr(lower(title || '   ·   ' || url),lower(?1)) > 0
-            ORDER BY visited_at DESC, id DESC LIMIT 7",
+            ORDER BY visited_at DESC, id DESC",
         )?;
-        stmt.query_map([query], |r| Ok((r.get(0)?, r.get(1)?)))?
-            .collect()
+        // Walk the time index until seven distinct matching destinations are visible.
+        // Leave the visit log intact for ranking and frequency-based completion.
+        let mut rows = stmt.query([query])?;
+        let mut matches = Vec::new();
+        while let Some(row) = rows.next()? {
+            let url = row.get_ref(1)?.as_str()?;
+            if !matches
+                .iter()
+                .any(|(_, seen): &(String, String)| seen == url)
+            {
+                matches.push((row.get(0)?, url.to_owned()));
+                if matches.len() == 7 {
+                    break;
+                }
+            }
+        }
+        Ok(matches)
     }
     fn observe(&mut self, pane: Id, nav: &Navigation) -> rusqlite::Result<()> {
         if let Some((id, previous, title)) = self.seen.get_mut(&pane)
@@ -298,8 +313,39 @@ mod tests {
             .observe(1, &page("https://example.org/", "Example"))
             .unwrap();
         let reloaded = History::load(history.db).unwrap();
-        assert_eq!(reloaded.search("").unwrap().len(), 3);
+        assert_eq!(
+            reloaded
+                .db
+                .query_row("SELECT count(*) FROM visits", [], |row| row
+                    .get::<_, i64>(0))
+                .unwrap(),
+            3
+        );
+        assert_eq!(reloaded.search("").unwrap().len(), 2);
         assert_eq!(reloaded.search("").unwrap()[0].1, "https://example.org/");
+    }
+
+    #[test]
+    fn history_repeats_do_not_crowd_out_other_results() {
+        let mut history = History::load(Connection::open_in_memory().unwrap()).unwrap();
+        for i in 0..10 {
+            history
+                .observe(i, &page(&format!("https://example.org/{i}"), "Older"))
+                .unwrap();
+        }
+        for i in 10..25 {
+            history
+                .observe(
+                    i,
+                    &page("https://example.org/latest", &format!("Title {i}")),
+                )
+                .unwrap();
+        }
+        let rows = history.search("").unwrap();
+        assert_eq!(rows.len(), 7);
+        assert_eq!(rows[0].0, "Title 24");
+        assert_eq!(rows[1].1, "https://example.org/9");
+        assert_eq!(history.search("Title 11").unwrap().len(), 1);
     }
 
     #[test]

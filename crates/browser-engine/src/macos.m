@@ -301,6 +301,11 @@ static NSImage *symbol(NSString *name) {
 @interface PlyCanvas : NSView
 @end
 @implementation PlyCanvas
+- (NSView *)hitTest:(NSPoint)point {
+    // Let Rune own start-page controls in the space without a native child.
+    NSView *hit = [super hitTest:point];
+    return hit == self ? nil : hit;
+}
 - (BOOL)mouseDownCanMoveWindow {
     return NO;
 }
