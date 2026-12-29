@@ -123,7 +123,7 @@ impl Window {
         let Some(nav) = self.engine.navigation(old, None) else {
             return;
         };
-        if self.single()
+        if self.uses_start_page()
             || self.ws.inspector_for(old).is_some()
             || nav.loading
             || nav.back

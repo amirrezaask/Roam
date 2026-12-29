@@ -354,8 +354,18 @@ impl Check {
                     }
                     s.engine.probe_toolbar(false);
                 }
+                14 => s.engine.probe_toolbar(true),
+                15 => s.command(33, tx),
                 _ => {
-                    s.engine.probe_toolbar(true);
+                    let tabs = s.ws.tabs.len();
+                    s.engine.click_blank(s.ws.id(), 71);
+                    let event = std::iter::from_fn(|| s.engine.input())
+                        .find(|e| e.code == 132 && e.y == 71.)
+                        .expect("new tab dial action");
+                    s.input(event, tx);
+                    assert_eq!(s.focused_kind(), PaneKind::Metal);
+                    assert_eq!(s.ws.tabs.len(), tabs);
+                    assert_eq!(s.ws.tab().ids().count(), 1);
                     println!("Tab probe complete");
                     tx.quit();
                 }

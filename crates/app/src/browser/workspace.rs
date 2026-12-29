@@ -929,7 +929,7 @@ impl Window {
                     selected: tab.focused() == id,
                     grip,
                     resizing: ws.side.resizing() || matches!(ws.drag, Some(Drag::Divider(..))),
-                    hidden: pos.is_none() || (!header && blank),
+                    hidden: pos.is_none() || (blank && self.uses_start_page()),
                     blank,
                     overview: tab.overview,
                     header: header && fits_header(r),
@@ -947,8 +947,9 @@ impl Window {
             self.command(16, tx);
         }
     }
-    pub(super) fn single(&self) -> bool {
-        self.ws.tab().zoom || self.ws.tab().ids().nth(1).is_none()
+    pub(super) fn uses_start_page(&self) -> bool {
+        let tab = &self.ws.tabs[self.ws.active];
+        tab.dial_pane != Some(tab.focused()) && (tab.zoom || tab.ids().nth(1).is_none())
     }
 }
 

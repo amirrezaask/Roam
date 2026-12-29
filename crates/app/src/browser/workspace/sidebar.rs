@@ -47,6 +47,7 @@ pub(super) enum Closed {
 pub(super) struct Tab {
     key: Id,
     canvas: Canvas,
+    pub(super) dial_pane: Option<Id>,
     name: String,
     group: Option<Id>,
     pub(super) pinned: bool,
@@ -61,6 +62,7 @@ impl Tab {
         Self {
             key,
             canvas: Canvas::new(pane),
+            dial_pane: None,
             name: String::new(),
             group: None,
             pinned: false,
@@ -658,6 +660,7 @@ impl Window {
             .create_pane(Pane::browser(Navigation::default()))
             .expect("browser creation");
         let mut tab = Tab::new(self.ws.side.key(), pane);
+        tab.dial_pane = (url == HOME).then_some(pane);
         tab.name = name;
         tab.group = group;
         if TAB_GROUPS && let Some(g) = self.ws.side.groups.iter_mut().find(|g| Some(g.id) == group)

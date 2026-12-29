@@ -227,7 +227,7 @@ fn view(s: &Window, cx: &mut Cx<Window>) -> El {
                 .absolute(20., s.ws.chrome_height() + 3.),
         );
     }
-    let start = home && s.single();
+    let start = home && s.uses_start_page();
     if start {
         root = root.child(s.ws.start_page(w, h, d));
     }
