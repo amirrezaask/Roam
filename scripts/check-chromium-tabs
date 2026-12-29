@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check two real local tabs via the normal Ply extension popover."""
+"""Check split and newly navigated tabs via the normal Ply extension popover."""
 
 import json
 import os
@@ -95,10 +95,11 @@ with (
         launch(exe, root, url, url, marker="Tab probe complete")
     finally:
         server.shutdown()
-    assert len(reports) == 3 and all("reply" in r for r in reports), reports
+    assert len(reports) == 4 and all("reply" in r for r in reports), reports
     assert [r["url"] for r in reports] == [
         url,
         url.replace("127.0.0.1", "localhost"),
+        url,
         url,
     ], reports
     assert all(r["last"] == r["url"] and r["reply"]["token"] for r in reports)
@@ -106,10 +107,12 @@ with (
         "127.0.0.1",
         "localhost",
         "127.0.0.1",
+        "127.0.0.1",
     ]
+    assert reports[3]["tab"] not in (reports[0]["tab"], reports[1]["tab"])
     assert reports[0] == reports[2] and reports[0]["tab"] != reports[1]["tab"]
     assert reports[0]["reply"]["filled"] and reports[1]["reply"]["empty"]
     assert reports[0]["reply"]["token"] != reports[1]["reply"]["token"]
 print(
-    "Verified active tabs, targeted form fill and document identity across split changes"
+    "Verified start page visibility, active tabs, targeted form fill and split document identity"
 )

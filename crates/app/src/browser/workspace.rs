@@ -265,7 +265,13 @@ impl Window {
             .navigation()
             .is_some_and(|nav| nav != &self.nav)
         {
+            let was_blank = self.nav.url.is_empty() || self.nav.url == HOME;
             self.nav = self.ws.panes[&id].navigation().cloned().unwrap_or_default();
+            // The first page focus depends on native layout. Rune may coalesce
+            // the draw while the shell is behind another window.
+            if was_blank != (self.nav.url.is_empty() || self.nav.url == HOME) {
+                self.sync_native_layout(false);
+            }
             dirty = true;
         }
         self.links(tx) || dirty || hide

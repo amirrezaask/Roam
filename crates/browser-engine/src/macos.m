@@ -660,6 +660,11 @@ void *ply_dock(void *handle, int pane, bool web) {
     [tile addSubview:body];
     return (__bridge void *)body;
 }
+bool ply_dock_visible(void *handle) {
+    NSView *body = (__bridge NSView *)handle;
+    PlyTile *tile = (PlyTile *)body.superview;
+    return tile.dockedWindow.visible;
+}
 void ply_undock(void *handle) {
     NSView *body = (__bridge NSView *)handle;
     PlyTile *tile = (PlyTile *)body.superview;

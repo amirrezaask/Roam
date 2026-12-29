@@ -20,7 +20,7 @@ Ply opens the popup in the same Chromium profile as the page. It does not record
 
 Persistent profiles use tab-backed panes automatically. Temporary and private profiles still use isolated storage and default to Alloy. For troubleshooting, `PLY_CHROMIUM_TABS=0 scripts/ply` forces Alloy, which lacks the active tab needed for Bitwarden’s toolbar fill. `PLY_CHROMIUM_TABS=1` forces tab-backed panes without changing storage or extension access.
 
-Each web pane hosts one real Chromium tab in a frameless child window. Ply still draws its own toolbar, sidebar and split headers. Selecting a pane activates its Chromium window before focusing the page. That lets the extension query the active tab and message the original document. Ply never needs to read the vault or relay credentials. Chromium sees separate windows, so queries for all active tabs can return multiple results.
+Each web pane hosts one real Chromium tab in a frameless child window. Ply still draws its own toolbar, sidebar and split headers. Ply keeps the Chromium window hidden on the start page. When the selected page becomes visible in its pane, Ply activates its Chromium window before focusing the page. That lets the extension query the active tab and message the original document. Ply never needs to read the vault or relay credentials. Chromium sees separate windows, so queries for all active tabs can return multiple results.
 
 In a disposable profile, the official unpacked Bitwarden OSS 2026.11.2 popup connected to a local Vaultwarden test vault. It suggested one saved login for `127.0.0.1`. Choosing **Fill** populated both fields and the test page confirmed both values. With a second split focused on `localhost`, the same form was empty and Bitwarden showed zero suggestions. This was a manual toolbar fill using the keyboard. Automatic fill on page load, inline suggestions and persistence across restarts remain unverified.
 
@@ -34,7 +34,7 @@ Regular panes keep Ply’s controls. Use the separate window for extension manag
 
 ## Checks
 
-Run `scripts/check-chromium-tabs` to check the extension profile default without a launch flag. A local Manifest V3 popup checks both current-window and last-focused-window queries across left → right → left, fills synthetic fields on the matching host and verifies the original document survives. This test needs no vault.
+Run `scripts/check-chromium-tabs` to check the extension profile default without a launch flag. A local Manifest V3 popup checks both current-window and last-focused-window queries across left → right → left, fills synthetic fields on the matching host and verifies the original document survives. It also checks that opening a blank tab and dismissing the address bar keep the child window hidden, then verifies that the extension targets the new tab after navigation. This test needs no vault.
 
 Run `scripts/check-extensions` to exercise a local Manifest V3 extension in the disposable M0 profile. It clicks the native toolbar button, verifies that the popup script runs, checks content-script injection in a regular pane and dismisses the popup before opening the manager and checking shutdown. The fixture uses no credentials.
 

@@ -319,7 +319,43 @@ impl Check {
                 }
                 2 | 5 | 8 => s.engine.probe_toolbar(false),
                 3 | 6 | 9 => s.engine.probe_toolbar(true),
+                10 => {
+                    assert!(s.engine.dock_visible(s.ws.id()));
+                    s.create_tab(HOME, None, String::new(), tx);
+                }
+                11 => {
+                    assert!(
+                        !s.engine.dock_visible(s.ws.id()),
+                        "start page exposed Chromium"
+                    );
+                    s.perform(Action::Address, tx);
+                    s.perform(Action::Page, tx);
+                }
+                12 => {
+                    assert!(
+                        !s.engine.dock_visible(s.ws.id()),
+                        "dismissal exposed Chromium"
+                    );
+                    s.submit(&self.url, tx);
+                }
+                13 => {
+                    // Loading and the first visible layout can span separate polls.
+                    if s.nav.loading || s.nav.url != self.url || !s.engine.dock_visible(s.ws.id()) {
+                        assert!(
+                            self.after.elapsed() < Duration::from_secs(3),
+                            "new tab not ready: id={} url={} loading={} visible={} editing={}",
+                            s.ws.id(),
+                            s.nav.url,
+                            s.nav.loading,
+                            s.engine.dock_visible(s.ws.id()),
+                            s.editing
+                        );
+                        return false;
+                    }
+                    s.engine.probe_toolbar(false);
+                }
                 _ => {
+                    s.engine.probe_toolbar(true);
                     println!("Tab probe complete");
                     tx.quit();
                 }

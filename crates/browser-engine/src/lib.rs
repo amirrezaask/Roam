@@ -222,6 +222,7 @@ pub struct Engine {
     live: bool,
     extension_profile: bool,
     tab_backed: bool,
+    pending_focus: std::cell::Cell<Option<usize>>,
     surfaces: std::collections::BTreeMap<usize, std::ptr::NonNull<std::ffi::c_void>>,
     context: Option<RequestContext>,
     extension_toolbar: extension_actions::Toolbar,
@@ -295,6 +296,7 @@ impl Engine {
             stopped: false,
             live,
             extension_profile,
+            pending_focus: Default::default(),
             tab_backed: chromium_tabs::enabled(
                 extension_profile,
                 std::env::var("PLY_CHROMIUM_TABS").ok().as_deref(),

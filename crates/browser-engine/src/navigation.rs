@@ -122,6 +122,7 @@ unsafe extern "C" {
     fn ply_check_hover() -> bool;
     fn ply_check_aux_close() -> bool;
     fn ply_dock(handle: *mut c_void, id: i32, web: bool) -> *mut c_void;
+    fn ply_dock_visible(handle: *mut c_void) -> bool;
     fn ply_undock(handle: *mut c_void);
     fn ply_address_show(bytes: *const u8, n: usize, toolbar: bool);
     fn ply_address_hide();
@@ -817,6 +818,13 @@ impl Engine {
             self.retiring.push(p.shared);
         }
     }
+    pub fn dock_visible(&self, id: usize) -> bool {
+        let Some(dock) = self.page(id).and_then(|page| page.dock) else {
+            return false;
+        };
+        // SAFETY: the live page owns this dock on the AppKit thread.
+        unsafe { ply_dock_visible(dock) }
+    }
     pub fn presentation_width(&self, id: usize) -> Option<f32> {
         let handle = self.handle(id)?;
         // SAFETY: sample an attached live wrapper synchronously on the main thread.
@@ -854,6 +862,14 @@ impl Engine {
             let geometry = [x, y, w, h, gx, gy];
             // SAFETY: native code reads these six scalars synchronously on the main thread.
             unsafe { ply_layout(handle, geometry.as_ptr(), flags, t.radius, t.hint) }
+            if self.pending_focus.get() == Some(id)
+                && t.selected
+                && !t.hidden
+                && !t.blank
+                && self.dock_visible(id)
+            {
+                self.action(id, Action::Page);
+            }
         }
     }
     pub fn label(&self, id: usize, name: &str, icon: &[u8]) {
@@ -1004,6 +1020,9 @@ impl Engine {
     }
 
     pub fn action(&self, id: usize, action: Action) {
+        if matches!(action, Action::Address | Action::Page) {
+            self.pending_focus.set(None);
+        }
         if let Some(view) = self.surfaces.get(&id) {
             if matches!(action, Action::Page) {
                 // SAFETY: the registered view is attached on the AppKit thread.
@@ -1021,14 +1040,20 @@ impl Engine {
                 unsafe { ply_focus_shell() };
             }
             Action::Page => {
-                if p.dock.is_some()
-                    && self.tab_backed
-                    && let Some(view) = browser_view_get_for_browser(Some(&mut b.clone()))
-                    && let Some(window) = view.window()
-                {
-                    // Chrome tracks the last active window separately from renderer focus.
-                    window.activate();
-                    view.request_focus();
+                if p.dock.is_some() && self.tab_backed {
+                    // Activating a hidden Chrome window brings its placeholder
+                    // onscreen. Wait for layout to show the selected page first.
+                    if !self.dock_visible(id) {
+                        self.pending_focus.set(Some(id));
+                        return;
+                    }
+                    if let Some(view) = browser_view_get_for_browser(Some(&mut b.clone()))
+                        && let Some(window) = view.window()
+                    {
+                        // Chrome tracks the last active window separately from renderer focus.
+                        window.activate();
+                        view.request_focus();
+                    }
                 }
                 host.set_focus(1);
             }
