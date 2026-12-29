@@ -74,7 +74,7 @@ Let the user connect a Git repository and automatically commit every settings ch
 Follow Rex for typography, spacing, materials and animation. Provide a dedicated native-style Settings window backed by TOML. Support system, light and dark modes, accents, custom color schemes, fonts and sizes, sidebar blur and transparency, density, pane geometry, motion speed and theme import/export.
 
 ## Performance and delivery
-Prioritize input latency, display-rate motion and scrolling, fast tab and pane changes, startup, memory, battery and bundle size in that order. Offer optional timed suspension for inactive tabs only. Keep inactive panes of the active tab running.
+Prioritize input latency, display-rate motion and scrolling, fast tab and pane changes, startup, memory, battery and bundle size in that order. Keep visited pages live by default. Offer timed suspension and Memory Saver as independent opt-ins for inactive tabs. Keep every pane of the active tab running. Preserve saved background tabs without launching their pages until selection.
 Distribute a DMG via GitHub Releases. Use MIT for original code and retain third-party licenses and notices. Target Apple Silicon only on macOS 26 Tahoe or later. Updates are manual. No updater or update notifications in the initial release.
 
 ## Third-party Wasm extensions — deferred entirely

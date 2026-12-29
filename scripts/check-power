@@ -19,6 +19,8 @@ class Site(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path.startswith("/tab/"):
+            if not self.server.pages:
+                self.server.requested = time.monotonic()
             self.server.pages.append(self.path)
         if self.path == "/ready" and self.server.ready is None:
             self.server.ready = time.monotonic()
@@ -101,7 +103,8 @@ def run(app, server, count, history):
         saved = json.loads(sidebar.read_text())["session"]
         assert [t["link"] for t in saved["tabs"]] == [t["link"] for t in tabs]
         assert saved["active"] == count-(2 if server.visit else 1), saved["active"]
-        print(app.parent.name, count, round((server.ready-start)*1000), peak//1024, renderers,
+        print(app.parent.name, count, round((server.requested-start)*1000),
+              round((server.ready-start)*1000), peak//1024, renderers,
               [line for line in data.splitlines() if line.startswith("Power verified")], flush=True)
 
 
@@ -117,7 +120,7 @@ assert not (args.visit or args.saver) or args.tabs >= 15
 assert 1 <= args.tabs <= 1000 and 0 <= args.history <= 500000 and 1 <= args.runs <= 20
 with ThreadingHTTPServer(("127.0.0.1", 0), Site) as site:
     threading.Thread(target=site.serve_forever, daemon=True).start()
-    print("build tabs callback_ms peak_RSS_MiB peak_renderers metrics")
+    print("build tabs request_ms callback_ms peak_RSS_MiB peak_renderers metrics")
     for i in range(args.runs):
         for app in (args.apps if i % 2 == 0 else reversed(args.apps)):
             run(app.resolve(), site, args.tabs, args.history)

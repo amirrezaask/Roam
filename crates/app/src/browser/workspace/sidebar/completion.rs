@@ -374,6 +374,8 @@ mod tests {
         .unwrap();
         super::super::session::initialize_history(&db).unwrap();
         let mut service = Completion::default();
+        service.request(&path, "");
+        assert!(service.worker.is_none());
         let mut query = || {
             service.request(&path, "gthb");
             let reply = service

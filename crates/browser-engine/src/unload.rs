@@ -55,9 +55,13 @@ fn expression(url: &str) -> Option<String> {
             if (typeof getEventListeners !== 'function' || window.onbeforeunload ||
                 getEventListeners(window).beforeunload?.length) return false;
             if (document.fullscreenElement || document.pictureInPictureElement) return false;
-            if ([...document.querySelectorAll('*')].some(element =>
-                element.shadowRoot || element.localName.includes('-'))) return false;
-            return !document.querySelector('form, input, textarea, select, [contenteditable], iframe, frame, audio, video, object, embed');
+            if (document.querySelector('form, input, textarea, select, [contenteditable], iframe, frame, audio, video, object, embed')) return false;
+            const elements = document.getElementsByTagName('*');
+            if (elements.length > 10000) return false;
+            for (const element of elements) {{
+                if (element.shadowRoot || element.localName.includes('-')) return false;
+            }}
+            return true;
         }})()"#
     ))
 }

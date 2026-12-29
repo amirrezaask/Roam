@@ -22,7 +22,9 @@ impl Workspace {
         if live.len() <= KEEP {
             return None;
         }
-        live.sort_unstable_by_key(|(_, tab)| tab.inactive_since.unwrap_or(now));
+        // Enabling the preference gives all background tabs the same idle
+        // timestamp. Preserve the selection order from before it was enabled.
+        live.sort_unstable_by_key(|(index, tab)| (*index == self.active, tab.last_selected));
         live[..live.len() - KEEP].iter().find_map(|&(index, tab)| {
             let id = tab.focused();
             if index == self.active
@@ -106,6 +108,7 @@ mod tests {
         for id in 0..100 {
             let mut tab = Tab::new(id, id);
             tab.inactive_since = Some(now - Duration::from_secs(200 - id as u64));
+            tab.last_selected = now - Duration::from_secs(200 - id as u64);
             ws.tabs.push(tab);
             ws.panes.insert(
                 id,

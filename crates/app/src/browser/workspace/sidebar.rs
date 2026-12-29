@@ -55,6 +55,7 @@ pub(super) struct Tab {
     pub(super) pinned: bool,
     favorite: bool,
     pub(super) inactive_since: Option<Instant>,
+    pub(super) last_selected: Instant,
     pub(super) checked_at: Option<Instant>,
 }
 impl Tab {
@@ -74,6 +75,7 @@ impl Tab {
             pinned: false,
             favorite: false,
             inactive_since: None,
+            last_selected: Instant::now(),
             checked_at: None,
         }
     }

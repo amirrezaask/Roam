@@ -405,7 +405,9 @@ impl Window {
                 self.materialize_restored(id);
             }
         }
-        self.lifecycle(Instant::now());
+        let now = Instant::now();
+        self.ws.tabs[self.ws.active].last_selected = now;
+        self.lifecycle(now);
         let id = self.ws.id();
         self.nav = self.ws.panes[&id].navigation().cloned().unwrap_or_default();
         self.ws.side.editor = Editor::Address;

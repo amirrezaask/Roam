@@ -72,7 +72,13 @@ For daily permission testing, quit the previous release, then run `scripts/packa
 
 Run `scripts/package` for a local Apple Silicon disk image. See the [release checklist](m8.md) and [manual upgrade guide](upgrade.md).
 
-In Settings → Startup you can suspend inactive tabs after 15 minutes. This is off by default. A crashed renderer can be restarted with ⌘R.
+Settings → Startup offers [timed suspension and Memory Saver](m8.md#runtime-behavior). Both are off by default. A crashed renderer can be restarted with ⌘R.
+
+## Check large browser sessions
+
+Run `scripts/check-power target/debug/Roam.app` after building. It restores a temporary 100-tab session with the last tab selected, checks the saved order and measures launch through the first page request and two animation frames. Pass two app bundles and `--runs 5` for alternating comparisons. Use `--history 100000` to seed a larger profile. Summed process group RSS counts shared memory multiple times.
+
+The debug-only `--visit` mode opens every page and checks that all stay live. `--saver` advances the idle clock, checks that a form stays live alongside 12 recent tabs, and revisits a discarded page. Both modes use a local HTTP server. The full visit can use several GiB. Use `--tabs 20` for a smaller check.
 
 ## Run the M0 probe
 
