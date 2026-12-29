@@ -489,6 +489,7 @@ void ply_float(void *handle, bool floating) {
 }
 #include "terminal.m"
 static NSMenu *headerMenu(int, BOOL, BOOL, BOOL);
+static BOOL plyCheckButtonClick(NSButton *button, CGFloat y);
 #include "agent.m"
 void ply_remove(void *handle) {
     ply_terminal_dispose(handle);
@@ -724,6 +725,7 @@ void ply_address_hide(void);
 @property BOOL hovered, chosen;
 @end
 @implementation PlyAddressRow
+- (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
 - (instancetype)initWithFrame:(NSRect)frame {
     if (!(self = [super initWithFrame:frame])) return nil;
     self.bordered = NO;
@@ -886,7 +888,8 @@ static void showDirect(NSString *value);
     }
 }
 - (void)choose:(NSButton *)sender {
-    [self submit:sender.tag command:32];
+    BOOL newTab = self.anchored && (NSApp.currentEvent.modifierFlags & NSEventModifierFlagCommand);
+    [self submit:sender.tag command:newTab ? 39 : 32];
 }
 - (void)mouseDown:(NSEvent *)event {
     if (self.anchored) {
@@ -1014,13 +1017,14 @@ static void showRows(NSArray<NSString *> *labels) {
     a.needsLayout = YES;
 }
 static void styleSuggestion(NSButton *button) {
-    NSString *symbol = button.tag == 0 ? @"return" : @"clock.arrow.circlepath";
+    NSString *symbol = button.tag == 0 ? @"return" : @"clock";
     NSString *label = button.tag == 0 ? @"Open or search" : @"Browsing history";
     button.image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:label];
     button.accessibilityLabel = label;
     button.imagePosition = NSImageLeft;
-    button.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:12 weight:NSFontWeightRegular];
-    button.contentTintColor = NSColor.secondaryLabelColor;
+    button.imageScaling = NSImageScaleProportionallyDown;
+    button.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:13 weight:NSFontWeightMedium];
+    button.contentTintColor = button.tag == 0 ? NSColor.labelColor : NSColor.secondaryLabelColor;
 }
 static void showDirect(NSString *value) {
     NSString *query = [value stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
@@ -1522,6 +1526,47 @@ void ply_check_close(void) {
 #include "shield.m"
 #include "git.m"
 
+// Shared by the isolated integration checks. Exercise AppKit tracking so
+// the tests also catch a misplaced hit or a lost mouse-up.
+static BOOL plyCheckButtonClick(NSButton *button, CGFloat y) {
+    NSWindow *window=button.window;
+    NSView *root=window.contentView;
+    NSPoint location=[button convertPoint:NSMakePoint(NSMidX(button.bounds),y) toView:nil];
+    if ([root hitTest:[root.superview convertPoint:location fromView:nil]]!=button) return NO;
+    NSEvent *(^click)(NSEventType)=^(NSEventType type) {
+        return [NSEvent mouseEventWithType:type location:location modifierFlags:0
+            timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:window.windowNumber context:nil
+            eventNumber:0 clickCount:1 pressure:type==NSEventTypeLeftMouseDown ? 1 : 0];
+    };
+    NSEvent *down=click(NSEventTypeLeftMouseDown);
+    // AppKit may consume the up in a nested tracking loop or in the next
+    // dispatch. Posted events can be copied, so match the window and point.
+    [NSApp postEvent:click(NSEventTypeLeftMouseUp) atStart:YES];
+    [NSApp sendEvent:down];
+    NSEvent *up=[NSApp nextEventMatchingMask:NSEventMaskLeftMouseUp untilDate:NSDate.distantPast
+        inMode:NSDefaultRunLoopMode dequeue:NO];
+    if (up.window==window && NSEqualPoints(up.locationInWindow,location)) {
+        [NSApp sendEvent:[NSApp nextEventMatchingMask:NSEventMaskLeftMouseUp untilDate:NSDate.distantPast
+                          inMode:NSDefaultRunLoopMode dequeue:YES]];
+    }
+    return !button.highlighted;
+}
+
+static BOOL checkAction(NSButton *button, int code, int key) {
+    NSUInteger count = commands.count;
+    if (!plyCheckButtonClick(button, NSMidY(button.bounds))) return NO;
+    NSUInteger actions = 0;
+    while (commands.count > count) {
+        PlyEvent event;
+        [commands.lastObject getValue:&event size:sizeof(event)];
+        [commands removeLastObject];
+        if (event.code == 84) continue;  // A mouse-up outside the tracking loop.
+        if (event.code != code || event.x != key) return NO;
+        actions++;
+    }
+    return actions == 1;
+}
+
 // Exercise the actual red buttons in the isolated integration fixture.
 static BOOL checkClose(NSWindow *window) {
     NSButton *button = [window standardWindowButton:NSWindowCloseButton];
@@ -1595,6 +1640,8 @@ bool ply_check_suggestions(void) {
         ![match.accessibilityLabel isEqual:@"Browsing history"]) return false;
     if (![a control:a.field textView:editor doCommandBySelector:@selector(moveUp:)] ||
         ![a.field.stringValue isEqual:a.typed] || match.chosen) return false;
+    if (!checkAction(match, 32, 0) || ![a.field.stringValue isEqual:url]) return false;
+    [a fill:a.typed selectedFrom:a.typed.length];
     if (![a control:a.field textView:editor doCommandBySelector:@selector(insertTab:)] ||
         ![a.field.stringValue isEqual:url] || a.results.subviews.count) return false;
     // A reply already in flight must not overwrite an accepted completion.
@@ -1604,7 +1651,7 @@ bool ply_check_suggestions(void) {
 
 bool ply_check_tab_close(void) {
     [root() layoutSubtreeIfNeeded];
-    if (closers.count != 2) return false;
+    if (closers.count != 2 || !checkAction(location, 1, 0)) return false;
     NSUInteger selected = 0;
     for (PlyTabClose *button in closers.allValues) {
         selected += button.selectedTab;
@@ -1615,13 +1662,7 @@ bool ply_check_tab_close(void) {
         NSView *shell = root();
         NSPoint p = [button convertPoint:NSMakePoint(11, 11) toView:shell.superview];
         if (button.hidden || [shell hitTest:p] != button) return false;
-        NSUInteger count = commands.count;
-        [button performClick:nil];
-        if (commands.count != count + 1) return false;
-        PlyEvent event;
-        [commands.lastObject getValue:&event size:sizeof(event)];
-        [commands removeLastObject];
-        if (event.code != 98 || event.x != button.tag) return false;
+        if (!checkAction(button, 98, (int)button.tag)) return false;
         [button setRowHovered:NO];
     }
     return selected == 1;

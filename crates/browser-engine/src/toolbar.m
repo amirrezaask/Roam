@@ -3,6 +3,11 @@
 @property PlyHover *hover;
 @end
 @implementation PlyToolButton
+- (BOOL)acceptsFirstMouse:(NSEvent *)event {
+    // A click that activates the window can also navigate the current page.
+    if (self.target == NSApp && (self.tag == 2 || self.tag == 3 || self.tag == 4 || self.tag == 67)) return YES;
+    return [super acceptsFirstMouse:event];
+}
 - (void)drawRect:(NSRect)dirty {
     if (self.enabled && (self.hover.inside || self.highlighted))
         drawHover(NSMakePoint(NSMidX(self.bounds), NSMidY(self.bounds)), MIN(29, NSWidth(self.bounds)-2), self.highlighted);
@@ -118,6 +123,9 @@ static NSString *tabTitle(NSString *title, CGFloat available, NSFont *font) {
 @interface PlyLocationButton : NSButton
 @end
 @implementation PlyLocationButton
+- (void)resetCursorRects {
+    [self addCursorRect:self.bounds cursor:NSCursor.IBeamCursor];
+}
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
 @end
 
