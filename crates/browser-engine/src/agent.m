@@ -32,6 +32,7 @@ static void plyChatReveal(NSView *view, CGFloat dx, CGFloat dy) {
 @property CGFloat fontScale;
 @property(copy) NSDictionary *model;
 @property PlyAgentComposer *composer;
+@property NSScrollView *inputScroll;
 @property PlyAgentTimeline *timeline;
 @property PlyAgentApproval *approval;
 @property PlyAgentHistory *history;
@@ -64,6 +65,18 @@ static NSButton *agentButton(NSString *name,NSString *tip,id target, SEL action)
     _composer=[[PlyAgentComposer alloc] initWithFrame:NSZeroRect];
     _timeline=[[PlyAgentTimeline alloc] initWithFrame:NSZeroRect];
     _approval=[[PlyAgentApproval alloc] initWithFrame:NSZeroRect];
+    // Give the controls their natural height even in a short stacked pane.
+    // The transcript stays independent from this overflow region.
+    _inputScroll=[[NSScrollView alloc] initWithFrame:NSZeroRect];
+    _inputScroll.drawsBackground=NO;
+    _inputScroll.borderType=NSNoBorder;
+    _inputScroll.scrollerStyle=NSScrollerStyleOverlay;
+    _inputScroll.hasVerticalScroller=YES;
+    _inputScroll.hasHorizontalScroller=YES;
+    _inputScroll.autohidesScrollers=YES;
+    _inputScroll.documentView=[PlyComposerFlippedView new];
+    [_inputScroll.documentView addSubview:_approval];
+    [_inputScroll.documentView addSubview:_composer];
     _history=[PlyAgentHistory new];
     __weak PlyAgent *weak=self;
     void (^submit)(NSDictionary *)=^(NSDictionary *event){ [weak route:event]; };
@@ -87,7 +100,7 @@ static NSButton *agentButton(NSString *name,NSString *tip,id target, SEL action)
     _recover.bezelStyle=NSBezelStyleAccessoryBarAction;
     _dismiss=agentButton(@"xmark",@"Dismiss",self,@selector(dismiss:));
     _notice.hidden=_recover.hidden=_dismiss.hidden=YES;
-    for(NSView *v in @[_titleField,_status,_more,_timeline,_approval,_composer,_notice,_recover,_dismiss])
+    for(NSView *v in @[_titleField,_status,_more,_timeline,_inputScroll,_notice,_recover,_dismiss])
         [self addSubview:v];
     return self;
 }
@@ -128,21 +141,30 @@ static NSButton *agentButton(NSString *name,NSString *tip,id target, SEL action)
     _status.frame=NSMakeRect(MAX(0,right-96),14,92,16);
     _status.alignment=NSTextAlignmentRight;
     _titleField.frame=NSMakeRect(18,11,MAX(1,right-24-(_status.hidden?0:100)),22);
-    CGFloat pad=MAX(0,plyChatGutter(width)-1);
-    [_composer setFrameSize:NSMakeSize(MAX(1,width-2*pad),NSHeight(_composer.frame))];
-    [_approval setFrameSize:NSMakeSize(width,NSHeight(_approval.frame))];
+    CGFloat inputWidth=MAX(240,width);
+    CGFloat pad=plyChatGutter(inputWidth)-1;
+    CGFloat editorWidth=inputWidth-2*pad;
+    [_composer setFrameSize:NSMakeSize(editorWidth,NSHeight(_composer.frame))];
+    [_approval setFrameSize:NSMakeSize(inputWidth,NSHeight(_approval.frame))];
     CGFloat banner=_notice.hidden?0:34;
     CGFloat remaining=MAX(0,h-top-banner);
-    CGFloat composer=MIN(remaining,[_composer preferredHeight]);
-    CGFloat approval=MIN(MAX(0,remaining-composer),[_approval preferredHeight]);
-    if (approval<80 && [_approval preferredHeight]>0 && remaining>120) {
-        approval=MIN(remaining*0.55,[_approval preferredHeight]);
-        composer=MIN(composer,remaining-approval);
+    CGFloat composer=[_composer preferredHeight], approval=[_approval preferredHeight];
+    CGFloat natural=composer+approval;
+    CGFloat visible=natural<=remaining ? natural : remaining-MIN(64,floor(remaining*.25));
+    CGFloat y=h-visible;
+    NSSize oldSize=_inputScroll.documentView.frame.size;
+    BOOL resized=NSHeight(_inputScroll.frame)!=visible;
+    BOOL changedRequest=NSHeight(_approval.frame)!=approval;
+    _inputScroll.frame=NSMakeRect(margin,y,width,visible);
+    _inputScroll.documentView.frame=NSMakeRect(0,0,inputWidth,natural);
+    _approval.frame=NSMakeRect(0,0,inputWidth,approval);
+    _composer.frame=NSMakeRect(pad,approval,editorWidth,composer);
+    if (natural>visible && (resized || changedRequest || oldSize.height!=natural)) {
+        NSPoint origin=_inputScroll.contentView.bounds.origin;
+        origin.y=approval ? 0 : natural-visible;
+        [_inputScroll.contentView scrollToPoint:origin];
+        [_inputScroll reflectScrolledClipView:_inputScroll.contentView];
     }
-    CGFloat y=h-composer;
-    _composer.frame=NSMakeRect(margin+pad,y,MAX(1,width-2*pad),composer);
-    y-=approval;
-    _approval.frame=NSMakeRect(margin,y,width,approval);
     y-=banner;
     if (banner) {
         CGFloat bw=_recover.hidden?0:MIN(width/2,MAX(64,_recover.fittingSize.width+8));
@@ -151,7 +173,7 @@ static NSButton *agentButton(NSString *name,NSString *tip,id target, SEL action)
         _recover.frame=NSMakeRect(end-bw,y+4,bw,26);
         _notice.frame=NSMakeRect(margin+14,y+8,MAX(1,end-bw-margin-20),18);
     }
-    CGFloat overlap=(banner || approval) ? 0 : MIN(36,MAX(0,composer-20));
+    CGFloat overlap=(banner || approval || visible<natural) ? 0 : MIN(36,MAX(0,composer-20));
     _timeline.bottomOverlap=overlap;
     _timeline.frame=NSMakeRect(0,top,w,MAX(0,y-top)+overlap);
 }
@@ -399,6 +421,21 @@ static BOOL plyCheckComposerLayouts(NSDictionary *model) {
             }
         }
     }
+    // A short split must keep approval and draft buttons in the scrollable
+    // document, including the expanded editor when the user types a newline.
+    PlyAgent *pane=[[PlyAgent alloc] initWithFrame:NSMakeRect(0,0,320,208)];
+    sample[@"draft"]=@"One\nTwo\nThree";
+    sample[@"requests"]=@[@{@"id":@"approval",@"method":@"item/commandExecution/requestApproval",
+                            @"params":@{@"command":@"echo test"}}];
+    [pane apply:sample];
+    [pane layoutSubtreeIfNeeded];
+    NSView *document=pane.inputScroll.documentView;
+    if (NSHeight(document.bounds)<=NSHeight(pane.inputScroll.bounds) ||
+        NSHeight(pane.approval.frame)!=pane.approval.preferredHeight ||
+        !NSContainsRect(document.bounds,pane.composer.frame) ||
+        NSIntersectsRect(pane.composer.frame,pane.approval.frame)) return NO;
+    [document scrollRectToVisible:NSMakeRect(0,NSMaxY(pane.composer.frame)-1,1,1)];
+    if (NSMaxY(pane.inputScroll.contentView.bounds)<NSMaxY(pane.composer.frame)-1) return NO;
     [view setFrameSize:NSMakeSize(380,280)];
     [view replaceEditor:@"Hi" attachments:@[]];
     if (![view compactComposer]) return NO;

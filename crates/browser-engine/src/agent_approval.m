@@ -75,7 +75,7 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
         path.lineWidth = 1;
         [path stroke];
     }
-    NSFont *font = self.font ?: [NSFont systemFontOfSize:16 weight:NSFontWeightMedium];
+    NSFont *font = self.font ?: [NSFont systemFontOfSize:14 weight:NSFontWeightMedium];
     NSDictionary *attributes = @{ NSFontAttributeName:font, NSForegroundColorAttributeName:ink };
     NSSize size = [self.title sizeWithAttributes:attributes];
     [self.title drawAtPoint:NSMakePoint(NSMidX(rect) - size.width / 2, NSMidY(rect) - size.height / 2)
@@ -188,7 +188,7 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
         _fields = [NSMutableDictionary dictionary];
         _requests = @[];
         _title = [NSTextField labelWithString:@""];
-        _title.font = [NSFont systemFontOfSize:16 weight:NSFontWeightMedium];
+        _title.font = [NSFont systemFontOfSize:14 weight:NSFontWeightMedium];
         _title.textColor = NSColor.secondaryLabelColor;
         [self addSubview:_title];
         _icon = [NSImageView new];
@@ -343,8 +343,8 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
 - (void)addText:(NSString *)text code:(BOOL)code muted:(BOOL)muted {
     if (!text.length) return;
     NSTextField *label = [NSTextField wrappingLabelWithString:text];
-    label.font = code ? [NSFont monospacedSystemFontOfSize:13 weight:NSFontWeightRegular]
-                      : [NSFont systemFontOfSize:muted ? 14 : 17];
+    label.font = code ? [NSFont monospacedSystemFontOfSize:plyChatCodeFont weight:NSFontWeightRegular]
+                      : [NSFont systemFontOfSize:muted ? 13 : plyChatFont];
     label.textColor = muted ? NSColor.secondaryLabelColor : NSColor.labelColor;
     label.selectable = YES;
     label.lineBreakMode = NSLineBreakByWordWrapping;
@@ -358,7 +358,7 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
 }
 - (void)addEntry:(NSString *)name secret:(BOOL)secret placeholder:(NSString *)placeholder {
     NSTextField *field = secret ? [NSSecureTextField new] : [NSTextField new];
-    field.font = [NSFont systemFontOfSize:_inlineReply ? 17 : 14];
+    field.font = [NSFont systemFontOfSize:plyChatFont];
     field.placeholderString = placeholder ?: @"Enter answer";
     field.stringValue = plyApprovalString([self draft][name]) ?: @"";
     field.delegate = self;
@@ -560,7 +560,7 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
             ((PlyApprovalAction *)_deny).pill = YES;
             ((PlyApprovalAction *)_allow).pill = YES;
             ((PlyApprovalAction *)_allow).primary = YES;
-            _deny.font = _allow.font = [NSFont systemFontOfSize:16 weight:NSFontWeightMedium];
+            _deny.font = _allow.font = [NSFont systemFontOfSize:14 weight:NSFontWeightMedium];
             for (NSButton *button in @[_deny, _allow]) {
                 [button removeFromSuperview];
                 [_replySurface addSubview:button];
@@ -863,32 +863,32 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
 }
 - (CGFloat)preferredHeight {
     if (!_request) return 0;
-    CGFloat width = MAX(40, self.bounds.size.width - 40);
+    CGFloat width = plyChatColumn(self.bounds.size.width);
     CGFloat contentWidth = MAX(1, width - 44);
     CGFloat body = MIN(200, [self measureBody:MAX(1, contentWidth - 14) place:NO]);
     CGFloat actions = _inlineReply ? (width < 360 ? 88 : 54) : [self placeButtonsAt:0 width:contentWidth place:NO];
-    return 70 + body + 10 + actions + 13;
+    return 50 + body + 10 + actions + 13;
 }
 - (void)layoutContents {
     if (!_request) return;
-    CGFloat width = MAX(40, self.bounds.size.width - 40);
-    CGFloat left = 20;
+    CGFloat width = plyChatColumn(self.bounds.size.width);
+    CGFloat left = plyChatGutter(self.bounds.size.width);
     CGFloat contentWidth = MAX(1, width - 44);
     CGFloat pageWidth = _pages.hidden ? 0 : 64;
     CGFloat closeWidth = _close.hidden ? 0 : 30;
     _title.lineBreakMode = NSLineBreakByTruncatingTail;
-    _icon.frame = NSMakeRect(left + 22, 23, 18, 18);
-    _title.frame = NSMakeRect(left + 51, 19, MAX(1, width - pageWidth - closeWidth - 73), 26);
-    if (!_pages.hidden) _pages.frame = NSMakeRect(left + width - 22 - closeWidth - 60, 19, 60, 26);
-    if (!_close.hidden) _close.frame = NSMakeRect(left + width - 47, 18, 28, 28);
+    _icon.frame = NSMakeRect(left + 22, 18, 18, 18);
+    _title.frame = NSMakeRect(left + 47, 14, MAX(1, width - pageWidth - closeWidth - 73), 26);
+    if (!_pages.hidden) _pages.frame = NSMakeRect(left + width - 22 - closeWidth - 60, 14, 60, 26);
+    if (!_close.hidden) _close.frame = NSMakeRect(left + width - 47, 13, 28, 28);
     CGFloat body = [self measureBody:MAX(1, contentWidth - 14) place:YES];
     _bodyHeight = MIN(200, body);
-    _scroll.frame = NSMakeRect(left + 22, 70, contentWidth, _bodyHeight);
+    _scroll.frame = NSMakeRect(left + 22, 50, contentWidth, _bodyHeight);
     _document.frame = NSMakeRect(0, 0, MAX(1, contentWidth - 14), MAX(body, _bodyHeight));
     if (_inlineReply) {
         CGFloat replyWidth = MAX(1, width - 20);
         BOOL stacked = width < 360;
-        _replySurface.frame = NSMakeRect(left + 10, 70 + _bodyHeight + 10, replyWidth, stacked ? 88 : 54);
+        _replySurface.frame = NSMakeRect(left + 10, 50 + _bodyHeight + 10, replyWidth, stacked ? 88 : 54);
         _pencil.frame = NSMakeRect(16, stacked ? 12 : 18, 17, 17);
         _allow.frame = NSMakeRect(MAX(0, replyWidth - 74), stacked ? 46 : 8, 64, 38);
         _deny.frame = NSMakeRect(MAX(0, replyWidth - 136), stacked ? 46 : 8, 56, 38);
@@ -896,7 +896,7 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
         CGFloat replyInset = stacked ? 58 : (_dictate.hidden ? 205 : 240);
         _replyField.frame = NSMakeRect(46, stacked ? 4 : 10, MAX(1, replyWidth - replyInset), 34);
     } else {
-        [self placeButtonsAt:70 + _bodyHeight + 10 width:contentWidth place:YES];
+        [self placeButtonsAt:50 + _bodyHeight + 10 width:contentWidth place:YES];
         for (NSButton *button in @[_allow, _secondary, _deny]) {
             if (!button.hidden) {
                 NSRect frame = button.frame;
@@ -927,9 +927,9 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
 - (void)drawRect:(NSRect)dirtyRect {
     [super drawRect:dirtyRect];
     if (!_request) return;
-    NSRect rect = NSInsetRect(self.bounds, 20.5, 3.5);
+    NSRect rect = NSInsetRect(self.bounds, plyChatGutter(NSWidth(self.bounds))+.5, 3.5);
     if (rect.size.width <= 0 || rect.size.height <= 0) return;
-    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:24 yRadius:24];
+    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:22 yRadius:22];
     [NSColor.textBackgroundColor setFill];
     [path fill];
     [[NSColor.labelColor colorWithAlphaComponent:0.10] setStroke];
