@@ -10,6 +10,7 @@ mod chromium_tabs;
 mod downloads;
 mod extension_actions;
 mod extensions;
+mod external;
 pub use extensions::ExtensionPage;
 mod navigation;
 mod topics;
@@ -27,7 +28,7 @@ use std::{
 pub use topics::organize_tabs;
 
 unsafe extern "C" {
-    fn ply_bootstrap();
+    fn ply_bootstrap(regular: bool);
     fn ply_begin_pump() -> bool;
     fn ply_end_pump();
     fn ply_insert(bytes: *const u8, length: usize);
@@ -244,7 +245,14 @@ impl Engine {
         assert!(loader.load());
         api_hash(sys::CEF_API_VERSION_LAST, 0);
         // SAFETY: called once on the main thread before Rune creates NSApplication.
-        unsafe { ply_bootstrap() };
+        unsafe {
+            ply_bootstrap(
+                live && !private_window()
+                    && !std::env::args_os()
+                        .nth(1)
+                        .is_some_and(|s| s == "--open-group"),
+            )
+        };
         let args = Args::new();
         let main = Some(args.as_main_args());
         assert_eq!(execute_process(main, None, std::ptr::null_mut()), -1);

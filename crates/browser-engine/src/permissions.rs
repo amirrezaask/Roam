@@ -1,4 +1,4 @@
-//! Permission prompts are one-shot and run on the CEF/AppKit UI thread.
+//! Use Chromium’s picker and site settings only in persistent Chrome panes.
 use super::*;
 use std::cell::RefCell;
 
@@ -232,8 +232,32 @@ fn take(id: u64) -> Option<Pending> {
     })
 }
 
+fn desktop_capture(bits: u32) -> bool {
+    let video = MediaAccessPermissionTypes::DESKTOP_VIDEO_CAPTURE.get_raw();
+    let audio = MediaAccessPermissionTypes::DESKTOP_AUDIO_CAPTURE.get_raw();
+    bits == video || bits == (video | audio)
+}
+
+fn site_prompt(bits: u32) -> bool {
+    bits == PermissionRequestTypes::GEOLOCATION.get_raw()
+        || bits == PermissionRequestTypes::NOTIFICATIONS.get_raw()
+}
+
+fn eligible(browser: Option<&Browser>, origin: Option<&CefString>) -> bool {
+    let Some(browser) = browser.filter(|b| visible(b)) else {
+        return false;
+    };
+    let Some(origin) = origin.and_then(|s| secure_origin(&s.to_string(), true)) else {
+        return false;
+    };
+    browser.main_frame().is_some_and(|frame| {
+        frame.is_valid() != 0
+            && secure_origin(&CefString::from(&frame.url()).to_string(), false) == Some(origin)
+    })
+}
+
 wrap_permission_handler! {
-    struct Permissions { shared: Arc<Shared> }
+    struct Permissions { shared: Arc<Shared>, persistent_tab: bool }
     impl PermissionHandler {
         fn on_request_media_access_permission(
             &self,
@@ -243,6 +267,13 @@ wrap_permission_handler! {
             requested: u32,
             callback: Option<&mut MediaAccessCallback>,
         ) -> i32 {
+            // Returning 0 leaves source selection and Stop Sharing to Chromium.
+            // Never approve desktop bits via MediaAccessCallback::cont.
+            if self.persistent_tab && desktop_capture(requested)
+                && frame.as_ref().is_some_and(|f| f.is_valid() != 0 && f.is_main() != 0)
+                && eligible(browser.as_deref(), origin) {
+                return 0;
+            }
             if let Some(callback) = callback {
                 // A missing requesting frame must never be treated as the main frame.
                 if frame.is_none() {
@@ -255,12 +286,15 @@ wrap_permission_handler! {
         }
         fn on_show_permission_prompt(
             &self,
-            _browser: Option<&mut Browser>,
+            browser: Option<&mut Browser>,
             _prompt_id: u64,
-            _origin: Option<&CefString>,
-            _requested: u32,
+            origin: Option<&CefString>,
+            requested: u32,
             callback: Option<&mut PermissionPromptCallback>,
         ) -> i32 {
+            if self.persistent_tab && site_prompt(requested) && eligible(browser.as_deref(), origin) {
+                return 0;
+            }
             if let Some(callback) = callback {
                 callback.cont(PermissionRequestResult::DENY);
             }
@@ -269,8 +303,8 @@ wrap_permission_handler! {
     }
 }
 
-pub(super) fn handler(shared: Arc<Shared>) -> PermissionHandler {
-    Permissions::new(shared)
+pub(super) fn handler(shared: Arc<Shared>, persistent_tab: bool) -> PermissionHandler {
+    Permissions::new(shared, persistent_tab)
 }
 
 // Called before a main-frame navigation, including reloads of the same URL.
@@ -356,6 +390,24 @@ mod tests {
             secure_origin("https://example.com/", true),
             secure_origin("https://example.com.evil/", true)
         );
+    }
+
+    #[test]
+    fn native_prompts_exclude_mixed_and_unknown_requests() {
+        let video = MediaAccessPermissionTypes::DESKTOP_VIDEO_CAPTURE.get_raw();
+        let audio = MediaAccessPermissionTypes::DESKTOP_AUDIO_CAPTURE.get_raw();
+        assert!(desktop_capture(video));
+        assert!(desktop_capture(video | audio));
+        assert!(!desktop_capture(audio));
+        assert!(!desktop_capture(
+            video | MediaAccessPermissionTypes::DEVICE_AUDIO_CAPTURE.get_raw()
+        ));
+        let geo = PermissionRequestTypes::GEOLOCATION.get_raw();
+        let notify = PermissionRequestTypes::NOTIFICATIONS.get_raw();
+        assert!(site_prompt(geo) && site_prompt(notify));
+        for bits in [0, geo | notify, u32::MAX] {
+            assert!(!site_prompt(bits) && !desktop_capture(bits));
+        }
     }
 
     #[test]

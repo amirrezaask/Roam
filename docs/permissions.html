@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ply website permissions</title>
+<style>
+:root {color-scheme:light dark;font:16px/1.5 system-ui}
+body {max-width:38rem;margin:10vh auto;padding:0 1.5rem}
+section {padding:1.2rem 0;border-top:1px solid GrayText}
+button {font:inherit;padding:.35rem .8rem;border-radius:.6rem;cursor:pointer}
+output {display:block;margin-top:.7rem;font-size:.9rem}
+</style>
+<h1>Website permissions</h1>
+<p>Use a test window for sharing. This page sends no results, records no video and never displays coordinates.</p>
+<section><button id="share">Choose a screen or window</button>
+<button id="stop" disabled>Stop sharing</button><output id="capture" aria-live="polite">Idle</output></section>
+<section><button id="notify">Send a test notification</button><output id="notice" aria-live="polite"></output></section>
+<section><button id="locate">Check location access</button><output id="geo" aria-live="polite"></output></section>
+<p>Use Ply → Website Permissions to reset a decision, then reload this page and try again.</p>
+<script>
+const byId = id => document.getElementById(id);
+let stream;
+function finish() {
+  stream?.getTracks().forEach(track => track.stop());
+  stream = null;
+  byId('capture').value = 'Sharing stopped';
+  byId('share').disabled = false;
+  byId('stop').disabled = true;
+}
+byId('stop').onclick = finish;
+window.addEventListener('pagehide', finish);
+byId('share').onclick = async () => {
+  byId('share').disabled = true;
+  try {
+    stream = await navigator.mediaDevices.getDisplayMedia({video:true});
+    stream.getVideoTracks()[0].onended = finish;
+    byId('capture').value = 'Sharing now. Try the system Stop Sharing control.';
+    byId('stop').disabled = false;
+  } catch (e) {
+    byId('capture').value = e.name;
+    byId('share').disabled = false;
+  }
+};
+byId('notify').onclick = async () => {
+  try {
+    const permission = await Notification.requestPermission();
+    byId('notice').value = permission;
+    if (permission !== 'granted') return;
+    const n = new Notification('Ply permission test');
+    n.onshow = () => byId('notice').value = 'Notification shown';
+    n.onerror = () => byId('notice').value = 'Delivery failed';
+  } catch (e) { byId('notice').value = e.name; }
+};
+byId('locate').onclick = () => {
+  byId('geo').value = 'Waiting for location…';
+  navigator.geolocation.getCurrentPosition(
+    () => byId('geo').value = 'Location received',
+    e => byId('geo').value = ['','Denied','Unavailable','Timed out'][e.code],
+    {timeout:15000});
+};
+</script></html>

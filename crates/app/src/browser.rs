@@ -151,6 +151,12 @@ fn poll(s: &mut Window, _: f64, tx: &mut Tx) -> bool {
     s.engine.pump();
     let mut dirty = s.preferences();
     dirty |= s.update_pages(tx);
+    if s.initial.is_none()
+        && let Some(url) = s.engine.external_link()
+    {
+        s.create_tab(&url, None, String::new(), tx);
+        dirty = true;
+    }
     dirty |= s.update_agents(tx);
     if s.last_tick.elapsed() >= Duration::from_millis(300) {
         s.lifecycle(std::time::Instant::now());

@@ -237,7 +237,10 @@ impl Window {
             }
             self.nav = self.ws.panes[&id].navigation().cloned().unwrap_or_default();
             self.sync_native_layout(false);
-            let first = self.initial.take().unwrap();
+            let mut first = self.initial.take().unwrap();
+            if first.is_empty() && !self.ws.prefs.startup.restore {
+                first = self.engine.external_link().unwrap_or_default();
+            }
             self.restore_pins(self.ws.prefs.startup.restore, tx);
             self.incoming(tx);
             if first.is_empty()
@@ -544,12 +547,13 @@ impl Window {
     }
     pub(super) fn input(&mut self, event: Input, tx: &mut Tx) -> bool {
         let Input { mut code, x, y } = event;
-        if (145..=147).contains(&code) {
+        if (145..=148).contains(&code) {
             use browser_engine::ExtensionPage;
             self.engine.open_extensions(match code {
                 145 => ExtensionPage::Manager,
                 146 => ExtensionPage::Store,
-                _ => ExtensionPage::Bitwarden,
+                147 => ExtensionPage::Bitwarden,
+                _ => ExtensionPage::SiteSettings,
             });
             return false;
         }

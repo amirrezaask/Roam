@@ -5,12 +5,14 @@ use std::{cell::RefCell, path::Path, rc::Rc};
 
 pub enum ExtensionPage {
     Manager,
+    SiteSettings,
     Store,
     Bitwarden,
 }
 impl ExtensionPage {
     pub(super) fn url(self) -> &'static str {
         match self {
+            Self::SiteSettings => "chrome://settings/content",
             Self::Manager => "chrome://extensions/",
             Self::Store => "https://chromewebstore.google.com/category/extensions",
             Self::Bitwarden => {

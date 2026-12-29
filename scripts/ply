@@ -43,6 +43,10 @@ bundle() {
 PLIST
 }
 bundle "$bin" Ply ply '' false
+info="$bin/Ply.app/Contents/Info.plist"
+plutil -insert CFBundleURLTypes -json '[{"CFBundleURLName":"Web links","CFBundleTypeRole":"Viewer","CFBundleURLSchemes":["http","https"]}]' "$info"
+plutil -insert NSLocationUsageDescription -string 'Share your location with websites you allow.' "$info"
+plutil -insert NSLocationWhenInUseUsageDescription -string 'Share your location with websites you allow.' "$info"
 resources="$bin/Ply.app/Contents/Resources/ghostty"
 mkdir -p "$resources"
 cp -R "$CARGO_TARGET_DIR/ghostty/src/src/shell-integration" "$resources/"

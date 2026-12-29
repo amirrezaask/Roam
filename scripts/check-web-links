@@ -1,0 +1,85 @@
+#!/usr/bin/env python3
+"""Deliver a real Get URL Apple event to an isolated Ply without changing browser defaults."""
+import os
+import plistlib
+import signal
+import subprocess
+import tempfile
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+
+class Site(BaseHTTPRequestHandler):
+    def do_GET(self):
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        if self.path == "/first":
+            self.wfile.write(b"""<script>
+            new BroadcastChannel('check').onmessage = async () => {
+                await fetch('/still-open'); document.title = 'Ply local fixture';
+            };
+            fetch('/ready')</script>""")
+        if self.path == "/second?q=1":
+            self.wfile.write(b"""<script>
+            new BroadcastChannel('check').postMessage('ping')</script>""")
+        if self.path == "/ready":
+            ready.set()
+        if self.path == "/still-open":
+            passed.set()
+
+
+os.chdir(Path(__file__).resolve().parents[1])
+subprocess.run(["scripts/ply", "--build-only"], check=True)
+app = Path(os.environ.get("CARGO_TARGET_DIR", "target")) / "debug/Ply.app/Contents"
+info = plistlib.loads((app / "Info.plist").read_bytes())
+assert info["CFBundleURLTypes"][0]["CFBundleURLSchemes"] == ["http", "https"]
+ready, passed = threading.Event(), threading.Event()
+with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0), Site) as server:
+    sender = Path(temp) / "send"
+    subprocess.run(["clang", "-framework", "AppKit", "-x", "objective-c", "-", "-o", sender],
+                   check=True, input=b"""
+#import <AppKit/AppKit.h>
+int main(int argc, char **argv) {
+    @autoreleasepool {
+        NSAppleEventDescriptor *event = [NSAppleEventDescriptor
+            appleEventWithEventClass:kInternetEventClass eventID:kAEGetURL
+            targetDescriptor:[NSAppleEventDescriptor descriptorWithProcessIdentifier:atoi(argv[1])]
+            returnID:kAutoGenerateReturnID transactionID:kAnyTransactionID];
+        [event setParamDescriptor:[NSAppleEventDescriptor descriptorWithString:
+            [NSString stringWithUTF8String:argv[2]]] forKeyword:keyDirectObject];
+        NSError *error = nil;
+        [event sendEventWithOptions:NSAppleEventSendNoReply timeout:2 error:&error];
+        if (error) NSLog(@"%@",error);
+        return error != nil;
+    }
+}
+""")
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    url = f"http://127.0.0.1:{server.server_port}"
+    proc = subprocess.Popen([app / "MacOS/Ply", url + "/first"], start_new_session=True,
+                            env=dict(os.environ, TMPDIR=temp, PLY_DATA_DIR=temp, PLY_CONFIG_DIR=temp,
+                                     PLY_CHECK_M5_URL=url + '/second?q=1'))
+    def wait(event):
+        deadline = time.monotonic() + 10
+        while not event.wait(0.2):
+            assert proc.poll() is None and time.monotonic() < deadline, "Link check timed out"
+            rows = subprocess.check_output(["ps", "-axo", "pgid=,rss="], text=True)
+            assert sum(int(k) for g, k in map(str.split, rows.splitlines()) if int(g) == proc.pid) < 6*1024**2
+    try:
+        wait(ready)
+        subprocess.run([sender, str(proc.pid), url + "/second?q=1"], check=True, timeout=4)
+        wait(passed)
+        assert proc.wait(timeout=8) == 0
+    finally:
+        if proc.poll() is None:
+            os.killpg(proc.pid, signal.SIGTERM)
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                os.killpg(proc.pid, signal.SIGKILL)
+                proc.wait()
+        server.shutdown()
+print("Verified HTTP(S) registration and external link delivery with the original page still alive")

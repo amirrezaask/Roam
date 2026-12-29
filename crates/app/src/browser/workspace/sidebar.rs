@@ -637,7 +637,13 @@ impl Window {
         }
         true
     }
-    pub(super) fn create_tab(&mut self, url: &str, group: Option<Id>, name: String, tx: &mut Tx) {
+    pub(in crate::browser) fn create_tab(
+        &mut self,
+        url: &str,
+        group: Option<Id>,
+        name: String,
+        tx: &mut Tx,
+    ) {
         let pane = self
             .create_pane(Pane::browser(Navigation::default()))
             .expect("browser creation");

@@ -14,9 +14,11 @@ bool ply_permission_visible(void *handle) {
         return false;
     NSView *view = (__bridge NSView *)handle;
     NSWindow *window = root().window;
-    BOOL key = window.isKeyWindow ||
+    NSWindow *child = view.window;
+    BOOL docked = child && child.parentWindow == window && child.isVisible;
+    BOOL key = window.isKeyWindow || (docked && child.isKeyWindow) ||
                (permissionAlert.window.isKeyWindow && permissionAlert.window.sheetParent == window);
-    return window && window.isVisible && key && view.window == window &&
+    return window && window.isVisible && key && (child == window || docked) &&
            !view.isHiddenOrHasHiddenAncestor && !NSIsEmptyRect(view.visibleRect);
 }
 

@@ -88,7 +88,7 @@ unsafe extern "C" {
     fn ply_label(handle: *mut c_void, bytes: *const u8, n: usize, png: *const u8, len: usize);
     fn ply_float(handle: *mut c_void, floating: bool);
     fn ply_remove(handle: *mut c_void);
-    fn ply_monitor();
+    fn ply_monitor(persistent: bool);
     fn ply_new_terminal(id: i32, parent: *mut c_void) -> *mut c_void;
     fn ply_terminal_busy(handle: *mut c_void) -> bool;
     fn ply_terminal_value(handle: *mut c_void, code: i32) -> *const std::ffi::c_char;
@@ -440,13 +440,13 @@ wrap_find_handler! {
 }
 
 wrap_client! {
-    struct WebClient { pane:i32,
+    struct WebClient { pane:i32, persistent_tab: bool,
         shared: Arc<Shared>,
     }
     impl Client {
         fn context_menu_handler(&self)->Option<ContextMenuHandler>{Some(PaneMenu::new(self.pane,true))}
         fn find_handler(&self) -> Option<FindHandler> { Some(PageMatches::new(self.pane)) }
-        fn permission_handler(&self)->Option<PermissionHandler>{Some(permissions::handler(self.shared.clone()))}
+        fn permission_handler(&self)->Option<PermissionHandler>{Some(permissions::handler(self.shared.clone(), self.persistent_tab))}
         fn download_handler(&self) -> Option<DownloadHandler> {
             Some(downloads::Downloads::new())
         }
@@ -617,7 +617,11 @@ impl Engine {
 
     pub fn open_web_page(&mut self, id: usize) {
         let shared = Arc::new(Shared::default());
-        let mut client = WebClient::new(id as i32, shared.clone());
+        let mut client = WebClient::new(
+            id as i32,
+            self.tab_backed && !self.runtime.profile.temporary(),
+            shared.clone(),
+        );
         // Only normal windows with persistent storage may use the disk-backed global context.
         let context = self.context.get_or_insert_with(|| {
             if !self.extension_profile {
@@ -659,7 +663,7 @@ impl Engine {
             return;
         }
         // SAFETY: install once on the main thread after the Rune window exists.
-        unsafe { ply_monitor() };
+        unsafe { ply_monitor(!self.runtime.profile.temporary()) };
     }
 
     fn page(&self, id: usize) -> Option<&Page> {

@@ -20,8 +20,33 @@ static void appendPaneActions(NSMenu *menu, int pane);
 @property(nonatomic, getter=isHandlingSendEvent) BOOL handlingSendEvent;
 @end
 
+static NSMutableArray<NSData *> *externalLinks;
+
+size_t ply_next_url(unsigned char *bytes, size_t capacity) {
+    NSData *data = externalLinks.firstObject;
+    if (!data) return 0;
+    [externalLinks removeObjectAtIndex:0];
+    if (data.length > capacity) return 0;
+    [data getBytes:bytes length:data.length];
+    return data.length;
+}
+
 static BOOL pumping;
 @implementation PlyApplication
+- (void)openWebLink:(NSAppleEventDescriptor *)event reply:(NSAppleEventDescriptor *)reply {
+    NSString *url = [event paramDescriptorForKeyword:keyDirectObject].stringValue;
+    if (!url.length || url.length > 8192 || externalLinks.count >= 64) return;
+    NSData *data = [url dataUsingEncoding:NSUTF8StringEncoding];
+    if (!data.length || data.length > 8192) return;
+    [externalLinks addObject:data];
+    NSWindow *window = root().window;
+    if (window.miniaturized) [window deminiaturize:nil];
+    [window makeKeyAndOrderFront:nil];
+}
+- (void)browserDefaults:(id)sender {
+    [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:
+        @"x-apple.systempreferences:com.apple.Desktop-Settings.extension"]];
+}
 - (void)showPaneMenu:(PlySplitMenu *)menu {
     if (getenv("PLY_CHECK_M9") && getenv("PLY_CHECK_URL"))
         [menu performSelector:@selector(cancelTracking) withObject:nil afterDelay:0.06
@@ -72,7 +97,14 @@ bool ply_begin_pump(void) {
     pumping = YES;
     return true;
 }
-void ply_bootstrap(void) { [PlyApplication sharedApplication]; }
+void ply_bootstrap(bool regular) {
+    [PlyApplication sharedApplication];
+    if (!regular) return;
+    externalLinks = [NSMutableArray array];
+    [NSAppleEventManager.sharedAppleEventManager setEventHandler:NSApp
+        andSelector:@selector(openWebLink:reply:) forEventClass:kInternetEventClass
+        andEventID:kAEGetURL];
+}
 
 static NSView *root(void) {
     for (NSWindow *window in NSApp.windows) {
@@ -1289,7 +1321,7 @@ bool ply_check_agent_keys(int pane) {
     return ok;
 }
 
-void ply_monitor(void) {
+void ply_monitor(bool persistent) {
     if (commands) return;
     NSMenu *menu = NSApp.mainMenu.itemArray.firstObject.submenu;
     if (menu) {
@@ -1299,6 +1331,17 @@ void ply_monitor(void) {
                                              atIndex:MIN(2, menu.numberOfItems)];
         item.tag = 56;
         item.target = NSApp;
+        if (persistent) {
+            NSMenuItem *sites = [menu insertItemWithTitle:@"Website Permissions…"
+                action:@selector(sidebarAction:) keyEquivalent:@"" atIndex:[menu indexOfItem:item]+1];
+            sites.tag = 148;
+            sites.target = NSApp;
+        }
+        if (externalLinks) {
+            NSMenuItem *defaults = [menu insertItemWithTitle:@"Default Browser Settings…"
+                action:@selector(browserDefaults:) keyEquivalent:@"" atIndex:[menu indexOfItem:item]+1];
+            defaults.target = NSApp;
+        }
     }
 
     commands = [NSMutableArray array];
