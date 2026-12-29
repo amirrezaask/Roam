@@ -11,7 +11,9 @@ static NSView *root(void) {return nil;}
 static NSColor *tileColor(void) {return nil;}
 @interface PlyTile : NSView
 @property CALayer *target;
+@property BOOL blank;
 @end
+static NSColor *tileBorder(PlyTile *tile) {return nil;}
 #include "settings.m"
 int main(int argc, char **argv) {
     @autoreleasepool {
