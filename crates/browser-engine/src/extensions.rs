@@ -117,20 +117,42 @@ impl Engine {
 }
 
 impl Windows {
+    pub(super) fn popup(
+        &self,
+        parent_view: *mut std::ffi::c_void,
+        bounds: Rect,
+        url: &str,
+    ) -> Option<Browser> {
+        self.create(
+            &WindowInfo {
+                parent_view,
+                bounds,
+                runtime_style: RuntimeStyle::ALLOY,
+                ..Default::default()
+            },
+            url,
+        )
+    }
     pub(super) fn open(&self, url: &str) -> bool {
-        let mut client = WindowClient::new(self.clone());
-        browser_host_create_browser_sync(
-            Some(&WindowInfo {
+        self.create(
+            &WindowInfo {
                 runtime_style: RuntimeStyle::CHROME,
                 ..Default::default()
-            }),
+            },
+            url,
+        )
+        .is_some()
+    }
+    fn create(&self, info: &WindowInfo, url: &str) -> Option<Browser> {
+        let mut client = WindowClient::new(self.clone());
+        browser_host_create_browser_sync(
+            Some(info),
             Some(&mut client),
             Some(&CefString::from(url)),
             Some(&BrowserSettings::default()),
             None,
             None,
         )
-        .is_some()
     }
 }
 

@@ -173,7 +173,9 @@ fn poll(s: &mut Probe, _: f64, tx: &mut Tx) -> bool {
                         tx.quit();
                     }
                 }
-                9..=11 => {}
+                9 => s.engine.probe_toolbar(false),
+                10 => {}
+                11 => s.engine.probe_toolbar(true),
                 _ => tx.quit(),
             }
             s.step += 1;

@@ -7,6 +7,7 @@ mod profile;
 mod protection;
 pub use profile::{data_dir, private_window};
 mod downloads;
+mod extension_actions;
 mod extensions;
 pub use extensions::ExtensionPage;
 mod navigation;
@@ -207,6 +208,7 @@ pub struct Engine {
     live: bool,
     surfaces: std::collections::BTreeMap<usize, std::ptr::NonNull<std::ffi::c_void>>,
     context: Option<RequestContext>,
+    extension_toolbar: extension_actions::Toolbar,
     extension_windows: extensions::Windows,
     pages: Vec<Page>,
     retiring: Vec<Arc<Shared>>,
@@ -269,6 +271,7 @@ impl Engine {
             surfaces: Default::default(),
             agents: Default::default(),
             context: None,
+            extension_toolbar: Default::default(),
             extension_windows: Default::default(),
             pages: Vec::new(),
             retiring: Vec::new(),
@@ -296,6 +299,10 @@ impl Engine {
             permissions::pump();
             self.privacy_tick();
         }
+        if self.extension_toolbar.watching() {
+            self.extension_toolbar
+                .pump(&self.runtime.profile.path, &self.extension_windows);
+        }
         self.retiring.retain(|p| !p.closed.load(Ordering::Acquire));
         // A live window can have only native panes after the initial browser closes.
         if self.context.is_some() || !self.pages.is_empty() {
@@ -311,6 +318,9 @@ impl Engine {
         eprintln!("probe window {number} scale {}", scale());
         if self.live {
             self.open_web_page(0);
+            if !self.runtime.profile.temporary() {
+                self.extension_toolbar.watch(self.context.as_ref().unwrap());
+            }
             self.offer_bitwarden();
             return;
         }
@@ -361,16 +371,21 @@ impl Engine {
             });
         }
     }
-    pub fn probe_extension(&self, id: &str) {
+    pub fn probe_extension(&mut self, id: &str) {
         if !self.live
             && let Ok(port) = std::env::var("PLY_EXTENSION_FIXTURE")
             && let Ok(port) = port.parse::<u16>()
             && let Some(frame) = self.pages.get(1).and_then(|p| p.browser.main_frame())
         {
-            assert!(self.extension_windows.open(ExtensionPage::Manager.url()));
+            self.extension_toolbar
+                .watch(&request_context_get_global_context().unwrap());
             frame.load_url(Some(&CefString::from(
                 format!("http://127.0.0.1:{port}/").as_str(),
             )));
+            self.toolbar(
+                r#"{"browser":true,"width":1080,"address":"127.0.0.1","tabs":[],"rail":[]}"#,
+            );
+            return;
         }
         if id.len() == 32
             && id.bytes().all(|c| (b'a'..=b'p').contains(&c))
@@ -378,6 +393,15 @@ impl Engine {
         {
             let url = format!("chrome-extension://{id}/popup/index.html");
             frame.load_url(Some(&CefString::from(url.as_str())));
+        }
+    }
+    pub fn probe_toolbar(&self, close: bool) {
+        if self.live || !self.extension_toolbar.watching() {
+            return;
+        }
+        self.extension_toolbar.probe(close);
+        if close {
+            assert!(self.extension_windows.open(ExtensionPage::Manager.url()));
         }
     }
     pub fn title(&self, i: usize) -> String {
@@ -480,6 +504,7 @@ impl Engine {
             return;
         }
         self.stopped = true;
+        self.extension_toolbar.stop();
         self.extension_windows.close();
         self.agents.shutdown();
         while let Some(&id) = self.surfaces.keys().next() {

@@ -35,7 +35,7 @@ Use ⌘F to find text on the current page. Return or ⌘G advances to the next m
 
 Use ⌘B to bookmark a page, ⇧⌘B to search bookmarks, ⌘Y for history, ⇧⌘N for a private window and ⌘J for downloads. See [M5 local data](docs/m5.md).
 
-For [Chrome extensions and Bitwarden](docs/extensions.md), enable **Settings → Startup → Keep website logins between launches** and restart Ply. Use **Extensions → Chrome Web Store** to install or **Manage Extensions** to load an unpacked directory.
+For [Chrome extensions and Bitwarden](docs/extensions.md), enable **Settings → Startup → Keep website logins between launches** and restart Ply. Use **Extensions → Chrome Web Store** to install or **Manage Extensions** to load an unpacked directory. Click the Bitwarden shield beside the address field to open its popup. Look under the puzzle piece for additional extensions.
 
 Press ⌥⌘P to review blocked requests, change site protections or add filter lists. See [M6 privacy](docs/m6.md).
 

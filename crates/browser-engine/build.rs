@@ -51,6 +51,7 @@ fn main() {
     println!("cargo:rerun-if-changed=src/chrome_profiles.m");
     println!("cargo:rerun-if-changed=src/browser_menus.m");
     println!("cargo:rerun-if-changed=src/toolbar.m");
+    println!("cargo:rerun-if-changed=src/extension_toolbar.m");
     println!("cargo:rerun-if-changed=src/find.m");
     println!("cargo:rerun-if-changed=src/downloads.m");
     println!("cargo:rerun-if-changed=src/permissions.m");

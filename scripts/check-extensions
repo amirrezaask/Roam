@@ -13,6 +13,8 @@ from local_fixture import launch
 
 class Site(BaseHTTPRequestHandler):
     def do_GET(self):
+        if self.path.startswith("/popup/"):
+            popup_seen.set()
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.end_headers()
@@ -23,15 +25,19 @@ os.chdir(Path(__file__).resolve().parents[1])
 subprocess.run(["scripts/ply", "--build-only"], check=True)
 exe = Path(os.getenv("CARGO_TARGET_DIR", "target")) / "debug/Ply.app/Contents/MacOS/Ply"
 with tempfile.TemporaryDirectory() as temp, HTTPServer(("127.0.0.1", 0), Site) as server:
+    popup_seen = threading.Event()
     root = Path(temp).resolve()
     ext = root / "extension"
     (ext / "popup").mkdir(parents=True)
     (ext / "manifest.json").write_text(json.dumps({
         "name": "Ply fixture", "manifest_version": 3, "version": "1.0",
+        "host_permissions": ["http://127.0.0.1/*"],
         "action": {"default_popup": "popup/index.html"},
         "content_scripts": [{"matches": ["http://127.0.0.1/*"], "js": ["fixture.js"]}]
     }))
-    (ext / "popup/index.html").write_text("<title>MV3 popup</title>")
+    (ext / "popup/index.html").write_text('<title>MV3 popup</title><script src="test.js"></script>')
+    (ext / "popup/test.js").write_text(
+        f"fetch('http://127.0.0.1:{server.server_port}/popup/ready');")
     (ext / "fixture.js").write_text("document.title = 'Ply local fixture';")
     # Chromium derives the unpacked extension ID from the absolute directory.
     digest = hashlib.sha256(os.fsencode(ext)).hexdigest()[:32]
@@ -40,7 +46,8 @@ with tempfile.TemporaryDirectory() as temp, HTTPServer(("127.0.0.1", 0), Site) a
                       PLY_EXTENSION_ID=identifier, PLY_EXTENSION_FIXTURE=str(server.server_port))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        launch(exe, root, "", f"--load-extension={ext}", marker="MV3 popup Ply local fixture")
+        launch(exe, root, "", f"--load-extension={ext}", marker="Ply local fixture")
+        assert popup_seen.is_set(), "The toolbar popup did not run"
     finally:
         server.shutdown()
-print("Verified MV3 popup, content script and shutdown with the extension manager open")
+print("Verified MV3 toolbar popup, content script and shutdown with the extension manager open")

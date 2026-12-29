@@ -224,6 +224,9 @@ static void updateProgress(NSView *context, NSDictionary *model) {
     pane = next;
 }
 
+void ply_toolbar(const unsigned char *bytes, size_t n);
+#include "extension_toolbar.m"
+
 void ply_toolbar(const unsigned char *bytes, size_t n) {
     NSData *data = [NSData dataWithBytesNoCopy:(void *)bytes length:n freeWhenDone:NO];
     if (snapshot == lastSnapshot && [lastToolbar isEqualToData:data]) {
@@ -282,6 +285,7 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
             if ([body isKindOfClass:PlyTerminal.class]) [(PlyTerminal *)body layoutFind];
         }
     }
+    if (activePane != [m[@"paneID"] intValue] || !browser) [extensionPopover close];
     activePane = [m[@"paneID"] intValue];
     if (pageFind && (pageFind.pane != activePane || !browser)) dismissFind();
     positionFind();
@@ -339,6 +343,11 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
     privateLabel.hidden = ![m[@"private"] boolValue];
     privateLabel.frame = NSMakeRect(start, 17, 62, 18);
     if (!privateLabel.hidden) start += 66;
+    // Reserve room for the focused location before allocating action slots.
+    CGFloat room = right - start - 128;
+    NSUInteger slots = browser ? MIN(extensionActions.count, MIN(4, floor(MAX(0, room - 8) / 36))) : 0;
+    CGFloat extensionWidth = slots ? slots * 36 + 8 : 0;
+    start += extensionWidth;
     CGFloat contextWidth = agent ? 108 : isTerminal ? (w>820 ? 268 : 108) : 36;
     if (browser) {
         CGFloat space = right - start;
@@ -346,6 +355,7 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
         CGFloat center = (w + ([m[@"rightSidebar"] boolValue] ? -rail : rail)) / 2;
         start = MAX(start, MIN(right - contextWidth, round(center - contextWidth / 2)));
     }
+    extensionButtons(capsule(5, start - extensionWidth, slots * 36), slots);
     NSView *context = capsule(1, start, contextWidth);
     updateProgress(context, m);
     location.hidden = !browser;
