@@ -2,7 +2,7 @@ use std::ffi::{CStr, CString, c_char};
 use std::sync::mpsc::{self, Receiver, Sender};
 
 unsafe extern "C" {
-    fn ply_organize_tabs(
+    fn roam_organize_tabs(
         titles: *const c_char,
         token: usize,
         finish: extern "C" fn(usize, *const c_char),
@@ -24,7 +24,7 @@ pub fn organize_tabs(titles: &str) -> Receiver<String> {
     if let Ok(input) = CString::new(titles) {
         let token = Box::into_raw(Box::new(sender)) as usize;
         // SAFETY: Swift copies the input synchronously and returns the token to finish.
-        unsafe { ply_organize_tabs(input.as_ptr(), token, finish) };
+        unsafe { roam_organize_tabs(input.as_ptr(), token, finish) };
     }
     receiver
 }

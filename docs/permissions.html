@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="en"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ply website permissions</title>
+<title>Roam website permissions</title>
 <style>
 :root {color-scheme:light dark;font:16px/1.5 system-ui}
 body {max-width:38rem;margin:10vh auto;padding:0 1.5rem}
@@ -15,7 +15,7 @@ output {display:block;margin-top:.7rem;font-size:.9rem}
 <button id="stop" disabled>Stop sharing</button><output id="capture" aria-live="polite">Idle</output></section>
 <section><button id="notify">Send a test notification</button><output id="notice" aria-live="polite"></output></section>
 <section><button id="locate">Check location access</button><output id="geo" aria-live="polite"></output></section>
-<p>Use Ply → Website Permissions to reset a decision, then reload this page and try again.</p>
+<p>Use Roam → Website Permissions to reset a decision, then reload this page and try again.</p>
 <script>
 const byId = id => document.getElementById(id);
 let stream;
@@ -45,7 +45,7 @@ byId('notify').onclick = async () => {
     const permission = await Notification.requestPermission();
     byId('notice').value = permission;
     if (permission !== 'granted') return;
-    const n = new Notification('Ply permission test', {body:'Click this notification to verify delivery.'});
+    const n = new Notification('Roam permission test', {body:'Click this notification to verify delivery.'});
     n.onshow = () => byId('notice').value = 'Browser accepted notification. Click the macOS banner to confirm.';
     n.onclick = () => {
       byId('notice').value = 'Notification click received';

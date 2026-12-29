@@ -366,7 +366,7 @@ impl Preferences {
         let dir = if cfg!(test) || browser_engine::private_window() {
             None
         } else {
-            std::env::var_os("PLY_CONFIG_DIR")
+            std::env::var_os("ROAM_CONFIG_DIR")
                 .map(PathBuf::from)
                 .or_else(browser_engine::data_dir)
         };
@@ -691,7 +691,7 @@ mod tests {
     }
     #[test]
     fn transfer_reset_and_invalid_reload() {
-        let dir = std::env::temp_dir().join(format!("ply-prefs-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("roam-prefs-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
         let mut p = Preferences::new();
         let action = |section: &str, action: &str, value| Request {

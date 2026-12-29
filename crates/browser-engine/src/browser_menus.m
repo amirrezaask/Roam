@@ -1,10 +1,10 @@
 // Included by macos.m. Use the same command IDs and current keymap as the
 // toolbar. AppKit validates items when a menu opens, including in other windows.
-@interface PlyBrowserMenus : NSObject <NSMenuItemValidation>
+@interface RoamBrowserMenus : NSObject <NSMenuItemValidation>
 @property(strong) NSDictionary *state;
 @property(strong) NSMutableArray<NSMenuItem *> *items;
 @end
-static PlyBrowserMenus *browserMenus;
+static RoamBrowserMenus *browserMenus;
 
 static void menuShortcut(NSMenuItem *item, NSString *chord) {
     NSEventModifierFlags flags = 0;
@@ -38,7 +38,7 @@ static void dispatchBrowserCommand(int code) {
     emit(code, 0, 0);
 }
 
-@implementation PlyBrowserMenus
+@implementation RoamBrowserMenus
 - (void)performCommand:(NSMenuItem *)item {
     dispatchBrowserCommand((int)item.tag);
 }
@@ -112,7 +112,7 @@ static void syncBrowserMenus(NSDictionary *model, BOOL bindingsChanged) {
         NSMenu *bar = NSApp.mainMenu;
         NSMenuItem *edit = [bar itemWithTitle:@"Edit"];
         if (!edit.submenu || !commandNames.count) return;
-        browserMenus = [PlyBrowserMenus new];
+        browserMenus = [RoamBrowserMenus new];
         [browserMenus install:bar edit:edit];
         bindingsChanged = YES;
     }
@@ -122,20 +122,20 @@ static void syncBrowserMenus(NSDictionary *model, BOOL bindingsChanged) {
             menuShortcut(item, browserShortcut(item.tag));
 }
 
-void ply_extensions_unavailable(bool temporary) {
+void roam_extensions_unavailable(bool temporary) {
     NSAlert *alert = [NSAlert new];
     alert.messageText = temporary ? @"Extensions need a persistent profile"
                                   : @"Couldn’t open the extensions window";
     alert.informativeText = temporary
-        ? @"In Settings → Startup, enable “Keep website logins between launches”, then restart Ply. Use the main window outside private browsing."
-        : @"Try restarting Ply.";
+        ? @"In Settings → Startup, enable “Keep website logins between launches”, then restart Roam. Use the main window outside private browsing."
+        : @"Try restarting Roam.";
     [alert beginSheetModalForWindow:root().window completionHandler:nil];
 }
 
-void ply_offer_bitwarden(void) {
+void roam_offer_bitwarden(void) {
     NSAlert *alert = [NSAlert new];
-    alert.messageText = @"Add Bitwarden to Ply?";
-    alert.informativeText = @"Review Bitwarden in the Chrome Web Store, then choose Add to Chrome to install it in Ply. You can also find it later in the Extensions menu.";
+    alert.messageText = @"Add Bitwarden to Roam?";
+    alert.informativeText = @"Review Bitwarden in the Chrome Web Store, then choose Add to Chrome to install it in Roam. You can also find it later in the Extensions menu.";
     [alert addButtonWithTitle:@"View Bitwarden"];
     [alert addButtonWithTitle:@"Skip"].keyEquivalent = @"\e";
     [alert beginSheetModalForWindow:root().window completionHandler:^(NSModalResponse response) {

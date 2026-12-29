@@ -87,68 +87,68 @@ pub struct Tile {
 }
 
 unsafe extern "C" {
-    fn ply_settings_sync(bytes: *const u8, len: usize);
-    fn ply_settings_request() -> *const std::ffi::c_char;
-    fn ply_open_settings();
-    fn ply_dark_mode() -> bool;
-    fn ply_tile(id: i32) -> *mut c_void;
-    fn ply_layout(handle: *mut c_void, rect: *const f32, flags: i32, radius: i32, hint: i32);
-    fn ply_label(handle: *mut c_void, bytes: *const u8, n: usize, png: *const u8, len: usize);
-    fn ply_float(handle: *mut c_void, floating: bool);
-    fn ply_remove(handle: *mut c_void);
-    fn ply_monitor(persistent: bool);
-    fn ply_new_terminal(id: i32, parent: *mut c_void) -> *mut c_void;
-    fn ply_terminal_busy(handle: *mut c_void) -> bool;
-    fn ply_terminal_value(handle: *mut c_void, code: i32) -> *const std::ffi::c_char;
-    fn ply_terminal_action(handle: *mut c_void, code: i32, query: *const std::ffi::c_char);
-    fn ply_confirm_job(id: i32, tab: bool);
-    pub(super) fn ply_terminal_shutdown();
-    fn ply_test_surface(id: i32) -> *mut c_void;
-    fn ply_surface_focus(handle: *mut c_void);
-    fn ply_surface_clear(handle: *mut c_void);
-    fn ply_surface_dirty(handle: *mut c_void) -> bool;
-    fn ply_surface_probe(handle: *mut c_void, compose: bool) -> bool;
-    fn ply_pane_action(index: usize, code: *mut i32) -> *const std::ffi::c_char;
-    fn ply_dispatch_pane(pane: i32, code: i32);
-    fn ply_detached(pane: i32) -> bool;
-    fn ply_confirm_quit();
-    fn ply_cancel_test_quit();
-    fn ply_link_modifier() -> i32;
-    fn ply_check_close();
-    fn ply_check_tab_close() -> bool;
-    fn ply_click_blank(pane: i32, action: i32) -> bool;
-    fn ply_check_address() -> bool;
-    fn ply_check_browser_menus() -> bool;
-    fn ply_check_suggestions() -> bool;
-    fn ply_find_show(pane: i32);
-    fn ply_find_probe(pane: i32, step: i32) -> i32;
-    fn ply_find_query(pane: i32) -> *const std::ffi::c_char;
-    fn ply_find_hide(pane: i32);
-    fn ply_find_result(pane: i32, current: i32, total: i32);
-    fn ply_agent_command(id: i32, code: i32);
-    fn ply_check_restore() -> bool;
-    fn ply_check_hover() -> bool;
-    fn ply_check_aux_close() -> bool;
-    fn ply_dock(handle: *mut c_void, id: i32, web: bool) -> *mut c_void;
-    fn ply_dock_visible(handle: *mut c_void) -> bool;
-    fn ply_undock(handle: *mut c_void);
-    fn ply_address_show(bytes: *const u8, n: usize, toolbar: bool);
-    fn ply_address_hide();
-    fn ply_address_error(bytes: *const u8, n: usize);
-    fn ply_address_text() -> *const std::ffi::c_char;
-    fn ply_landscape(visible: bool, night: bool, moving: bool);
-    fn ply_canvas(width: f32, top: f32, right: bool, hover: bool, duration: f32);
-    fn ply_suggestions(bytes: *const u8, n: usize);
-    fn ply_results(bytes: *const u8, n: usize);
-    fn ply_prompt(bytes: *const u8, n: usize);
-    fn ply_toolbar_current() -> bool;
-    fn ply_toolbar(bytes: *const u8, n: usize);
-    fn ply_menu(bytes: *const u8, n: usize);
-    fn ply_presentation_width(handle: *mut c_void) -> f32;
-    fn ply_reduce_motion() -> bool;
-    fn ply_depart(handle: *mut c_void);
-    fn ply_command(output: *mut Input) -> i32;
-    fn ply_focus_shell();
+    fn roam_settings_sync(bytes: *const u8, len: usize);
+    fn roam_settings_request() -> *const std::ffi::c_char;
+    fn roam_open_settings();
+    fn roam_dark_mode() -> bool;
+    fn roam_tile(id: i32) -> *mut c_void;
+    fn roam_layout(handle: *mut c_void, rect: *const f32, flags: i32, radius: i32, hint: i32);
+    fn roam_label(handle: *mut c_void, bytes: *const u8, n: usize, png: *const u8, len: usize);
+    fn roam_float(handle: *mut c_void, floating: bool);
+    fn roam_remove(handle: *mut c_void);
+    fn roam_monitor(persistent: bool);
+    fn roam_new_terminal(id: i32, parent: *mut c_void) -> *mut c_void;
+    fn roam_terminal_busy(handle: *mut c_void) -> bool;
+    fn roam_terminal_value(handle: *mut c_void, code: i32) -> *const std::ffi::c_char;
+    fn roam_terminal_action(handle: *mut c_void, code: i32, query: *const std::ffi::c_char);
+    fn roam_confirm_job(id: i32, tab: bool);
+    pub(super) fn roam_terminal_shutdown();
+    fn roam_test_surface(id: i32) -> *mut c_void;
+    fn roam_surface_focus(handle: *mut c_void);
+    fn roam_surface_clear(handle: *mut c_void);
+    fn roam_surface_dirty(handle: *mut c_void) -> bool;
+    fn roam_surface_probe(handle: *mut c_void, compose: bool) -> bool;
+    fn roam_pane_action(index: usize, code: *mut i32) -> *const std::ffi::c_char;
+    fn roam_dispatch_pane(pane: i32, code: i32);
+    fn roam_detached(pane: i32) -> bool;
+    fn roam_confirm_quit();
+    fn roam_cancel_test_quit();
+    fn roam_link_modifier() -> i32;
+    fn roam_check_close();
+    fn roam_check_tab_close() -> bool;
+    fn roam_click_blank(pane: i32, action: i32) -> bool;
+    fn roam_check_address() -> bool;
+    fn roam_check_browser_menus() -> bool;
+    fn roam_check_suggestions() -> bool;
+    fn roam_find_show(pane: i32);
+    fn roam_find_probe(pane: i32, step: i32) -> i32;
+    fn roam_find_query(pane: i32) -> *const std::ffi::c_char;
+    fn roam_find_hide(pane: i32);
+    fn roam_find_result(pane: i32, current: i32, total: i32);
+    fn roam_agent_command(id: i32, code: i32);
+    fn roam_check_restore() -> bool;
+    fn roam_check_hover() -> bool;
+    fn roam_check_aux_close() -> bool;
+    fn roam_dock(handle: *mut c_void, id: i32, web: bool) -> *mut c_void;
+    fn roam_dock_visible(handle: *mut c_void) -> bool;
+    fn roam_undock(handle: *mut c_void);
+    fn roam_address_show(bytes: *const u8, n: usize, toolbar: bool);
+    fn roam_address_hide();
+    fn roam_address_error(bytes: *const u8, n: usize);
+    fn roam_address_text() -> *const std::ffi::c_char;
+    fn roam_landscape(visible: bool, night: bool, moving: bool);
+    fn roam_canvas(width: f32, top: f32, right: bool, hover: bool, duration: f32);
+    fn roam_suggestions(bytes: *const u8, n: usize);
+    fn roam_results(bytes: *const u8, n: usize);
+    fn roam_prompt(bytes: *const u8, n: usize);
+    fn roam_toolbar_current() -> bool;
+    fn roam_toolbar(bytes: *const u8, n: usize);
+    fn roam_menu(bytes: *const u8, n: usize);
+    fn roam_presentation_width(handle: *mut c_void) -> f32;
+    fn roam_reduce_motion() -> bool;
+    fn roam_depart(handle: *mut c_void);
+    fn roam_command(output: *mut Input) -> i32;
+    fn roam_focus_shell();
 }
 
 wrap_download_image_callback! {
@@ -230,7 +230,7 @@ wrap_load_handler! {
             _transition: TransitionType) {
             if frame.is_some_and(|frame| frame.is_main() != 0) {
                 // SAFETY: CEF commits a new document on the UI thread. Discard its predecessor's matches.
-                unsafe { ply_find_hide(self.pane) };
+                unsafe { roam_find_hide(self.pane) };
             }
         }
         fn on_load_end(&self,_browser:Option<&mut Browser>,frame:Option<&mut cef::Frame>,_status:i32){
@@ -302,11 +302,11 @@ fn route(shared: &Shared, to: String, disposition: WindowOpenDisposition, popup:
         return i32::from(popup);
     }
     // SAFETY: CEF calls these handlers on the AppKit UI thread.
-    let mut modifier = unsafe { ply_link_modifier() };
+    let mut modifier = unsafe { roam_link_modifier() };
     if modifier == 0 && disposition == WindowOpenDisposition::NEW_BACKGROUND_TAB {
         modifier = 1
     }
-    let external = match std::env::var("PLY_EXTERNAL_LINKS").as_deref() {
+    let external = match std::env::var("ROAM_EXTERNAL_LINKS").as_deref() {
         Ok("current") => Placement::Current,
         Ok("tab") => Placement::Tab,
         _ => Placement::Pane,
@@ -401,7 +401,7 @@ wrap_life_span_handler! {
 const PANE_MENU_BASE: i32 = 26500;
 fn menu_actions(pane: i32, browser: bool) -> impl Iterator<Item = (i32, &'static str)> {
     // SAFETY: CEF context menu callbacks run on the AppKit thread.
-    let detached = unsafe { ply_detached(pane) };
+    let detached = unsafe { roam_detached(pane) };
     [(21, "Duplicate Pane"), (5, "Developer Tools")]
         .into_iter()
         .filter(move |_| browser && !detached)
@@ -411,7 +411,7 @@ fn menu_actions(pane: i32, browser: bool) -> impl Iterator<Item = (i32, &'static
             // SAFETY: CEF invokes menu handlers on the AppKit thread. The bridge
             // returns a static UTF-8 literal or null at the end of the list.
             unsafe {
-                let ptr = ply_pane_action(i, &mut code);
+                let ptr = roam_pane_action(i, &mut code);
                 if ptr.is_null() {
                     return None;
                 }
@@ -435,7 +435,7 @@ wrap_context_menu_handler! {
             for (code,_) in menu_actions(self.pane,self.web) {
                 if command_id==PANE_MENU_BASE+code {
                     // SAFETY: Queue IDs only. Rune verifies membership before dispatch.
-                    unsafe { ply_dispatch_pane(self.pane,code) }
+                    unsafe { roam_dispatch_pane(self.pane,code) }
                     return 1;
                 }
             }
@@ -450,7 +450,7 @@ wrap_find_handler! {
         fn on_find_result(&self, _browser: Option<&mut Browser>, _identifier: i32, count: i32,
             _selection: Option<&cef::Rect>, current: i32, _complete: i32) {
             // SAFETY: CEF delivers find updates on the shared AppKit UI thread.
-            unsafe { ply_find_result(self.pane, current, count) };
+            unsafe { roam_find_result(self.pane, current, count) };
         }
     }
 }
@@ -523,12 +523,12 @@ impl Engine {
     // synchronously and retains each returned string until the next dequeue.
     pub fn settings_sync(&self, data: &str) {
         // SAFETY: The host copies the valid byte slice before returning.
-        unsafe { ply_settings_sync(data.as_ptr(), data.len()) }
+        unsafe { roam_settings_sync(data.as_ptr(), data.len()) }
     }
     pub fn settings_request(&self) -> Option<String> {
         // SAFETY: The host retains the NUL-terminated buffer until the next dequeue.
         unsafe {
-            let p = ply_settings_request();
+            let p = roam_settings_request();
             if p.is_null() {
                 None
             } else {
@@ -538,11 +538,11 @@ impl Engine {
     }
     pub fn open_settings(&self) {
         // SAFETY: Engine runs on the AppKit main thread.
-        unsafe { ply_open_settings() }
+        unsafe { roam_open_settings() }
     }
     pub fn dark_mode(&self) -> bool {
         // SAFETY: Appearance is queried on the AppKit main thread.
-        unsafe { ply_dark_mode() }
+        unsafe { roam_dark_mode() }
     }
 
     pub fn click_id(&self, id: usize, x: i32, y: i32) {
@@ -552,26 +552,27 @@ impl Engine {
     }
     pub fn click_blank(&self, id: usize, code: i32) {
         // SAFETY: the isolated UI check runs on the main thread with a live window.
-        assert!(unsafe { ply_click_blank(id as i32, code) });
+        assert!(unsafe { roam_click_blank(id as i32, code) });
     }
     pub fn check_address(&self) {
         // SAFETY: the isolated browser fixture owns the live AppKit window on the main thread.
-        let valid = unsafe { ply_check_address() };
+        let valid = unsafe { roam_check_address() };
         assert!(valid, "address field placement or focus failed");
     }
     pub fn check_suggestions(&self) {
         // SAFETY: the isolated browser fixture owns the live AppKit editor on the main thread.
-        let valid = unsafe { ply_check_suggestions() };
+        let valid = unsafe { roam_check_suggestions() };
         assert!(valid, "address suggestion navigation failed");
     }
     pub fn check_browser_menus(&self) {
         // SAFETY: the isolated M3 fixture owns the AppKit menus and event queue on the main thread.
-        let valid = unsafe { ply_check_browser_menus() };
+        let valid = unsafe { roam_check_browser_menus() };
         assert!(valid, "browser menu routing failed");
     }
     pub fn check_tab_close(&self) {
         // SAFETY: the isolated M3 fixture owns the live AppKit controls on the main thread.
-        assert!(unsafe { ply_check_tab_close() }, "tab close control failed");
+        let valid = unsafe { roam_check_tab_close() };
+        assert!(valid, "tab close control failed");
     }
     pub fn check_page_zoom(&self, id: usize) {
         let host = self.page(id).unwrap().browser.host().unwrap();
@@ -587,20 +588,21 @@ impl Engine {
     }
     pub fn check_restore(&self) {
         // SAFETY: the isolated M10 probe runs on the AppKit thread.
-        let restored = unsafe { ply_check_restore() };
+        let restored = unsafe { roam_check_restore() };
         assert!(restored, "floating unzoom control failed");
     }
     pub fn check_hover(&self) {
         // SAFETY: the isolated M2 probe owns the live AppKit controls on the main thread.
-        assert!(unsafe { ply_check_hover() }, "toolbar or pane hover failed");
+        let valid = unsafe { roam_check_hover() };
+        assert!(valid, "toolbar or pane hover failed");
     }
     pub fn check_aux_close(&self) {
         // SAFETY: the isolated M2 probe owns all three live AppKit windows.
-        assert!(unsafe { ply_check_aux_close() });
+        assert!(unsafe { roam_check_aux_close() });
     }
     pub fn check_close_button(&self) {
         // SAFETY: the M2 probe owns the live main window on the AppKit thread.
-        unsafe { ply_check_close() }
+        unsafe { roam_check_close() }
     }
     pub fn inspect(&mut self, source: usize, id: usize) -> bool {
         let Some(host) = self.page(source).and_then(|p| p.browser.host()) else {
@@ -625,7 +627,7 @@ impl Engine {
         };
         // SAFETY: main thread, freshly created DevTools view.
         let dock =
-            Some(unsafe { ply_dock(browser.host().unwrap().window_handle(), id as i32, false) });
+            Some(unsafe { roam_dock(browser.host().unwrap().window_handle(), id as i32, false) });
         self.add_page(Page {
             dock,
             id,
@@ -661,11 +663,11 @@ impl Engine {
                 crate::chromium_tabs::create(&mut client, context).expect("create Chrome tab");
             let host = browser.host().unwrap();
             // SAFETY: the live Chrome child window belongs to this tab on the main thread.
-            let dock = unsafe { ply_dock(host.window_handle(), id as i32, true) };
+            let dock = unsafe { roam_dock(host.window_handle(), id as i32, true) };
             (browser, Some(dock))
         } else {
             // SAFETY: the live Rune root retains this new wrapper on the main thread.
-            let parent = unsafe { ply_tile(id as i32) };
+            let parent = unsafe { roam_tile(id as i32) };
             let info = tile_info(parent);
             let browser = browser_host_create_browser_sync(
                 Some(&info),
@@ -688,7 +690,7 @@ impl Engine {
             return;
         }
         // SAFETY: install once on the main thread after the Rune window exists.
-        unsafe { ply_monitor(!self.runtime.profile.temporary()) };
+        unsafe { roam_monitor(!self.runtime.profile.temporary()) };
     }
 
     pub(super) fn add_page(&mut self, page: Page) {
@@ -707,7 +709,7 @@ impl Engine {
             .get(&source)
             .map_or(std::ptr::null_mut(), |v| v.as_ptr());
         // SAFETY: AppKit retains the view through its tile. Parent is borrowed synchronously.
-        let Some(view) = std::ptr::NonNull::new(unsafe { ply_new_terminal(id as i32, parent) })
+        let Some(view) = std::ptr::NonNull::new(unsafe { roam_new_terminal(id as i32, parent) })
         else {
             return false;
         };
@@ -720,7 +722,7 @@ impl Engine {
         };
         // SAFETY: registered UI-thread view, copy the borrowed UTF-8 before the pool drains.
         unsafe {
-            let value = ply_terminal_value(v.as_ptr(), code);
+            let value = roam_terminal_value(v.as_ptr(), code);
             if value.is_null() {
                 String::new()
             } else {
@@ -739,7 +741,7 @@ impl Engine {
         };
         if self.agents.has(id) {
             // SAFETY: active pane ID resolved on the AppKit thread.
-            unsafe { ply_agent_command(id as i32, code) }
+            unsafe { roam_agent_command(id as i32, code) }
         } else if let Some(host) = self.page(id).and_then(|page| page.browser.host()) {
             host.zoom(command);
         } else {
@@ -751,7 +753,7 @@ impl Engine {
             && let Ok(q) = std::ffi::CString::new(query)
         {
             // SAFETY: the view stays registered and the string is copied during this call.
-            unsafe { ply_terminal_action(v.as_ptr(), code, q.as_ptr()) }
+            unsafe { roam_terminal_action(v.as_ptr(), code, q.as_ptr()) }
         }
     }
     pub fn job_running(&self, id: usize) -> bool {
@@ -761,18 +763,18 @@ impl Engine {
         // SAFETY: the view is registered on the UI thread.
         self.surfaces
             .get(&id)
-            .is_some_and(|v| unsafe { ply_terminal_busy(v.as_ptr()) })
+            .is_some_and(|v| unsafe { roam_terminal_busy(v.as_ptr()) })
     }
     pub fn confirm_job(&self, id: usize, tab: bool) {
         // SAFETY: the main window is live on this thread.
-        unsafe { ply_confirm_job(id as i32, tab) }
+        unsafe { roam_confirm_job(id as i32, tab) }
     }
     pub fn open_test_surface(&mut self, id: usize) -> bool {
         if self.handle(id).is_some() {
             return false;
         }
         // SAFETY: AppKit retains the view through its tile until close_pane on this thread.
-        let Some(view) = std::ptr::NonNull::new(unsafe { ply_test_surface(id as i32) }) else {
+        let Some(view) = std::ptr::NonNull::new(unsafe { roam_test_surface(id as i32) }) else {
             return false;
         };
         self.surfaces.insert(id, view);
@@ -785,12 +787,12 @@ impl Engine {
         // SAFETY: only attached AppKit views are registered.
         self.surfaces
             .get(&id)
-            .is_some_and(|v| unsafe { ply_surface_probe(v.as_ptr(), compose) })
+            .is_some_and(|v| unsafe { roam_surface_probe(v.as_ptr(), compose) })
     }
     pub fn clear_surface(&self, id: usize) {
         if let Some(v) = self.surfaces.get(&id) {
             // SAFETY: the registered view is still attached.
-            unsafe { ply_surface_clear(v.as_ptr()) }
+            unsafe { roam_surface_clear(v.as_ptr()) }
         }
     }
     pub fn needs_quit_confirmation(&self) -> bool {
@@ -800,15 +802,15 @@ impl Engine {
         // SAFETY: all registered views remain attached on the UI thread.
         self.surfaces
             .values()
-            .any(|v| unsafe { ply_surface_dirty(v.as_ptr()) })
+            .any(|v| unsafe { roam_surface_dirty(v.as_ptr()) })
     }
     pub fn confirm_quit(&self) {
         // SAFETY: the main window is live on the UI thread.
-        unsafe { ply_confirm_quit() }
+        unsafe { roam_confirm_quit() }
     }
     pub fn cancel_test_quit(&self) {
         // SAFETY: UI thread, nil alert is a no-op.
-        unsafe { ply_cancel_test_quit() }
+        unsafe { roam_cancel_test_quit() }
     }
     fn handle(&self, id: usize) -> Option<*mut c_void> {
         if let Some(view) = self.surfaces.get(&id) {
@@ -822,7 +824,7 @@ impl Engine {
         self.agents.close(id);
         if let Some(view) = self.surfaces.remove(&id) {
             // SAFETY: remove the tile once, after invalidating the borrowed handle.
-            unsafe { ply_remove(view.as_ptr()) }
+            unsafe { roam_remove(view.as_ptr()) }
             return;
         }
         if let Some(i) = self.page_index.get(&id).copied() {
@@ -850,30 +852,30 @@ impl Engine {
             return false;
         };
         // SAFETY: the live page owns this dock on the AppKit thread.
-        unsafe { ply_dock_visible(dock) }
+        unsafe { roam_dock_visible(dock) }
     }
     pub fn presentation_width(&self, id: usize) -> Option<f32> {
         let handle = self.handle(id)?;
         // SAFETY: sample an attached live wrapper synchronously on the main thread.
-        Some(unsafe { ply_presentation_width(handle) })
+        Some(unsafe { roam_presentation_width(handle) })
     }
     pub fn reduce_motion(&self) -> bool {
         // SAFETY: the Rune shell queries NSWorkspace on the main thread.
-        unsafe { ply_reduce_motion() }
+        unsafe { roam_reduce_motion() }
     }
     pub fn depart(&self, id: usize) {
         if let Some(h) = self.handle(id) {
             // SAFETY: this wrapper remains attached until close_pane or engine shutdown.
-            unsafe { ply_depart(h) }
+            unsafe { roam_depart(h) }
         }
     }
     pub fn canvas(&self, width: f32, top: f32, right: bool, hover: bool, duration: f32) {
         // SAFETY: the Rune view calls this on the main thread.
-        unsafe { ply_canvas(width, top, right, hover, duration) }
+        unsafe { roam_canvas(width, top, right, hover, duration) }
     }
     pub fn landscape(&self, visible: bool, night: bool, moving: bool) {
         // SAFETY: the Rune view calls this after laying out the canvas on the UI thread.
-        unsafe { ply_landscape(visible, night, moving) }
+        unsafe { roam_landscape(visible, night, moving) }
     }
     pub fn arrange(&self, id: usize, t: &Tile) {
         if let Some(handle) = self.handle(id) {
@@ -888,7 +890,7 @@ impl Engine {
             let [gx, gy] = t.grip.unwrap_or_default();
             let geometry = [x, y, w, h, gx, gy];
             // SAFETY: native code reads these six scalars synchronously on the main thread.
-            unsafe { ply_layout(handle, geometry.as_ptr(), flags, t.radius, t.hint) }
+            unsafe { roam_layout(handle, geometry.as_ptr(), flags, t.radius, t.hint) }
             if self.pending_focus.get() == Some(id)
                 && t.selected
                 && !t.hidden
@@ -902,13 +904,13 @@ impl Engine {
     pub fn label(&self, id: usize, name: &str, icon: &[u8]) {
         if let Some(h) = self.handle(id) {
             // SAFETY: both slices remain live while AppKit copies them into the tile.
-            unsafe { ply_label(h, name.as_ptr(), name.len(), icon.as_ptr(), icon.len()) }
+            unsafe { roam_label(h, name.as_ptr(), name.len(), icon.as_ptr(), icon.len()) }
         }
     }
     pub fn float(&self, id: usize, yes: bool) {
         if let Some(h) = self.handle(id) {
             // SAFETY: only the enclosing tile is reparented on the main thread.
-            unsafe { ply_float(h, yes) }
+            unsafe { roam_float(h, yes) }
             if yes && self.surfaces.contains_key(&id) {
                 self.action(id, Action::Page);
             }
@@ -944,7 +946,7 @@ impl Engine {
     pub fn input(&self) -> Option<Input> {
         let mut event = Input::default();
         // SAFETY: the main thread copies one queued event into initialized storage.
-        (unsafe { ply_command(&mut event) } != 0).then_some(event)
+        (unsafe { roam_command(&mut event) } != 0).then_some(event)
     }
     pub fn shortcut(code: i32) -> Option<Action> {
         match code {
@@ -966,44 +968,44 @@ impl Engine {
 
     pub fn suggestions(&self, model: &str) {
         // SAFETY: AppKit copies the borrowed JSON synchronously on the main thread.
-        unsafe { ply_suggestions(model.as_ptr(), model.len()) }
+        unsafe { roam_suggestions(model.as_ptr(), model.len()) }
     }
     pub fn results(&self, rows: &str) {
         // SAFETY: AppKit copies the borrowed text on the main thread.
-        unsafe { ply_results(rows.as_ptr(), rows.len()) }
+        unsafe { roam_results(rows.as_ptr(), rows.len()) }
     }
     pub fn prompt(&self, label: &str) {
         // SAFETY: the main thread copies the string before returning.
-        unsafe { ply_prompt(label.as_ptr(), label.len()) }
+        unsafe { roam_prompt(label.as_ptr(), label.len()) }
     }
     pub fn toolbar_current(&self) -> bool {
         // SAFETY: the toolbar and find panel are owned by this main thread.
-        unsafe { ply_toolbar_current() }
+        unsafe { roam_toolbar_current() }
     }
     pub fn toolbar(&self, model: &str) {
         // SAFETY: the main-thread bridge copies the serialized controls synchronously.
-        unsafe { ply_toolbar(model.as_ptr(), model.len()) }
+        unsafe { roam_toolbar(model.as_ptr(), model.len()) }
     }
     pub fn menu(&self, items: &str) {
         // SAFETY: AppKit copies all labels before scheduling presentation.
-        unsafe { ply_menu(items.as_ptr(), items.len()) }
+        unsafe { roam_menu(items.as_ptr(), items.len()) }
     }
     pub fn show_address(&self, value: &str, toolbar: bool) {
         // SAFETY: AppKit copies the borrowed UTF-8 bytes synchronously on the UI thread.
-        unsafe { ply_address_show(value.as_ptr(), value.len(), toolbar) }
+        unsafe { roam_address_show(value.as_ptr(), value.len(), toolbar) }
     }
     pub fn address_error(&self, message: &str) {
         // SAFETY: AppKit copies the borrowed UTF-8 bytes synchronously on the UI thread.
-        unsafe { ply_address_error(message.as_ptr(), message.len()) }
+        unsafe { roam_address_error(message.as_ptr(), message.len()) }
     }
     pub fn hide_address(&self) {
         // SAFETY: Engine is confined to the AppKit thread.
-        unsafe { ply_address_hide() }
+        unsafe { roam_address_hide() }
     }
     pub fn address_text(&self) -> Option<String> {
         // SAFETY: Copy the field's NUL-terminated UTF-8 before the main run loop drains.
         unsafe {
-            let ptr = ply_address_text();
+            let ptr = roam_address_text();
             if ptr.is_null() {
                 return None;
             }
@@ -1013,7 +1015,7 @@ impl Engine {
 
     pub fn find_probe(&self, id: usize, step: i32) -> i32 {
         // SAFETY: the isolated loopback fixture runs on AppKit's main thread.
-        unsafe { ply_find_probe(id as i32, step) }
+        unsafe { roam_find_probe(id as i32, step) }
     }
     pub fn find_on_page(&self, id: usize, code: i32) {
         let Some(host) = self.page(id).and_then(|page| page.browser.host()) else {
@@ -1025,18 +1027,18 @@ impl Engine {
             if code == 143 {
                 // SAFETY: A focus change already removed the view. Only explicit dismissal
                 // removes a matching search view here on AppKit's main thread.
-                unsafe { ply_find_hide(pane) };
+                unsafe { roam_find_hide(pane) };
                 self.action(id, Action::Page);
             }
             return;
         }
         // SAFETY: The field lives on this thread. Copy its text before calling CEF.
-        let raw = unsafe { ply_find_query(pane) };
+        let raw = unsafe { roam_find_query(pane) };
         if code == 139 || raw.is_null() {
             if code != 140 {
                 host.set_focus(0);
                 // SAFETY: AppKit creates or selects its own field on the shared UI thread.
-                unsafe { ply_find_show(pane) };
+                unsafe { roam_find_show(pane) };
             }
             return;
         }
@@ -1061,7 +1063,7 @@ impl Engine {
         if let Some(view) = self.surfaces.get(&id) {
             if matches!(action, Action::Page) {
                 // SAFETY: the registered view is attached on the AppKit thread.
-                unsafe { ply_surface_focus(view.as_ptr()) }
+                unsafe { roam_surface_focus(view.as_ptr()) }
             }
             return;
         }
@@ -1072,7 +1074,7 @@ impl Engine {
             Action::Address => {
                 host.set_focus(0);
                 // SAFETY: parent and native child live on the Rune main thread.
-                unsafe { ply_focus_shell() };
+                unsafe { roam_focus_shell() };
             }
             Action::Page => {
                 if p.dock.is_some() && self.tab_backed {
@@ -1129,12 +1131,12 @@ impl Engine {
 
 pub(super) fn remove(host: &BrowserHost) {
     // SAFETY: detach exactly once on the main thread before releasing the browser.
-    unsafe { ply_remove(host.window_handle()) }
+    unsafe { roam_remove(host.window_handle()) }
 }
 
 pub(super) fn undock(handle: *mut c_void) {
     // SAFETY: the canvas retains the proxy until this one main-thread removal.
-    unsafe { ply_undock(handle) }
+    unsafe { roam_undock(handle) }
 }
 
 // Use Chromium's document lifecycle so a suspended tab keeps its DOM and history.
@@ -1231,18 +1233,18 @@ mod tests {
 }
 
 unsafe extern "C" {
-    fn ply_git_panel(data: *const u8, len: usize, open: bool);
-    fn ply_git_request() -> *const std::ffi::c_char;
+    fn roam_git_panel(data: *const u8, len: usize, open: bool);
+    fn roam_git_request() -> *const std::ffi::c_char;
 }
 impl Engine {
     pub fn git_panel(&self, data: &str, open: bool) {
         // SAFETY: the main-thread sheet copies the bytes before returning.
-        unsafe { ply_git_panel(data.as_ptr(), data.len(), open) }
+        unsafe { roam_git_panel(data.as_ptr(), data.len(), open) }
     }
     pub fn git_request(&self) -> Option<String> {
         // SAFETY: AppKit retains the NUL-terminated request until the next poll.
         unsafe {
-            let p = ply_git_request();
+            let p = roam_git_request();
             (!p.is_null()).then(|| std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned())
         }
     }

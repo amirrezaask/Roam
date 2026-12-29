@@ -125,7 +125,7 @@ impl HistoryWriter {
                 // Building the URL index on an existing large profile can take
                 // longer than a frame. Queries are correct even if this fails.
                 if let Err(error) = db.execute_batch("CREATE INDEX IF NOT EXISTS visits_by_url_time ON visits(url,visited_at DESC,id DESC)") {
-                    eprintln!("Ply history index: {error}");
+                    eprintln!("Roam history index: {error}");
                 }
                 let mut seen = Seen::new();
                 let mut pending = VecDeque::new();
@@ -133,7 +133,7 @@ impl HistoryWriter {
                     if !pending.is_empty()
                         && let Err(error) = Self::write(&mut db, &mut seen, &pending)
                     {
-                        eprintln!("Ply history: {error}");
+                        eprintln!("Roam history: {error}");
                     } else {
                         pending.clear();
                     }
@@ -259,7 +259,7 @@ impl History {
         match result {
             Ok(history) => Some(history),
             Err(error) => {
-                eprintln!("Ply history: {error}");
+                eprintln!("Roam history: {error}");
                 None
             }
         }
@@ -567,7 +567,7 @@ mod tests {
     #[test]
     fn history_retries_a_contended_batch_and_flushes_in_order() {
         let path = std::env::temp_dir().join(format!(
-            "ply-history-writer-{}-{:?}.sqlite3",
+            "roam-history-writer-{}-{:?}.sqlite3",
             std::process::id(),
             std::thread::current().id()
         ));

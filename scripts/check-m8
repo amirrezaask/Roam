@@ -4,7 +4,7 @@ set -euo pipefail
 image=$(realpath "$1")
 cd "$(dirname "$0")/.."
 mkdir -p "${CARGO_TARGET_DIR:-$PWD/target}/dist"
-work=$(mktemp -d "${CARGO_TARGET_DIR:-$PWD/target}/dist/ply-m8.XXXXXXXX")
+work=$(mktemp -d "${CARGO_TARGET_DIR:-$PWD/target}/dist/roam-m8.XXXXXXXX")
 mounted=false
 cleanup() {
     if $mounted; then hdiutil detach "$work/volume" || return; fi
@@ -16,23 +16,23 @@ mkdir "$work/volume"
 hdiutil attach -nobrowse -readonly -mountpoint "$work/volume" "$image"
 mounted=true
 test "$(readlink "$work/volume/Applications")" = /Applications
-cp -R "$work/volume/Ply.app" "$work/"
+cp -R "$work/volume/Roam.app" "$work/"
 hdiutil detach "$work/volume"
 mounted=false
-app="$work/Ply.app"
+app="$work/Roam.app"
 codesign --verify --deep --strict --verbose=2 "$app"
-test "$(plutil -extract CFBundleIconFile raw "$app/Contents/Info.plist")" = Ply.icns
-cmp assets/Ply.icns "$app/Contents/Resources/Ply.icns"
-for file in PLY-LICENSE.txt CEF-CREDITS.html CEF-LICENSE.txt THIRD_PARTY_NOTICES.txt; do
+test "$(plutil -extract CFBundleIconFile raw "$app/Contents/Info.plist")" = Roam.icns
+cmp assets/Roam.icns "$app/Contents/Resources/Roam.icns"
+for file in ROAM-LICENSE.txt CEF-CREDITS.html CEF-LICENSE.txt THIRD_PARTY_NOTICES.txt; do
     test -s "$app/Contents/Resources/$file"
 done
 test "$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")" = 26.0
-test "$(lipo -archs "$app/Contents/MacOS/Ply")" = arm64
-"$app/Contents/MacOS/Ply" --version
+test "$(lipo -archs "$app/Contents/MacOS/Roam")" = arm64
+"$app/Contents/MacOS/Roam" --version
 du -sh "$app" "$image"
-export PLY_TEST_APP="$app" PLY_CHECK_M8=1 PLY_CONFIG_DIR="$work/config" PLY_DATA_DIR="$work/data"
+export ROAM_TEST_APP="$app" ROAM_CHECK_M8=1 ROAM_CONFIG_DIR="$work/config" ROAM_DATA_DIR="$work/data"
 scripts/check-m3
-unset PLY_CHECK_M8
+unset ROAM_CHECK_M8
 scripts/check-m10
 scripts/check-m11
 scripts/check-recovery

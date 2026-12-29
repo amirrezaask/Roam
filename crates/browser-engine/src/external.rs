@@ -2,7 +2,7 @@
 use url::Url;
 
 unsafe extern "C" {
-    fn ply_next_url(bytes: *mut u8, capacity: usize) -> usize;
+    fn roam_next_url(bytes: *mut u8, capacity: usize) -> usize;
 }
 
 /// Only accept explicit absolute file addresses. URL parsing alone would
@@ -43,7 +43,7 @@ impl super::Engine {
     pub fn external_link(&self) -> Option<String> {
         let mut bytes = [0; 8192];
         // SAFETY: the main-thread queue copies at most capacity bytes into this buffer.
-        let n = unsafe { ply_next_url(bytes.as_mut_ptr(), bytes.len()) };
+        let n = unsafe { roam_next_url(bytes.as_mut_ptr(), bytes.len()) };
         if n == 0 {
             return None;
         }

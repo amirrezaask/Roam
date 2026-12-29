@@ -1,6 +1,6 @@
 // Native, per-conversation Agent composer. Included by macos.m under ARC.
 // Colors adapt to the effective appearance, including when a window changes appearance.
-static NSColor *plyComposerColor(CGFloat light, CGFloat dark, CGFloat alpha) {
+static NSColor *roamComposerColor(CGFloat light, CGFloat dark, CGFloat alpha) {
     return [NSColor colorWithName:nil dynamicProvider:^NSColor *(NSAppearance *appearance) {
         BOOL isDark = [[appearance bestMatchFromAppearancesWithNames:
             @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua];
@@ -9,7 +9,7 @@ static NSColor *plyComposerColor(CGFloat light, CGFloat dark, CGFloat alpha) {
     }];
 }
 
-static NSColor *plyPermissionWarningColor(void) {
+static NSColor *roamPermissionWarningColor(void) {
     return [NSColor colorWithName:nil dynamicProvider:^NSColor *(NSAppearance *appearance) {
         BOOL dark = [[appearance bestMatchFromAppearancesWithNames:
             @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua];
@@ -19,18 +19,18 @@ static NSColor *plyPermissionWarningColor(void) {
 }
 
 // A quiet native card for attachments, queued messages and completion results.
-@interface PlyComposerPanel : NSView
+@interface RoamComposerPanel : NSView
 @property(nonatomic) CGFloat radius;
 @end
-@implementation PlyComposerPanel
+@implementation RoamComposerPanel
 - (BOOL)isFlipped { return YES; }
 - (void)drawRect:(NSRect)dirty {
     if (!self.radius) return;
     NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds, .5, .5)
         xRadius:self.radius yRadius:self.radius];
-    [plyComposerColor(.985, .19, 1) setFill];
+    [roamComposerColor(.985, .19, 1) setFill];
     [path fill];
-    [plyComposerColor(.87, .29, 1) setStroke];
+    [roamComposerColor(.87, .29, 1) setStroke];
     path.lineWidth = 1;
     [path stroke];
 }
@@ -38,42 +38,42 @@ static NSColor *plyPermissionWarningColor(void) {
 
 // A scroll can move several rows under a stationary mouse without delivering
 // matching per-row exit events. The document owns exactly one highlighted row.
-@class PlyComposerButton;
-@interface PlyComposerList : PlyComposerPanel
+@class RoamComposerButton;
+@interface RoamComposerList : RoamComposerPanel
 @property(nonatomic) BOOL keepsSelection;
-@property(nonatomic,weak) PlyComposerButton *activeRow;
-- (void)activate:(PlyComposerButton *)row keyboard:(BOOL)keyboard;
+@property(nonatomic,weak) RoamComposerButton *activeRow;
+- (void)activate:(RoamComposerButton *)row keyboard:(BOOL)keyboard;
 - (void)pointAtWindowPosition:(NSPoint)location;
 @end
 
-typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
-    PlyComposerButtonIcon,
-    PlyComposerButtonMenu,
-    PlyComposerButtonFooter,
-    PlyComposerButtonPrimary,
-    PlyComposerButtonUsage,
-    PlyComposerButtonAttachment
+typedef NS_ENUM(NSInteger, RoamComposerButtonStyle) {
+    RoamComposerButtonIcon,
+    RoamComposerButtonMenu,
+    RoamComposerButtonFooter,
+    RoamComposerButtonPrimary,
+    RoamComposerButtonUsage,
+    RoamComposerButtonAttachment
 };
 
-@interface PlyComposerButton : PlyAgentButton
+@interface RoamComposerButton : RoamAgentButton
 @property(nonatomic) BOOL reservesCheckmark;
 @property(nonatomic, copy) NSString *suffix;
 @property(nonatomic) CGFloat fraction;
-@property(nonatomic) PlyComposerButtonStyle composerStyle;
+@property(nonatomic) RoamComposerButtonStyle composerStyle;
 @property(nonatomic, copy) NSString *decorSymbol;
 @property(nonatomic, strong) NSColor *decorColor;
 @property(nonatomic, strong) NSImage *attachmentImage;
 @property(nonatomic, strong) NSColor *titleColor;
 @end
-@implementation PlyComposerButton
-- (BOOL)tracksPointer { return ![self.superview isKindOfClass:PlyComposerList.class]; }
+@implementation RoamComposerButton
+- (BOOL)tracksPointer { return ![self.superview isKindOfClass:RoamComposerList.class]; }
 - (void)drawRect:(NSRect)dirty {
-    if (self.composerStyle == PlyComposerButtonUsage) {
+    if (self.composerStyle == RoamComposerButtonUsage) {
         [self drawInteractionWithRadius:13];
         NSPoint center = NSMakePoint(NSMidX(self.bounds), NSMidY(self.bounds));
         NSBezierPath *ring = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(center.x - 6, center.y - 6, 12, 12)];
         ring.lineWidth = 2.5;
-        [plyComposerColor(.78, .35, 1) setStroke];
+        [roamComposerColor(.78, .35, 1) setStroke];
         [ring stroke];
         NSBezierPath *arc = [NSBezierPath bezierPath];
         if (self.fraction>0) [arc appendBezierPathWithArcWithCenter:center radius:6 startAngle:90 endAngle:90-self.fraction*360 clockwise:YES];
@@ -83,10 +83,10 @@ typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
         [arc stroke];
         return;
     }
-    if (self.composerStyle == PlyComposerButtonPrimary) {
+    if (self.composerStyle == RoamComposerButtonPrimary) {
         CGFloat inset=self.enabled && self.highlighted ? 6 : 5;
         NSRect circle = NSInsetRect(self.bounds, inset, inset);
-        NSColor *fill=plyComposerColor(.78,.34,1);
+        NSColor *fill=roamComposerColor(.78,.34,1);
         if (self.enabled) {
             if ([self.decorSymbol isEqual:@"arrow.up"]) {
                 fill=[NSColor colorWithSRGBRed:58.0/255 green:131.0/255 blue:247.0/255 alpha:1];
@@ -112,7 +112,7 @@ typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
                  operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
         return;
     }
-    if (self.composerStyle == PlyComposerButtonIcon) {
+    if (self.composerStyle == RoamComposerButtonIcon) {
         if (self.imagePosition != NSImageOnly || !self.image) {
             [super drawRect:dirty];
             return;
@@ -131,7 +131,7 @@ typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
         return;
     }
     [self drawInteractionWithRadius:self.suffix ? 17 : 9];
-    if (self.composerStyle == PlyComposerButtonAttachment) {
+    if (self.composerStyle == RoamComposerButtonAttachment) {
         NSSize imageSize = self.attachmentImage.size;
         CGFloat scale = imageSize.width > 0 && imageSize.height > 0 ? MIN(26 / imageSize.width, 26 / imageSize.height) : 1;
         CGFloat iw = imageSize.width * scale, ih = imageSize.height * scale;
@@ -147,7 +147,7 @@ typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
                       attributes:attributes];
         return;
     }
-    if (self.composerStyle == PlyComposerButtonMenu || self.composerStyle == PlyComposerButtonFooter) {
+    if (self.composerStyle == RoamComposerButtonMenu || self.composerStyle == RoamComposerButtonFooter) {
         NSColor *color = self.enabled ? (self.titleColor ?: NSColor.secondaryLabelColor) : NSColor.tertiaryLabelColor;
         CGFloat left = 7, right = NSWidth(self.bounds) - 7;
         if (self.decorSymbol.length) {
@@ -163,7 +163,7 @@ typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
             left += size.width + 6;
         }
         if (self.reservesCheckmark) left=27;
-        if (self.composerStyle == PlyComposerButtonMenu) {
+        if (self.composerStyle == RoamComposerButtonMenu) {
             NSBezierPath *chevron = [NSBezierPath bezierPath];
             CGFloat x = right - 4, y = NSMidY(self.bounds);
             [chevron moveToPoint:NSMakePoint(x - 3, y - 1)];
@@ -176,7 +176,7 @@ typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
         }
         NSMutableParagraphStyle *paragraph = [[NSMutableParagraphStyle alloc] init];
         paragraph.lineBreakMode = NSLineBreakByTruncatingTail;
-        NSDictionary *attributes = @{NSFontAttributeName:self.font ?: plyFont(12, NSFontWeightRegular),
+        NSDictionary *attributes = @{NSFontAttributeName:self.font ?: roamFont(12, NSFontWeightRegular),
             NSForegroundColorAttributeName:color, NSParagraphStyleAttributeName:paragraph};
         NSString *title = self.title ?: @"";
         CGFloat height = ceil(self.font.ascender - self.font.descender + self.font.leading);
@@ -195,10 +195,10 @@ typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
 @end
 
 // Both lines are drawn by one button. No child label can intercept a click.
-@interface PlyModelChoice : PlyAgentButton
+@interface RoamModelChoice : RoamAgentButton
 @property(nonatomic,copy) NSString *effort;
 @end
-@implementation PlyModelChoice
+@implementation RoamModelChoice
 - (BOOL)isFlipped { return YES; }
 - (void)setEffort:(NSString *)effort {
     _effort=effort.copy;
@@ -211,10 +211,10 @@ typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
     style.alignment=NSTextAlignmentCenter;
     style.lineBreakMode=NSLineBreakByTruncatingTail;
     CGFloat width=NSWidth(self.bounds)-12;
-    NSDictionary *heading=@{NSFontAttributeName:plyFont(19, NSFontWeightMedium),
+    NSDictionary *heading=@{NSFontAttributeName:roamFont(19, NSFontWeightMedium),
         NSForegroundColorAttributeName:NSColor.systemBlueColor, NSParagraphStyleAttributeName:style};
     [self.effort drawInRect:NSMakeRect(6,4,width,24) withAttributes:heading];
-    NSDictionary *detail=@{NSFontAttributeName:plyFont(14, NSFontWeightRegular),
+    NSDictionary *detail=@{NSFontAttributeName:roamFont(14, NSFontWeightRegular),
         NSForegroundColorAttributeName:NSColor.secondaryLabelColor, NSParagraphStyleAttributeName:style};
     CGFloat textWidth=MIN(width-14,ceil([self.title sizeWithAttributes:detail].width));
     CGFloat x=floor((NSWidth(self.bounds)-textWidth-12)/2);
@@ -232,7 +232,7 @@ typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
 }
 @end
 
-@implementation PlyComposerList
+@implementation RoamComposerList
 - (instancetype)initWithFrame:(NSRect)frame {
     if (!(self=[super initWithFrame:frame])) return nil;
     [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
@@ -240,7 +240,7 @@ typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
         owner:self userInfo:nil]];
     return self;
 }
-- (void)activate:(PlyComposerButton *)row keyboard:(BOOL)keyboard {
+- (void)activate:(RoamComposerButton *)row keyboard:(BOOL)keyboard {
     if (_activeRow==row && (!row || (row.selectedTint==keyboard && row.hovered!=keyboard))) return;
     _activeRow.hovered=NO;
     _activeRow.selectedTint=NO;
@@ -248,18 +248,18 @@ typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
     row.hovered=!keyboard;
     row.selectedTint=keyboard;
 }
-- (void)pointAtRow:(PlyComposerButton *)row {
+- (void)pointAtRow:(RoamComposerButton *)row {
     // Completions always keep a target for Tab and Return in the editor.
     if (!row && self.keepsSelection) [self activate:self.activeRow keyboard:YES];
     else [self activate:row keyboard:NO];
 }
 - (void)pointAtWindowPosition:(NSPoint)location {
     NSPoint point=[self convertPoint:location fromView:nil];
-    PlyComposerButton *hit=nil;
+    RoamComposerButton *hit=nil;
     if ([self mouse:point inRect:self.visibleRect]) {
         for (NSView *child in self.subviews) {
-            if ([child isKindOfClass:PlyComposerButton.class] && [self mouse:point inRect:child.frame]) {
-                hit=(PlyComposerButton *)child;
+            if ([child isKindOfClass:RoamComposerButton.class] && [self mouse:point inRect:child.frame]) {
+                hit=(RoamComposerButton *)child;
                 break;
             }
         }
@@ -277,19 +277,19 @@ typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
 }
 @end
 
-@interface PlyModelRow : PlyComposerButton
+@interface RoamModelRow : RoamComposerButton
 @end
-@implementation PlyModelRow
+@implementation RoamModelRow
 - (BOOL)acceptsFirstResponder { return self.enabled; }
 - (BOOL)becomeFirstResponder {
     if (![super becomeFirstResponder]) return NO;
     [self scrollRectToVisible:self.bounds];
-    [(PlyComposerList *)self.superview activate:self keyboard:YES];
+    [(RoamComposerList *)self.superview activate:self keyboard:YES];
     return YES;
 }
 - (BOOL)resignFirstResponder {
     if (![super resignFirstResponder]) return NO;
-    if (self.selectedTint) [(PlyComposerList *)self.superview activate:nil keyboard:NO];
+    if (self.selectedTint) [(RoamComposerList *)self.superview activate:nil keyboard:NO];
     return YES;
 }
 - (void)drawRect:(NSRect)dirty {
@@ -300,14 +300,14 @@ typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
     }
 }
 - (void)keyDown:(NSEvent *)event {
-    PlyComposerList *list=(PlyComposerList *)self.superview;
-    PlyComposerButton *current=list.activeRow ?: self;
+    RoamComposerList *list=(RoamComposerList *)self.superview;
+    RoamComposerButton *current=list.activeRow ?: self;
     if (event.keyCode==36 || event.keyCode==76 || event.keyCode==49) { [current performClick:nil]; return; }
     if (event.keyCode==125 || event.keyCode==126) {
         NSArray *rows=list.subviews;
         NSInteger index=[rows indexOfObjectIdenticalTo:current];
         NSInteger next=MAX(0,MIN((NSInteger)rows.count-1,index+(event.keyCode==125?1:-1)));
-        PlyModelRow *row=rows[next];
+        RoamModelRow *row=rows[next];
         [self.window makeFirstResponder:row];
         [row scrollRectToVisible:row.bounds];
         [list activate:row keyboard:YES];
@@ -317,18 +317,18 @@ typedef NS_ENUM(NSInteger, PlyComposerButtonStyle) {
 }
 @end
 
-@class PlyAgentComposer;
-@interface PlyComposerTextView : NSTextView
-@property(nonatomic, weak) PlyAgentComposer *composer;
+@class RoamAgentComposer;
+@interface RoamComposerTextView : NSTextView
+@property(nonatomic, weak) RoamAgentComposer *composer;
 @end
 
-static NSString *plyEffortName(NSString *value) {
+static NSString *roamEffortName(NSString *value) {
     if ([value isEqual:@"low"]) return @"Light";
     if ([value isEqual:@"xhigh"]) return @"Extra high";
     return value.capitalizedString;
 }
 
-static NSString *plyModelName(NSString *value) {
+static NSString *roamModelName(NSString *value) {
     if (![value.lowercaseString hasPrefix:@"gpt-"]) return value;
     if ([value containsString:@" "]) return [@"GPT-" stringByAppendingString:[value substringFromIndex:4]];
     NSArray<NSString *> *parts = [[value substringFromIndex:4] componentsSeparatedByString:@"-"];
@@ -340,13 +340,13 @@ static NSString *plyModelName(NSString *value) {
 
 // Keep AppKit's slider accessibility and keyboard semantics while tracking the
 // pointer continuously. The action is sent once, when tracking finishes.
-@interface PlyEffortSlider : NSSlider
+@interface RoamEffortSlider : NSSlider
 @property(nonatomic, copy) void (^preview)(NSInteger index);
 @property(nonatomic) BOOL pointerTracking;
 @property(nonatomic) CGFloat trackingFraction;
 @property(nonatomic) BOOL hovered;
 @end
-@implementation PlyEffortSlider
+@implementation RoamEffortSlider
 - (instancetype)initWithFrame:(NSRect)frame {
     if (!(self=[super initWithFrame:frame])) return nil;
     [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
@@ -436,13 +436,13 @@ static NSString *plyModelName(NSString *value) {
 
 // A transient, anchored panel lets the model list replace the effort controls
 // in place. It has no native popover arrow and never stacks a menu on a popover.
-@interface PlyComposerPopup : NSPanel
+@interface RoamComposerPopup : NSPanel
 @property(nonatomic, weak) NSView *anchor;
 @property(nonatomic, strong) id eventMonitor;
 @property(nonatomic, readonly, getter=isShown) BOOL shown;
 - (void)showAt:(NSView *)anchor size:(NSSize)size;
 @end
-@implementation PlyComposerPopup
+@implementation RoamComposerPopup
 - (BOOL)canBecomeKeyWindow { return YES; }
 - (BOOL)isShown { return self.isVisible; }
 - (void)showAt:(NSView *)anchor size:(NSSize)size {
@@ -460,14 +460,14 @@ static NSString *plyModelName(NSString *value) {
     if (self.isShown) return;
     [parent addChildWindow:self ordered:NSWindowAbove];
     [self makeKeyAndOrderFront:nil];
-    plyChatReveal(self.contentView,0,-4);
+    roamChatReveal(self.contentView,0,-4);
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(applicationResigned:)
         name:NSApplicationDidResignActiveNotification object:nil];
-    __weak PlyComposerPopup *weakSelf = self;
+    __weak RoamComposerPopup *weakSelf = self;
     self.eventMonitor = [NSEvent addLocalMonitorForEventsMatchingMask:
         NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown | NSEventMaskKeyDown
         handler:^NSEvent *(NSEvent *event) {
-            PlyComposerPopup *panel = weakSelf;
+            RoamComposerPopup *panel = weakSelf;
             if (!panel) return event;
             if (event.type == NSEventTypeKeyDown && event.keyCode == 53 && event.window == panel) {
                 [panel close];
@@ -491,41 +491,41 @@ static NSString *plyModelName(NSString *value) {
 }
 @end
 
-@interface PlyComposerPopupBackground : NSView
+@interface RoamComposerPopupBackground : NSView
 @end
-@implementation PlyComposerPopupBackground
+@implementation RoamComposerPopupBackground
 - (void)drawRect:(NSRect)dirty {
     NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(self.bounds,.5,.5) xRadius:14 yRadius:14];
-    [plyComposerColor(.985,.19,1) setFill];
+    [roamComposerColor(.985,.19,1) setFill];
     [path fill];
-    [plyComposerColor(.85,.34,1) setStroke];
+    [roamComposerColor(.85,.34,1) setStroke];
     [path stroke];
 }
 @end
 
-@interface PlyAgentComposer : NSView <NSWindowDelegate, NSTextViewDelegate, NSDraggingDestination>
+@interface RoamAgentComposer : NSView <NSWindowDelegate, NSTextViewDelegate, NSDraggingDestination>
 @property(nonatomic, copy) void (^submit)(NSDictionary *event);
 @property(nonatomic, copy) void (^relayout)(void);
-@property(nonatomic, strong) PlyComposerTextView *editor;
+@property(nonatomic, strong) RoamComposerTextView *editor;
 @property(nonatomic, strong) NSScrollView *editorScroll, *chipScroll, *queueScroll;
 @property(nonatomic, strong) NSView *surface, *backdrop;
-@property(nonatomic, strong) PlyComposerList *suggestView;
-@property(nonatomic, strong) PlyComposerButton *attachButton, *modelButton, *moreButton;
-@property(nonatomic, weak) PlyComposerButton *menuAnchor;
-@property(nonatomic,strong) PlyComposerPopup *effortPopover;
-@property(nonatomic,strong) PlyComposerPopup *usagePopover;
+@property(nonatomic, strong) RoamComposerList *suggestView;
+@property(nonatomic, strong) RoamComposerButton *attachButton, *modelButton, *moreButton;
+@property(nonatomic, weak) RoamComposerButton *menuAnchor;
+@property(nonatomic,strong) RoamComposerPopup *effortPopover;
+@property(nonatomic,strong) RoamComposerPopup *usagePopover;
 @property(nonatomic,strong) NSView *effortContent, *modelContent;
 @property(nonatomic,strong) NSScrollView *modelListScroll;
-@property(nonatomic,strong) PlyComposerList *modelList;
+@property(nonatomic,strong) RoamComposerList *modelList;
 @property(nonatomic,strong) NSButton *modelBack;
-@property(nonatomic,strong) PlyEffortSlider *effortSlider;
-@property(nonatomic,strong) PlyComposerButton *speedToggle, *resetEffort, *persistentButton;
-@property(nonatomic,strong) PlyModelChoice *chooseModel;
+@property(nonatomic,strong) RoamEffortSlider *effortSlider;
+@property(nonatomic,strong) RoamComposerButton *speedToggle, *resetEffort, *persistentButton;
+@property(nonatomic,strong) RoamModelChoice *chooseModel;
 @property(nonatomic,copy) NSArray<NSString *> *effortLevels;
-@property(nonatomic, strong) PlyComposerButton *sendButton, *stopButton, *voiceButton, *directoryButton, *permissionButton, *usageButton;
+@property(nonatomic, strong) RoamComposerButton *sendButton, *stopButton, *voiceButton, *directoryButton, *permissionButton, *usageButton;
 @property(nonatomic, strong) NSPopover *attachmentPopover;
 @property(nonatomic, strong) NSTextField *editingLabel;
-@property(nonatomic, strong) PlyComposerButton *cancelEditButton;
+@property(nonatomic, strong) RoamComposerButton *cancelEditButton;
 @property(nonatomic, strong) NSMutableDictionary *state;
 @property(nonatomic, strong) NSMutableArray<NSString *> *attachments;
 @property(nonatomic, strong) NSMutableArray<NSDictionary *> *queue;
@@ -552,25 +552,25 @@ static NSString *plyModelName(NSString *value) {
 - (NSURL *)newImageURL;
 @end
 
-static NSString *plyComposerString(id value) {
+static NSString *roamComposerString(id value) {
     return [value isKindOfClass:NSString.class] ? value : @"";
 }
-static NSArray *plyComposerArray(id value) {
+static NSArray *roamComposerArray(id value) {
     return [value isKindOfClass:NSArray.class] ? value : @[];
 }
-static NSTextField *plyComposerLabel(NSString *text, CGFloat size, NSColor *color) {
+static NSTextField *roamComposerLabel(NSString *text, CGFloat size, NSColor *color) {
     NSTextField *label = [NSTextField labelWithString:text ?: @""];
-    label.font = plyFont(size, NSFontWeightRegular);
+    label.font = roamFont(size, NSFontWeightRegular);
     label.textColor = color;
     label.lineBreakMode = NSLineBreakByTruncatingTail;
     return label;
 }
-static PlyComposerButton *plyComposerButton(NSString *title, NSString *symbol, NSString *tip,
+static RoamComposerButton *roamComposerButton(NSString *title, NSString *symbol, NSString *tip,
                                             id target, SEL action) {
-    PlyComposerButton *button = [[PlyComposerButton alloc] initWithFrame:NSZeroRect];
+    RoamComposerButton *button = [[RoamComposerButton alloc] initWithFrame:NSZeroRect];
     button.bordered = NO;
     button.buttonType = NSButtonTypeMomentaryPushIn;
-    button.font = plyFont(12, NSFontWeightMedium);
+    button.font = roamFont(12, NSFontWeightMedium);
     button.title = title ?: @"";
     if (symbol.length) {
         button.image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:tip];
@@ -585,18 +585,18 @@ static PlyComposerButton *plyComposerButton(NSString *title, NSString *symbol, N
     button.action = action;
     return button;
 }
-static CGFloat plyComposerButtonWidth(NSButton *button, CGFloat maxWidth) {
-    CGFloat icon = [button isKindOfClass:PlyComposerButton.class] && ((PlyComposerButton *)button).decorSymbol.length ? 18 : 0;
+static CGFloat roamComposerButtonWidth(NSButton *button, CGFloat maxWidth) {
+    CGFloat icon = [button isKindOfClass:RoamComposerButton.class] && ((RoamComposerButton *)button).decorSymbol.length ? 18 : 0;
     return MIN(maxWidth, MAX(30, ceil([button.title sizeWithAttributes:@{NSFontAttributeName:button.font}].width) + 22 + icon));
 }
 
-@implementation PlyComposerTextView
+@implementation RoamComposerTextView
 - (void)drawRect:(NSRect)dirty {
     [super drawRect:dirty];
     if (!self.string.length) {
         NSString *hint = [@"Work with " stringByAppendingString:self.composer.state[@"harnessName"] ?: @"agent"];
         [hint drawAtPoint:NSMakePoint(0, 3) withAttributes:@{
-            NSFontAttributeName:self.font ?: plyFont(14, NSFontWeightRegular),
+            NSFontAttributeName:self.font ?: roamFont(14, NSFontWeightRegular),
             NSForegroundColorAttributeName:[NSColor.labelColor colorWithAlphaComponent:.48]
         }];
     }
@@ -632,10 +632,10 @@ static CGFloat plyComposerButtonWidth(NSButton *button, CGFloat maxWidth) {
 }
 @end
 
-@interface PlyComposerSurface : NSView
-@property(nonatomic, weak) PlyAgentComposer *composer;
+@interface RoamComposerSurface : NSView
+@property(nonatomic, weak) RoamAgentComposer *composer;
 @end
-@implementation PlyComposerSurface
+@implementation RoamComposerSurface
 - (void)mouseDown:(NSEvent *)event {
     if (self.composer.editor.editable) [self.composer focusEditor];
 }
@@ -643,29 +643,29 @@ static CGFloat plyComposerButtonWidth(NSButton *button, CGFloat maxWidth) {
 - (void)drawRect:(NSRect)dirty {
     NSRect rect = NSInsetRect(self.bounds, .5, .5);
     NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:22 yRadius:22];
-    [plyComposerColor(.995, .16, 1) setFill];
+    [roamComposerColor(.995, .16, 1) setFill];
     [path fill];
-    NSColor *border = self.composer.editorFocused ? [NSColor.controlAccentColor colorWithAlphaComponent:.40] : plyComposerColor(.86, .28, 1);
+    NSColor *border = self.composer.editorFocused ? [NSColor.controlAccentColor colorWithAlphaComponent:.40] : roamComposerColor(.86, .28, 1);
     [border setStroke];
     path.lineWidth = 1;
     [path stroke];
 }
 @end
 
-@interface PlyComposerFlippedView : NSView
+@interface RoamComposerFlippedView : NSView
 @end
-@implementation PlyComposerFlippedView
+@implementation RoamComposerFlippedView
 - (BOOL)isFlipped { return YES; }
 @end
 
-static NSImage *plyComposerAttachmentImage(NSString *path) {
+static NSImage *roamComposerAttachmentImage(NSString *path) {
     NSString *extension = path.pathExtension.lowercaseString;
     NSSet *imageExtensions = [NSSet setWithArray:@[@"png", @"jpg", @"jpeg", @"gif", @"heic", @"webp", @"tiff", @"tif", @"bmp"]];
     NSImage *image = [imageExtensions containsObject:extension] ? [[NSImage alloc] initWithContentsOfFile:path] : nil;
     return image ?: [NSWorkspace.sharedWorkspace iconForFile:path];
 }
 
-@implementation PlyAgentComposer
+@implementation RoamAgentComposer
 - (BOOL)isFlipped { return YES; }
 - (void)viewWillMoveToWindow:(NSWindow *)window {
     if (self.window && self.window != window) {
@@ -689,11 +689,11 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     _lastHeight = 0;
     _lastWidth = 0;
 
-    NSView *surface=[PlyComposerFlippedView new];
+    NSView *surface=[RoamComposerFlippedView new];
     surface.wantsLayer=YES;
     _surface=surface;
     [self addSubview:surface];
-    PlyComposerSurface *backdrop=[PlyComposerSurface new];
+    RoamComposerSurface *backdrop=[RoamComposerSurface new];
     backdrop.wantsLayer=YES;
     backdrop.layer.shadowColor=NSColor.blackColor.CGColor;
     backdrop.layer.shadowOpacity=.07;
@@ -709,7 +709,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     _editorScroll.drawsBackground = NO;
     _editorScroll.hasVerticalScroller = YES;
     _editorScroll.autohidesScrollers = YES;
-    _editor = [[PlyComposerTextView alloc] initWithFrame:NSZeroRect];
+    _editor = [[RoamComposerTextView alloc] initWithFrame:NSZeroRect];
     _editor.composer = self;
     _editor.delegate = self;
     _editor.richText = NO;
@@ -717,7 +717,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     _editorUndo = [NSUndoManager new];
     _editor.importsGraphics = NO;
     _editor.drawsBackground = NO;
-    _editor.font = plyFont(plyChatFont, NSFontWeightRegular);
+    _editor.font = roamFont(roamChatFont, NSFontWeightRegular);
     _editor.textColor = NSColor.labelColor;
     _editor.insertionPointColor = NSColor.controlAccentColor;
     _editor.textContainerInset = NSMakeSize(0, 3);
@@ -740,29 +740,29 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     _chipScroll.autohidesScrollers = YES;
     [surface addSubview:_chipScroll];
 
-    _attachButton = plyComposerButton(@"", @"plus", @"Attach files or folders", self, @selector(attach:));
-    _modelButton = plyComposerButton(@"Model", nil, @"Model and reasoning effort", self, @selector(effortMenu:));
-    _moreButton = plyComposerButton(@"", @"slider.horizontal.3", @"Composer options", self, @selector(optionsMenu:));
-    _voiceButton = plyComposerButton(@"", @"mic", @"Start dictation", self, @selector(dictate:));
-    _sendButton = plyComposerButton(@"", @"arrow.up", @"Send message", self, @selector(send:));
-    _stopButton = plyComposerButton(@"", @"stop.fill", @"Stop running turn", self, @selector(stop:));
-    _modelButton.composerStyle = PlyComposerButtonFooter;
-    _modelButton.font = plyFont(13, NSFontWeightRegular);
-    _permissionButton = plyComposerButton(@"Default", nil, @"Choose permission mode", self, @selector(permissionMenu:));
-    _permissionButton.composerStyle = PlyComposerButtonFooter;
-    _permissionButton.font = plyFont(13, NSFontWeightRegular);
+    _attachButton = roamComposerButton(@"", @"plus", @"Attach files or folders", self, @selector(attach:));
+    _modelButton = roamComposerButton(@"Model", nil, @"Model and reasoning effort", self, @selector(effortMenu:));
+    _moreButton = roamComposerButton(@"", @"slider.horizontal.3", @"Composer options", self, @selector(optionsMenu:));
+    _voiceButton = roamComposerButton(@"", @"mic", @"Start dictation", self, @selector(dictate:));
+    _sendButton = roamComposerButton(@"", @"arrow.up", @"Send message", self, @selector(send:));
+    _stopButton = roamComposerButton(@"", @"stop.fill", @"Stop running turn", self, @selector(stop:));
+    _modelButton.composerStyle = RoamComposerButtonFooter;
+    _modelButton.font = roamFont(13, NSFontWeightRegular);
+    _permissionButton = roamComposerButton(@"Default", nil, @"Choose permission mode", self, @selector(permissionMenu:));
+    _permissionButton.composerStyle = RoamComposerButtonFooter;
+    _permissionButton.font = roamFont(13, NSFontWeightRegular);
     _modelButton.titleColor = NSColor.labelColor;
     _permissionButton.titleColor = NSColor.labelColor;
-    _sendButton.composerStyle = _stopButton.composerStyle = PlyComposerButtonPrimary;
+    _sendButton.composerStyle = _stopButton.composerStyle = RoamComposerButtonPrimary;
     _sendButton.decorSymbol = @"arrow.up";
     _stopButton.decorSymbol = @"stop.fill";
-    _usageButton = plyComposerButton(@"", nil, @"Usage and limits", self, @selector(usageMenu:));
-    _usageButton.composerStyle = PlyComposerButtonUsage;
+    _usageButton = roamComposerButton(@"", nil, @"Usage and limits", self, @selector(usageMenu:));
+    _usageButton.composerStyle = RoamComposerButtonUsage;
     _stopButton.contentTintColor = NSColor.secondaryLabelColor;
     for (NSView *view in @[_attachButton,_modelButton,_moreButton,_voiceButton,_sendButton,_stopButton,_permissionButton,_usageButton])
         [surface addSubview:view];
 
-    _directoryButton = plyComposerButton(@"Directory", nil, @"Choose working directory", self, @selector(directory:));
+    _directoryButton = roamComposerButton(@"Directory", nil, @"Choose working directory", self, @selector(directory:));
     [self addSubview:_directoryButton];
 
     _queueScroll = [[NSScrollView alloc] initWithFrame:NSZeroRect];
@@ -771,12 +771,12 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     _queueScroll.hasVerticalScroller = YES;
     _queueScroll.autohidesScrollers = YES;
     [self addSubview:_queueScroll];
-    _suggestView = [[PlyComposerList alloc] initWithFrame:NSZeroRect];
+    _suggestView = [[RoamComposerList alloc] initWithFrame:NSZeroRect];
     _suggestView.radius = 14;
     _suggestView.keepsSelection = YES;
     [self addSubview:_suggestView];
-    _editingLabel = plyComposerLabel(@"Editing queued message", 12, NSColor.secondaryLabelColor);
-    _cancelEditButton = plyComposerButton(@"Cancel", nil, @"Cancel queue edit", self, @selector(cancelEdit:));
+    _editingLabel = roamComposerLabel(@"Editing queued message", 12, NSColor.secondaryLabelColor);
+    _cancelEditButton = roamComposerButton(@"Cancel", nil, @"Cancel queue edit", self, @selector(cancelEdit:));
     [self addSubview:_editingLabel];
     [self addSubview:_cancelEditButton];
     [self registerForDraggedTypes:@[NSPasteboardTypeFileURL, NSPasteboardTypePNG, NSPasteboardTypeTIFF]];
@@ -815,7 +815,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
 // request also uses this layout so the request remains visible above the reply.
 - (BOOL)compactComposer {
     CGFloat width = self.bounds.size.width;
-    BOOL request = [plyComposerArray(self.state[@"requests"]) count] > 0;
+    BOOL request = [roamComposerArray(self.state[@"requests"]) count] > 0;
     if ((!request && width >= 540) || width < 300 || self.attachments.count) return NO;
     NSString *draft = self.editor.string ?: @"";
     if ([draft rangeOfCharacterFromSet:NSCharacterSet.newlineCharacterSet].location != NSNotFound) return NO;
@@ -825,7 +825,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     BOOL queueing = running && (self.editingIndex >= 0 ||
         [draft stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].length);
     CGFloat actions = 2 + 53 + 12 + 64 + 41 + (queueing ? 41 : 0) + (width >= 342 ? 28 : 0);
-    CGFloat textWidth = ceil([draft sizeWithAttributes:@{NSFontAttributeName:self.editor.font ?: plyFont(plyChatFont, NSFontWeightRegular)}].width);
+    CGFloat textWidth = ceil([draft sizeWithAttributes:@{NSFontAttributeName:self.editor.font ?: roamFont(roamChatFont, NSFontWeightRegular)}].width);
     return textWidth + 8 <= MAX(0, width - actions);
 }
 - (CGFloat)queueHeight {
@@ -891,7 +891,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     CGFloat delta=surfaceH-previous.height;
     BOOL animateHeight=delta!=0 && previous.height>0 && previous.width==w-2 &&
         self.window.visible && self.editorFocused && !self.window.inLiveResize &&
-        !self.editor.hasMarkedText && plyChatMotion()>0;
+        !self.editor.hasMarkedText && roamChatMotion()>0;
     NSRect oldEditor=self.editorScroll.frame;
     self.surface.frame = NSMakeRect(1, y, MAX(0, w - 2), surfaceH);
     if (!NSEqualSizes(previous,self.surface.frame.size)) {
@@ -933,7 +933,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
         CGFloat by = surfaceH - 42;
         self.attachButton.frame = NSMakeRect(12, by, 34, 36);
         CGFloat permissionLimit = MIN(205,MAX(90,innerW-182));
-        CGFloat permissionW = MIN(permissionLimit, plyComposerButtonWidth(self.permissionButton, 205));
+        CGFloat permissionW = MIN(permissionLimit, roamComposerButtonWidth(self.permissionButton, 205));
         self.permissionButton.frame = NSMakeRect(48, by + 1, permissionW, 34);
         CGFloat right = innerW - 12;
         if (!self.stopButton.hidden) {
@@ -949,7 +949,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
         }
         CGFloat available = MAX(0, right - (48 + permissionW) - 6);
         CGFloat effortW = ceil([self.modelButton.suffix sizeWithAttributes:@{NSFontAttributeName:self.modelButton.font}].width)+5;
-        CGFloat ideal = plyComposerButtonWidth(self.modelButton,245)-6+(self.modelButton.decorSymbol.length?20:0);
+        CGFloat ideal = roamComposerButtonWidth(self.modelButton,245)-6+(self.modelButton.decorSymbol.length?20:0);
         CGFloat ring = available >= MIN(92,ideal) + effortW + 27 ? 27 : 0;
         self.usageButton.hidden = !ring;
         CGFloat modelW = MIN(ideal, MAX(0, available - effortW - ring));
@@ -970,12 +970,12 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     // Keep the bottom controls anchored. Only the background stretches.
     // The text and insertion point translate together at their native scale.
     if (!animateHeight && !NSEqualSizes(previous,self.surface.frame.size)) {
-        [self.backdrop.layer removeAnimationForKey:@"ply.transform"];
-        [self.editorScroll.layer removeAnimationForKey:@"ply.transform.translation.y"];
-        [self.editorScroll.layer removeAnimationForKey:@"ply.transform.translation.x"];
+        [self.backdrop.layer removeAnimationForKey:@"roam.transform"];
+        [self.editorScroll.layer removeAnimationForKey:@"roam.transform.translation.y"];
+        [self.editorScroll.layer removeAnimationForKey:@"roam.transform.translation.x"];
     }
     if (animateHeight) {
-        CFTimeInterval seconds=plyChatMotion()*.72;
+        CFTimeInterval seconds=roamChatMotion()*.72;
         CALayer *background=self.backdrop.layer;
         CGRect oldBackground=background.presentationLayer ? background.presentationLayer.frame :
             CGRectMake(0,0,previous.width,previous.height);
@@ -992,7 +992,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     self.editor.frame = NSMakeRect(0, 0, MAX(0, self.editorScroll.contentSize.width),
                                    MAX(self.editorScroll.contentSize.height, ceil([self.editor.layoutManager usedRectForTextContainer:self.editor.textContainer].size.height+6)));
     // Resizing a split may move the active control into Composer options.
-    PlyComposerPopup *open=self.effortPopover.shown ? self.effortPopover : self.usagePopover;
+    RoamComposerPopup *open=self.effortPopover.shown ? self.effortPopover : self.usagePopover;
     if (open.shown) [self showPopup:open size:open.frame.size];
 }
 - (BOOL)measureEditor {
@@ -1008,24 +1008,24 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     return NO;
 }
 - (void)rebuildChips {
-    PlyComposerFlippedView *doc = [[PlyComposerFlippedView alloc] initWithFrame:NSZeroRect];
+    RoamComposerFlippedView *doc = [[RoamComposerFlippedView alloc] initWithFrame:NSZeroRect];
     __block CGFloat x = 0;
     [self.attachments enumerateObjectsUsingBlock:^(NSString *path, NSUInteger idx, __unused BOOL *stop) {
         NSString *name = path.lastPathComponent ?: path;
-        PlyComposerPanel *panel = [[PlyComposerPanel alloc] initWithFrame:NSZeroRect];
+        RoamComposerPanel *panel = [[RoamComposerPanel alloc] initWithFrame:NSZeroRect];
         panel.radius = 10;
-        CGFloat textWidth = ceil([name sizeWithAttributes:@{NSFontAttributeName:plyFont(12, NSFontWeightMedium)}].width);
+        CGFloat textWidth = ceil([name sizeWithAttributes:@{NSFontAttributeName:roamFont(12, NSFontWeightMedium)}].width);
         CGFloat width = MIN(220, MAX(82, textWidth + 67));
         panel.frame = NSMakeRect(x, 2, width, 40);
-        PlyComposerButton *preview = plyComposerButton(name, nil, [@"Preview " stringByAppendingString:path],
+        RoamComposerButton *preview = roamComposerButton(name, nil, [@"Preview " stringByAppendingString:path],
                                                         self, @selector(previewAttachment:));
-        preview.composerStyle = PlyComposerButtonAttachment;
-        preview.font = plyFont(12, NSFontWeightMedium);
-        preview.attachmentImage = plyComposerAttachmentImage(path);
+        preview.composerStyle = RoamComposerButtonAttachment;
+        preview.font = roamFont(12, NSFontWeightMedium);
+        preview.attachmentImage = roamComposerAttachmentImage(path);
         preview.tag = idx;
         preview.frame = NSMakeRect(3, 3, width - 27, 34);
         [panel addSubview:preview];
-        PlyComposerButton *remove = plyComposerButton(@"", @"xmark", [@"Remove attachment " stringByAppendingString:path],
+        RoamComposerButton *remove = roamComposerButton(@"", @"xmark", [@"Remove attachment " stringByAppendingString:path],
                                                        self, @selector(removeAttachment:));
         remove.tag = idx;
         remove.frame = NSMakeRect(width - 26, 8, 24, 24);
@@ -1040,21 +1040,21 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     if (sender.tag < 0 || (NSUInteger)sender.tag >= self.attachments.count) return;
     NSString *path = self.attachments[sender.tag];
     NSViewController *controller = [[NSViewController alloc] init];
-    NSView *view = [[PlyComposerFlippedView alloc] initWithFrame:NSMakeRect(0, 0, 320, 250)];
+    NSView *view = [[RoamComposerFlippedView alloc] initWithFrame:NSMakeRect(0, 0, 320, 250)];
     NSImageView *image = [[NSImageView alloc] initWithFrame:NSMakeRect(16, 12, 288, 174)];
-    image.image = plyComposerAttachmentImage(path);
+    image.image = roamComposerAttachmentImage(path);
     image.imageScaling = NSImageScaleProportionallyDown;
     [view addSubview:image];
-    NSTextField *name = plyComposerLabel(path.lastPathComponent, 14, NSColor.labelColor);
-    name.font = plyFont(14, NSFontWeightSemibold);
+    NSTextField *name = roamComposerLabel(path.lastPathComponent, 14, NSColor.labelColor);
+    name.font = roamFont(14, NSFontWeightSemibold);
     name.frame = NSMakeRect(16, 192, 288, 20);
     [view addSubview:name];
-    NSTextField *location = plyComposerLabel(path, 11, NSColor.secondaryLabelColor);
+    NSTextField *location = roamComposerLabel(path, 11, NSColor.secondaryLabelColor);
     location.toolTip = path;
     location.frame = NSMakeRect(16, 214, 218, 18);
     [view addSubview:location];
-    PlyComposerButton *open = plyComposerButton(@"Open", nil, @"Open attachment", self, @selector(openAttachment:));
-    open.composerStyle = PlyComposerButtonFooter;
+    RoamComposerButton *open = roamComposerButton(@"Open", nil, @"Open attachment", self, @selector(openAttachment:));
+    open.composerStyle = RoamComposerButtonFooter;
     open.tag = sender.tag;
     open.frame = NSMakeRect(243, 211, 60, 25);
     [view addSubview:open];
@@ -1071,22 +1071,22 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     [NSWorkspace.sharedWorkspace openURL:[NSURL fileURLWithPath:self.attachments[sender.tag]]];
 }
 - (void)rebuildQueue {
-    PlyComposerFlippedView *doc = [[PlyComposerFlippedView alloc] initWithFrame:NSZeroRect];
+    RoamComposerFlippedView *doc = [[RoamComposerFlippedView alloc] initWithFrame:NSZeroRect];
     CGFloat w = MAX(0, self.bounds.size.width);
     [self.queue enumerateObjectsUsingBlock:^(NSDictionary *item, NSUInteger idx, __unused BOOL *stop) {
         CGFloat y = idx * 36 + 3;
-        PlyComposerPanel *row = [[PlyComposerPanel alloc] initWithFrame:NSMakeRect(0, y, w, 34)];
+        RoamComposerPanel *row = [[RoamComposerPanel alloc] initWithFrame:NSMakeRect(0, y, w, 34)];
         row.radius = 10;
-        NSString *text = plyComposerString(item[@"text"]);
-        if (!text.length && [plyComposerArray(item[@"attachments"]) count]) text = @"Attachment";
-        NSTextField *label = plyComposerLabel(text, 12, NSColor.labelColor);
+        NSString *text = roamComposerString(item[@"text"]);
+        if (!text.length && [roamComposerArray(item[@"attachments"]) count]) text = @"Attachment";
+        NSTextField *label = roamComposerLabel(text, 12, NSColor.labelColor);
         label.frame = NSMakeRect(10, 7, MAX(0, w - 136), 20);
         label.toolTip = text;
         [row addSubview:label];
         NSArray *icons = @[@"pencil", @"chevron.up", @"chevron.down", @"xmark"];
         NSArray *tips = @[@"Edit queued message", @"Move queued message up", @"Move queued message down", @"Remove queued message"];
         for (NSUInteger op = 0; op < icons.count; op++) {
-            PlyComposerButton *button = plyComposerButton(@"", icons[op], tips[op], self, @selector(queueAction:));
+            RoamComposerButton *button = roamComposerButton(@"", icons[op], tips[op], self, @selector(queueAction:));
             button.tag = (NSInteger)(idx * 4 + op);
             button.enabled = !(op == 1 && idx == 0) && !(op == 2 && idx + 1 == self.queue.count);
             button.frame = NSMakeRect(MAX(0, w - 124) + op * 29, 3, 27, 28);
@@ -1102,12 +1102,12 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     CGFloat w = self.bounds.size.width;
     for (NSUInteger i = 0; i < MIN(self.suggestions.count, 5); i++) {
         NSDictionary *s = self.suggestions[i];
-        NSString *title = plyComposerString(s[@"title"]);
-        NSString *detail = plyComposerString(s[@"detail"]);
+        NSString *title = roamComposerString(s[@"title"]);
+        NSString *detail = roamComposerString(s[@"detail"]);
         NSString *display = detail.length ? [NSString stringWithFormat:@"%@   ·   %@", title, detail] : title;
-        PlyComposerButton *button = plyComposerButton(display, nil, display, self, @selector(selectSuggestion:));
+        RoamComposerButton *button = roamComposerButton(display, nil, display, self, @selector(selectSuggestion:));
         button.alignment = NSTextAlignmentLeft;
-        NSString *kind = plyComposerString(s[@"kind"]);
+        NSString *kind = roamComposerString(s[@"kind"]);
         NSString *symbol = [kind isEqual:@"file"] ? @"doc" : [kind isEqual:@"skill"] ? @"sparkles" : @"command";
         button.image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil];
         button.imagePosition = NSImageLeft;
@@ -1116,14 +1116,14 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
         button.frame = NSMakeRect(5, 5 + i * 30, MAX(0, w - 10), 28);
         [self.suggestView addSubview:button];
     }
-    [self.suggestView activate:(PlyComposerButton *)self.suggestView.subviews.firstObject keyboard:YES];
+    [self.suggestView activate:(RoamComposerButton *)self.suggestView.subviews.firstObject keyboard:YES];
 }
 - (void)apply:(NSDictionary *)model {
     if (![model isKindOfClass:NSDictionary.class]) return;
-    NSString *key = plyComposerString(model[@"key"]);
+    NSString *key = roamComposerString(model[@"key"]);
     BOOL newKey = !self.conversationKey || ![self.conversationKey isEqual:key];
     BOOL revisionChanged = !newKey && ![(self.state[@"draftRevision"] ?: @0) isEqual:(model[@"draftRevision"] ?: @0)];
-    NSArray *incomingQueue = plyComposerArray(model[@"queue"]);
+    NSArray *incomingQueue = roamComposerArray(model[@"queue"]);
     BOOL queueChanged = ![self.queue isEqual:incomingQueue];
     self.state = [model mutableCopy];
     self.editor.accessibilityLabel=[@"Message " stringByAppendingString:model[@"harnessName"] ?: @"agent"];
@@ -1136,9 +1136,9 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
         self.editingIndex = -1;
         self.savedDraft = nil;
         self.savedAttachments = nil;
-        self.attachments = [plyComposerArray(model[@"attachments"]) mutableCopy];
+        self.attachments = [roamComposerArray(model[@"attachments"]) mutableCopy];
         self.changing = YES;
-        self.editor.string = plyComposerString(model[@"draft"]);
+        self.editor.string = roamComposerString(model[@"draft"]);
         [self.editor setSelectedRange:NSMakeRange(self.editor.string.length, 0)];
         self.changing = NO;
         self.suggestions = @[];
@@ -1152,40 +1152,40 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
         if (!newKey && self.editingIndex >= 0 && (NSUInteger)self.editingIndex >= self.queue.count) [self cancelEdit:nil];
         [self rebuildQueue];
     }
-    NSString *modelName = plyComposerString(model[@"model"]);
-    for (NSDictionary *entry in plyComposerArray(model[@"models"])) {
+    NSString *modelName = roamComposerString(model[@"model"]);
+    for (NSDictionary *entry in roamComposerArray(model[@"models"])) {
         if ([entry[@"model"] isEqual:modelName] || [entry[@"id"] isEqual:modelName]) {
-            modelName = plyComposerString(entry[@"displayName"]).length ? entry[@"displayName"] : modelName;
+            modelName = roamComposerString(entry[@"displayName"]).length ? entry[@"displayName"] : modelName;
             break;
         }
     }
-    self.modelButton.title = modelName.length ? plyModelName(modelName) : @"Model";
+    self.modelButton.title = modelName.length ? roamModelName(modelName) : @"Model";
     self.modelButton.decorSymbol = [model[@"fast"] boolValue] ? @"bolt.fill" : nil;
     self.modelButton.decorColor = NSColor.systemBlueColor;
-    NSString *effort = plyComposerString(model[@"effort"]);
+    NSString *effort = roamComposerString(model[@"effort"]);
     if (self.effortPopover.shown && (newKey || [model[@"disabled"] boolValue])) [self.effortPopover close];
     if (newKey && self.usagePopover.shown) [self.usagePopover close];
-    if (!effort.length) effort=plyComposerString([self selectedModel][@"defaultReasoningEffort"]);
-    self.modelButton.suffix = plyEffortName(effort);
+    if (!effort.length) effort=roamComposerString([self selectedModel][@"defaultReasoningEffort"]);
+    self.modelButton.suffix = roamEffortName(effort);
     self.modelButton.accessibilityLabel = [NSString stringWithFormat:@"%@ %@, model and reasoning effort", self.modelButton.title,self.modelButton.suffix];
     [self.modelButton setNeedsDisplay:YES];
     if (self.effortPopover.shown) [self refreshEffort];
     if (self.usagePopover.shown) [self refreshUsage];
-    NSString *cwd = plyComposerString(model[@"cwd"]);
+    NSString *cwd = roamComposerString(model[@"cwd"]);
     self.directoryButton.title = cwd.length ? (cwd.lastPathComponent.length ? cwd.lastPathComponent : cwd) : @"Directory";
     self.directoryButton.toolTip = cwd.length ? cwd : @"Choose working directory";
     self.directoryButton.accessibilityLabel = self.directoryButton.toolTip;
     NSDictionary *selected=nil;
-    for (NSDictionary *option in plyComposerArray(model[@"permissionMenu"][@"choices"]))
+    for (NSDictionary *option in roamComposerArray(model[@"permissionMenu"][@"choices"]))
         if ([option[@"id"] isEqual:model[@"permission"]]) { selected=option; break; }
     self.permissionButton.title = selected[@"title"] ?: @"Permissions";
     self.permissionButton.accessibilityLabel=self.permissionButton.title;
     self.permissionButton.suffix=@"";
     BOOL unrestricted = [selected[@"warning"] boolValue];
-    self.permissionButton.titleColor = unrestricted ? plyPermissionWarningColor() : NSColor.labelColor;
+    self.permissionButton.titleColor = unrestricted ? roamPermissionWarningColor() : NSColor.labelColor;
     self.permissionButton.accessibilityLabel = [NSString stringWithFormat:@"%@, %@",
         self.permissionButton.title, selected[@"detail"] ?: @"Choose permission mode"];
-    self.moreButton.contentTintColor = unrestricted ? plyPermissionWarningColor() : NSColor.labelColor;
+    self.moreButton.contentTintColor = unrestricted ? roamPermissionWarningColor() : NSColor.labelColor;
     if (self.moreButton.tag != unrestricted) {
         self.moreButton.tag = unrestricted;
         NSImage *symbol = [NSImage imageWithSystemSymbolName:unrestricted ? @"exclamationmark.shield" : @"slider.horizontal.3"
@@ -1252,7 +1252,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     self.changing = YES;
     self.editor.string = text ?: @"";
     [self.editor setSelectedRange:NSMakeRange(self.editor.string.length, 0)];
-    self.attachments = [plyComposerArray(paths) mutableCopy];
+    self.attachments = [roamComposerArray(paths) mutableCopy];
     self.changing = NO;
     [self rebuildChips];
     [self updateSend];
@@ -1279,7 +1279,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     self.fileCacheRoot = root;
     self.fileCache = @[];
     self.fileCacheTime = nil;
-    __weak PlyAgentComposer *weakSelf = self;
+    __weak RoamAgentComposer *weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
         @autoreleasepool {
             NSURL *url = [NSURL fileURLWithPath:root isDirectory:YES];
@@ -1301,7 +1301,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
                     @"detail":isDir.boolValue ? @"Folder" : @"File"}];
             }
             dispatch_async(dispatch_get_main_queue(), ^{
-                PlyAgentComposer *strongSelf = weakSelf;
+                RoamAgentComposer *strongSelf = weakSelf;
                 if (!strongSelf || ![strongSelf.fileCacheRoot isEqual:root]) return;
                 strongSelf.fileCache = files;
                 strongSelf.fileCacheTime = NSDate.date;
@@ -1324,11 +1324,11 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     NSString *query = [token substringFromIndex:1];
     NSMutableArray *results = [NSMutableArray array];
     if ([marker isEqual:@"@"]) {
-        NSString *root = plyComposerString(self.state[@"cwd"]);
+        NSString *root = roamComposerString(self.state[@"cwd"]);
         if (self.fileCacheTime && -[self.fileCacheTime timeIntervalSinceNow] > 15) self.fileCacheRoot = nil;
         [self loadFilesForRoot:root];
         for (NSDictionary *file in self.fileCache) {
-            NSString *title = plyComposerString(file[@"title"]);
+            NSString *title = roamComposerString(file[@"title"]);
             if (!query.length || [title localizedCaseInsensitiveContainsString:query]) {
                 NSMutableDictionary *item = [file mutableCopy];
                 item[@"kind"] = @"file";
@@ -1337,12 +1337,12 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
             }
         }
     } else if ([marker isEqual:@"$"]) {
-        for (NSDictionary *skill in plyComposerArray(self.state[@"skills"])) {
+        for (NSDictionary *skill in roamComposerArray(self.state[@"skills"])) {
             if (skill[@"enabled"] && ![skill[@"enabled"] boolValue]) continue;
-            NSString *name = plyComposerString(skill[@"name"]);
+            NSString *name = roamComposerString(skill[@"name"]);
             if (!name.length || (query.length && ![name localizedCaseInsensitiveContainsString:query])) continue;
-            NSString *detail = plyComposerString(skill[@"shortDescription"]);
-            if (!detail.length) detail = plyComposerString(skill[@"description"]);
+            NSString *detail = roamComposerString(skill[@"shortDescription"]);
+            if (!detail.length) detail = roamComposerString(skill[@"description"]);
             [results addObject:@{@"kind":@"skill", @"title":name, @"detail":detail}];
             if (results.count == 5) break;
         }
@@ -1407,7 +1407,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     if ([self.state[@"disabled"] boolValue]) return NO;
     NSEventModifierFlags flags = event.modifierFlags & NSEventModifierFlagDeviceIndependentFlagsMask;
     unsigned short key = event.keyCode;
-    PlyComposerButton *suggestion = self.suggestView.activeRow;
+    RoamComposerButton *suggestion = self.suggestView.activeRow;
     if ((key == 36 || key == 76) && !(flags & NSEventModifierFlagShift)) {
         if (suggestion && self.suggestPrefix.length && ![self.suggestPrefix hasPrefix:@"/"]) {
             [self selectSuggestion:suggestion];
@@ -1418,7 +1418,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
             else [self send:nil];
         } else {
             BOOL steer = (flags & (NSEventModifierFlagCommand | NSEventModifierFlagControl)) != 0;
-            if ([self.state[@"running"] boolValue] && [NSUserDefaults.standardUserDefaults boolForKey:@"PlySteerOnReturn"])
+            if ([self.state[@"running"] boolValue] && [NSUserDefaults.standardUserDefaults boolForKey:@"RoamSteerOnReturn"])
                 steer = !steer;
             [self send:steer ? self : nil];
         }
@@ -1474,22 +1474,22 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
 - (void)restoreMessage:(NSDictionary *)message {
     NSMutableArray<NSString *> *paths=[NSMutableArray new];
     NSMutableArray<NSURL *> *created=[NSMutableArray new];
-    for (id value in plyComposerArray(message[@"attachments"])) {
+    for (id value in roamComposerArray(message[@"attachments"])) {
         if (![value isKindOfClass:NSDictionary.class]) continue;
         NSDictionary *entry=value;
-        NSString *type=plyComposerString(entry[@"type"]);
+        NSString *type=roamComposerString(entry[@"type"]);
         if ([type isEqual:@"file"] || [type isEqual:@"localImage"]) {
-            NSString *path=plyComposerString(entry[@"path"]);
+            NSString *path=roamComposerString(entry[@"path"]);
             if ([path hasPrefix:@"~/"]) path=path.stringByExpandingTildeInPath;
             if (path.isAbsolutePath) { if (![paths containsObject:path]) [paths addObject:path]; continue; }
         }
         if ([type isEqual:@"image"]) {
             NSDictionary *nested=[entry[@"image"] isKindOfClass:NSDictionary.class] ? entry[@"image"] : @{};
-            NSString *uri=plyComposerString(entry[@"url"]);
-            if (!uri.length) uri=plyComposerString(nested[@"url"]);
-            if (!uri.length) uri=plyComposerString(entry[@"data"]);
-            if (!uri.length) uri=plyComposerString(nested[@"data"]);
-            if (!uri.length) uri=plyComposerString(entry[@"image"]);
+            NSString *uri=roamComposerString(entry[@"url"]);
+            if (!uri.length) uri=roamComposerString(nested[@"url"]);
+            if (!uri.length) uri=roamComposerString(entry[@"data"]);
+            if (!uri.length) uri=roamComposerString(nested[@"data"]);
+            if (!uri.length) uri=roamComposerString(entry[@"image"]);
             NSRange comma=[uri rangeOfString:@","];
             if (uri.length <= 16*1024*1024 && comma.location != NSNotFound && comma.location < 64) {
                 NSString *header=[[uri substringToIndex:comma.location] lowercaseString];
@@ -1518,7 +1518,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
         [self showAttachmentError:@"This message contains an attachment that cannot be restored as a local file. Your draft was left unchanged."];
         return;
     }
-    [self replaceEditor:plyComposerString(message[@"text"]) attachments:paths];
+    [self replaceEditor:roamComposerString(message[@"text"]) attachments:paths];
     [self changed];
     [self focusEditor];
 }
@@ -1567,7 +1567,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
         self.savedAttachments = self.attachments.copy;
         self.editingIndex = idx;
         NSDictionary *entry = self.queue[idx];
-        [self replaceEditor:plyComposerString(entry[@"text"]) attachments:plyComposerArray(entry[@"attachments"])];
+        [self replaceEditor:roamComposerString(entry[@"text"]) attachments:roamComposerArray(entry[@"attachments"])];
         [self apply:self.state];
         [self focusEditor];
         return;
@@ -1625,7 +1625,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
 - (NSURL *)newImageURL {
     NSURL *base = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
     if (!base) return nil;
-    NSURL *dir = [[base URLByAppendingPathComponent:@"Ply" isDirectory:YES]
+    NSURL *dir = [[base URLByAppendingPathComponent:@"Roam" isDirectory:YES]
         URLByAppendingPathComponent:@"Agent Attachments" isDirectory:YES];
     if (![NSFileManager.defaultManager createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:nil]) return nil;
     return [dir URLByAppendingPathComponent:[NSUUID.UUID.UUIDString stringByAppendingPathExtension:@"png"]];
@@ -1654,11 +1654,11 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     panel.canChooseFiles = YES;
     panel.canChooseDirectories = YES;
     panel.allowsMultipleSelection = YES;
-    panel.directoryURL = [NSURL fileURLWithPath:plyComposerString(self.state[@"cwd"]) isDirectory:YES];
+    panel.directoryURL = [NSURL fileURLWithPath:roamComposerString(self.state[@"cwd"]) isDirectory:YES];
     NSString *key = self.conversationKey;
-    __weak PlyAgentComposer *weakSelf = self;
+    __weak RoamAgentComposer *weakSelf = self;
     [panel beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse result) {
-        PlyAgentComposer *strongSelf = weakSelf;
+        RoamAgentComposer *strongSelf = weakSelf;
         if (result != NSModalResponseOK || !strongSelf || ![strongSelf.conversationKey isEqual:key]) return;
         NSMutableArray *paths = [NSMutableArray array];
         for (NSURL *url in panel.URLs) if (url.isFileURL) [paths addObject:url.path];
@@ -1672,10 +1672,10 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     task.executableURL = [NSURL fileURLWithPath:@"/usr/sbin/screencapture"];
     task.arguments = @[@"-i", @"-x", url.path];
     NSString *key = self.conversationKey;
-    __weak PlyAgentComposer *weakSelf = self;
+    __weak RoamAgentComposer *weakSelf = self;
     task.terminationHandler = ^(__unused NSTask *completed) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            PlyAgentComposer *strongSelf = weakSelf;
+            RoamAgentComposer *strongSelf = weakSelf;
             if (![NSFileManager.defaultManager fileExistsAtPath:url.path]) return;
             if (strongSelf && [strongSelf.conversationKey isEqual:key] && ![strongSelf.state[@"disabled"] boolValue])
                 [strongSelf addPaths:@[url.path]];
@@ -1710,7 +1710,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     item.representedObject = [handler copy];
     [menu addItem:item];
 }
-- (PlyComposerButton *)visibleAnchor:(PlyComposerButton *)preferred {
+- (RoamComposerButton *)visibleAnchor:(RoamComposerButton *)preferred {
     if (preferred && !preferred.hidden) return preferred;
     return self.moreButton.hidden ? self.attachButton : self.moreButton;
 }
@@ -1722,16 +1722,16 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     self.permissionButton.selectedTint=active==self.permissionButton;
     self.modelButton.selectedTint=active==self.modelButton || [self.state[@"plan"] boolValue];
 }
-- (void)showPopup:(PlyComposerPopup *)panel size:(NSSize)size {
-    PlyComposerButton *button=panel==self.effortPopover ? self.modelButton : self.usageButton;
+- (void)showPopup:(RoamComposerPopup *)panel size:(NSSize)size {
+    RoamComposerButton *button=panel==self.effortPopover ? self.modelButton : self.usageButton;
     [panel showAt:[self visibleAnchor:button] size:size];
     [self updateMenuHighlights];
 }
-- (void)showComposerMenu:(NSMenu *)menu at:(PlyComposerButton *)button above:(BOOL)above {
+- (void)showComposerMenu:(NSMenu *)menu at:(RoamComposerButton *)button above:(BOOL)above {
     [self.effortPopover close];
     [self.usagePopover close];
-    PlyComposerButton *previous=self.menuAnchor;
-    PlyComposerButton *anchor=[self visibleAnchor:button];
+    RoamComposerButton *previous=self.menuAnchor;
+    RoamComposerButton *anchor=[self visibleAnchor:button];
     self.menuAnchor=anchor;
     [self updateMenuHighlights];
     NSPoint location=NSZeroPoint;
@@ -1744,20 +1744,20 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     NSMutableDictionary *next = [self.state mutableCopy];
     [next addEntriesFromDictionary:updates];
     [self apply:next];
-    [self emit:@{@"action":@"options", @"model":plyComposerString(next[@"model"]),
-        @"effort":plyComposerString(next[@"effort"]), @"permission":plyComposerString(next[@"permission"]),
+    [self emit:@{@"action":@"options", @"model":roamComposerString(next[@"model"]),
+        @"effort":roamComposerString(next[@"effort"]), @"permission":roamComposerString(next[@"permission"]),
         @"plan":@([next[@"plan"] boolValue]), @"fast":@([next[@"fast"] boolValue])}];
 }
 - (NSDictionary *)selectedModel {
-    NSString *model = plyComposerString(self.state[@"model"]);
-    for (NSDictionary *entry in plyComposerArray(self.state[@"models"]))
+    NSString *model = roamComposerString(self.state[@"model"]);
+    for (NSDictionary *entry in roamComposerArray(self.state[@"models"]))
         if ([entry[@"model"] isEqual:model] || [entry[@"id"] isEqual:model]) return entry;
     return @{};
 }
 - (BOOL)supportsFast {
     NSDictionary *model = [self selectedModel];
-    if ([plyComposerArray(model[@"additionalSpeedTiers"]) containsObject:@"fast"]) return YES;
-    for (NSDictionary *tier in plyComposerArray(model[@"serviceTiers"]))
+    if ([roamComposerArray(model[@"additionalSpeedTiers"]) containsObject:@"fast"]) return YES;
+    for (NSDictionary *tier in roamComposerArray(model[@"serviceTiers"]))
         if ([tier[@"id"] isEqual:@"fast"]) return YES;
     return NO;
 }
@@ -1768,37 +1768,37 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     self.effortContent.hidden = YES;
     self.modelContent.hidden = NO;
     for (NSView *view in self.modelList.subviews.copy) [view removeFromSuperview];
-    NSString *current = plyComposerString(self.state[@"model"]);
+    NSString *current = roamComposerString(self.state[@"model"]);
     CGFloat y = 0;
-    PlyModelRow *active=nil;
-    for (NSDictionary *entry in plyComposerArray(self.state[@"models"])) {
+    RoamModelRow *active=nil;
+    for (NSDictionary *entry in roamComposerArray(self.state[@"models"])) {
         if ([entry[@"hidden"] boolValue]) continue;
-        NSString *identifier = plyComposerString(entry[@"model"]);
-        if (!identifier.length) identifier = plyComposerString(entry[@"id"]);
+        NSString *identifier = roamComposerString(entry[@"model"]);
+        if (!identifier.length) identifier = roamComposerString(entry[@"id"]);
         if (!identifier.length) continue;
-        NSString *name = plyComposerString(entry[@"displayName"]);
+        NSString *name = roamComposerString(entry[@"displayName"]);
         BOOL selected = [current isEqual:identifier] || [current isEqual:entry[@"id"]];
-        PlyModelRow *row=[[PlyModelRow alloc] initWithFrame:NSZeroRect];
+        RoamModelRow *row=[[RoamModelRow alloc] initWithFrame:NSZeroRect];
         row.target=self;
         row.action=@selector(selectModel:);
         row.bordered=NO;
         row.focusRingType=NSFocusRingTypeNone;
-        row.font=plyFont(13, NSFontWeightRegular);
-        row.title=plyModelName(name.length ? name : identifier);
-        row.composerStyle=PlyComposerButtonFooter;
+        row.font=roamFont(13, NSFontWeightRegular);
+        row.title=roamModelName(name.length ? name : identifier);
+        row.composerStyle=RoamComposerButtonFooter;
         row.titleColor=NSColor.labelColor;
         row.reservesCheckmark=YES;
         if (selected) { row.decorSymbol=@"checkmark"; active=row; }
         if (!active) active=row;
-        row.toolTip = plyComposerString(entry[@"description"]);
-        row.accessibilityLabel = [NSString stringWithFormat:@"%@%@", plyModelName(name.length ? name : identifier), selected ? @", selected" : @""];
+        row.toolTip = roamComposerString(entry[@"description"]);
+        row.accessibilityLabel = [NSString stringWithFormat:@"%@%@", roamModelName(name.length ? name : identifier), selected ? @", selected" : @""];
         row.identifier=identifier;
         row.frame = NSMakeRect(0,y,0,34);
         [self.modelList addSubview:row];
         y += 34;
     }
     if (!y) {
-        NSTextField *empty = plyComposerLabel(@"No models available", 14, NSColor.secondaryLabelColor);
+        NSTextField *empty = roamComposerLabel(@"No models available", 14, NSColor.secondaryLabelColor);
         empty.frame = NSMakeRect(10, 8, 280, 20);
         [self.modelList addSubview:empty];
         y = 34;
@@ -1819,32 +1819,32 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     }
     [self.modelList setFrameSize:NSMakeSize(width,y)];
     for (NSView *child in self.modelList.subviews)
-        if ([child isKindOfClass:PlyModelRow.class]) [child setFrameSize:NSMakeSize(width-gutter,34)];
+        if ([child isKindOfClass:RoamModelRow.class]) [child setFrameSize:NSMakeSize(width-gutter,34)];
     [self.modelListScroll.contentView scrollToPoint:NSZeroPoint];
     [self.modelListScroll reflectScrolledClipView:self.modelListScroll.contentView];
     [self showPopup:self.effortPopover size:NSMakeSize(332, listHeight+50)];
-    plyChatReveal(self.modelContent,8,0);
+    roamChatReveal(self.modelContent,8,0);
     [self.effortPopover makeFirstResponder:active ?: self.modelBack];
 }
 - (void)selectModel:(NSButton *)sender {
     // Options can refresh while the panel is open. Never select by stale index.
     NSString *model=sender.identifier;
     NSDictionary *entry=nil;
-    for (NSDictionary *candidate in plyComposerArray(self.state[@"models"])) {
+    for (NSDictionary *candidate in roamComposerArray(self.state[@"models"])) {
         if ([candidate[@"hidden"] boolValue]) continue;
-        NSString *identifier=plyComposerString(candidate[@"model"]);
+        NSString *identifier=roamComposerString(candidate[@"model"]);
         if ([model isEqual:identifier.length ? identifier : candidate[@"id"]]) {
             entry=candidate;
             break;
         }
     }
     if (!entry) { [self modelMenu:nil]; return; }
-    NSString *effort = plyComposerString(self.state[@"effort"]);
-    BOOL supported = NO, fast = [plyComposerArray(entry[@"additionalSpeedTiers"]) containsObject:@"fast"];
-    for (NSDictionary *option in plyComposerArray(entry[@"supportedReasoningEfforts"]))
+    NSString *effort = roamComposerString(self.state[@"effort"]);
+    BOOL supported = NO, fast = [roamComposerArray(entry[@"additionalSpeedTiers"]) containsObject:@"fast"];
+    for (NSDictionary *option in roamComposerArray(entry[@"supportedReasoningEfforts"]))
         if ([option[@"reasoningEffort"] isEqual:effort]) supported = YES;
-    for (NSDictionary *tier in plyComposerArray(entry[@"serviceTiers"])) if ([tier[@"id"] isEqual:@"fast"]) fast = YES;
-    if (!supported) effort = plyComposerString(entry[@"defaultReasoningEffort"]);
+    for (NSDictionary *tier in roamComposerArray(entry[@"serviceTiers"])) if ([tier[@"id"] isEqual:@"fast"]) fast = YES;
+    if (!supported) effort = roamComposerString(entry[@"defaultReasoningEffort"]);
     NSMutableDictionary *updates = [@{@"model":model, @"effort":effort} mutableCopy];
     if (!fast) updates[@"fast"] = @NO;
     [self changeOptions:updates];
@@ -1857,7 +1857,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     self.effortContent.hidden = NO;
     [self refreshEffort];
     [self showPopup:self.effortPopover size:NSMakeSize(332,126)];
-    if (returning) plyChatReveal(self.effortContent,-8,0);
+    if (returning) roamChatReveal(self.effortContent,-8,0);
     [self.effortPopover makeFirstResponder:self.effortSlider.enabled ? self.effortSlider : self.chooseModel];
 }
 - (void)usageMenu:(id)sender {
@@ -1908,23 +1908,23 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     if (rows.count == 1) [rows addObject:@[@"Quota", @"Rate limits unavailable"]];
     CGFloat height = 48;
     for (NSArray *row in rows) height += row.count > 2 ? 66 : 46;
-    NSTextField *heading = plyComposerLabel(@"Usage and limits", 16, NSColor.labelColor);
-    heading.font = plyFont(16, NSFontWeightSemibold);
+    NSTextField *heading = roamComposerLabel(@"Usage and limits", 16, NSColor.labelColor);
+    heading.font = roamFont(16, NSFontWeightSemibold);
     heading.frame = NSMakeRect(16,height-35,292,22);
     [root addSubview:heading];
     CGFloat y = height-63;
     for (NSArray<NSString *> *row in rows) {
-        NSTextField *label = plyComposerLabel(row[0], 13, NSColor.labelColor);
-        label.font = plyFont(13, NSFontWeightMedium);
+        NSTextField *label = roamComposerLabel(row[0], 13, NSColor.labelColor);
+        label.font = roamFont(13, NSFontWeightMedium);
         label.frame = NSMakeRect(16,y,292,18);
         [root addSubview:label];
-        NSTextField *value = plyComposerLabel(row[1], 12, NSColor.secondaryLabelColor);
+        NSTextField *value = roamComposerLabel(row[1], 12, NSColor.secondaryLabelColor);
         value.frame = NSMakeRect(16,y-20,292,18);
         value.selectable = YES;
         value.toolTip = row[1];
         [root addSubview:value];
         if (row.count > 2) {
-            NSTextField *reset = plyComposerLabel(row[2], 12, NSColor.secondaryLabelColor);
+            NSTextField *reset = roamComposerLabel(row[2], 12, NSColor.secondaryLabelColor);
             reset.frame = NSMakeRect(16,y-38,292,18);
             reset.selectable = YES;
             [root addSubview:reset];
@@ -1936,21 +1936,21 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
 - (void)refreshEffort {
     NSDictionary *model = [self selectedModel];
     NSMutableArray *levels = [NSMutableArray new];
-    for (NSDictionary *option in plyComposerArray(model[@"supportedReasoningEfforts"])) {
-        NSString *level = plyComposerString(option[@"reasoningEffort"]);
+    for (NSDictionary *option in roamComposerArray(model[@"supportedReasoningEfforts"])) {
+        NSString *level = roamComposerString(option[@"reasoningEffort"]);
         if (level.length) [levels addObject:level];
     }
     BOOL persistent = [levels containsObject:@"persistent"];
     [levels removeObject:@"persistent"];
     self.effortLevels = levels;
-    NSString *base = plyComposerString(model[@"defaultReasoningEffort"]);
-    NSString *current = plyComposerString(self.state[@"effort"]);
+    NSString *base = roamComposerString(model[@"defaultReasoningEffort"]);
+    NSString *current = roamComposerString(self.state[@"effort"]);
     if (!current.length) current = base;
     NSUInteger index = [levels indexOfObject:current];
     self.chooseModel.title=self.modelButton.title;
     if (!self.effortSlider.pointerTracking)
         self.chooseModel.effort = !levels.count && !persistent ? @"Reasoning unavailable" :
-            current.length ? plyEffortName(current) : @"Default";
+            current.length ? roamEffortName(current) : @"Default";
     self.effortSlider.enabled = levels.count > 1;
     self.effortSlider.hidden = !levels.count;
     self.effortSlider.maxValue = MAX(1,(NSInteger)levels.count-1);
@@ -1983,7 +1983,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     }
     NSInteger index = self.effortSlider.integerValue;
     if (sender == self.persistentButton) {
-        NSString *base = plyComposerString([self selectedModel][@"defaultReasoningEffort"]);
+        NSString *base = roamComposerString([self selectedModel][@"defaultReasoningEffort"]);
         [self changeOptions:@{@"effort":[self.state[@"effort"] isEqual:@"persistent"] ? base : @"persistent"}];
         return;
     }
@@ -1991,8 +1991,8 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     if (index >= 0 && index < (NSInteger)self.effortLevels.count && ![self.effortLevels[index] isEqual:self.state[@"effort"]])
         [self changeOptions:@{@"effort":self.effortLevels[index]}];
 }
-- (PlyComposerPopup *)composerPopupWithSize:(NSSize)size {
-    PlyComposerPopup *panel = [[PlyComposerPopup alloc] initWithContentRect:NSMakeRect(0,0,size.width,size.height)
+- (RoamComposerPopup *)composerPopupWithSize:(NSSize)size {
+    RoamComposerPopup *panel = [[RoamComposerPopup alloc] initWithContentRect:NSMakeRect(0,0,size.width,size.height)
         styleMask:NSWindowStyleMaskBorderless | NSWindowStyleMaskNonactivatingPanel
         backing:NSBackingStoreBuffered defer:NO];
     panel.opaque = NO;
@@ -2002,7 +2002,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     panel.releasedWhenClosed = NO;
     panel.delegate = self;
     NSViewController *vc = [NSViewController new];
-    vc.view = [[PlyComposerPopupBackground alloc] initWithFrame:NSMakeRect(0,0,size.width,size.height)];
+    vc.view = [[RoamComposerPopupBackground alloc] initWithFrame:NSMakeRect(0,0,size.width,size.height)];
     panel.contentViewController = vc;
     return panel;
 }
@@ -2033,26 +2033,26 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
         self.modelListScroll.autohidesScrollers = YES;
         self.modelListScroll.horizontalScrollElasticity=NSScrollElasticityNone;
         self.modelListScroll.verticalScroller.controlSize=NSControlSizeSmall;
-        self.modelList=[[PlyComposerList alloc] initWithFrame:NSZeroRect];
+        self.modelList=[[RoamComposerList alloc] initWithFrame:NSZeroRect];
         self.modelListScroll.contentView.postsBoundsChangedNotifications=YES;
         [NSNotificationCenter.defaultCenter addObserver:self.modelList selector:@selector(clipScrolled:)
             name:NSViewBoundsDidChangeNotification object:self.modelListScroll.contentView];
         self.modelListScroll.documentView = self.modelList;
         [self.modelContent addSubview:self.modelListScroll];
-        PlyComposerButton *back=plyComposerButton(@"Reasoning effort",nil,@"Back to reasoning effort",self,@selector(showEffortContent));
-        back.composerStyle=PlyComposerButtonFooter;
+        RoamComposerButton *back=roamComposerButton(@"Reasoning effort",nil,@"Back to reasoning effort",self,@selector(showEffortContent));
+        back.composerStyle=RoamComposerButtonFooter;
         back.decorSymbol=@"chevron.left";
-        back.font=plyFont(14, NSFontWeightMedium);
+        back.font=roamFont(14, NSFontWeightMedium);
         self.modelBack=back;
         [self.modelContent addSubview:back];
-        self.chooseModel=[[PlyModelChoice alloc] initWithFrame:NSMakeRect(45,59,242,56)];
+        self.chooseModel=[[RoamModelChoice alloc] initWithFrame:NSMakeRect(45,59,242,56)];
         self.chooseModel.target=self;
         self.chooseModel.action=@selector(modelMenu:);
         self.chooseModel.bordered=NO;
         self.chooseModel.toolTip=@"Choose model";
         [self.effortContent addSubview:self.chooseModel];
-        PlyComposerButton *(^control)(NSString *,NSString *,CGFloat,CGFloat) = ^PlyComposerButton *(NSString *icon,NSString *name,CGFloat x,CGFloat y) {
-            PlyComposerButton *button=plyComposerButton(@"",icon,name,self,@selector(adjustEffort:));
+        RoamComposerButton *(^control)(NSString *,NSString *,CGFloat,CGFloat) = ^RoamComposerButton *(NSString *icon,NSString *name,CGFloat x,CGFloat y) {
+            RoamComposerButton *button=roamComposerButton(@"",icon,name,self,@selector(adjustEffort:));
             button.frame=NSMakeRect(x,y,36,36);
             [self.effortContent addSubview:button];
             return button;
@@ -2061,7 +2061,7 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
         self.resetEffort = control(@"arrow.counterclockwise",@"Reset reasoning effort",289,75);
         self.persistentButton = control(@"infinity",@"Persistent · Keep working on long-running tasks",279,13);
 
-        self.effortSlider = [[PlyEffortSlider alloc] initWithFrame:NSZeroRect];
+        self.effortSlider = [[RoamEffortSlider alloc] initWithFrame:NSZeroRect];
         self.effortSlider.target = self;
         self.effortSlider.action = @selector(adjustEffort:);
         self.effortSlider.frame = NSMakeRect(15,10,253,41);
@@ -2069,11 +2069,11 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
         self.effortSlider.continuous = NO;
         self.effortSlider.allowsTickMarkValuesOnly = YES;
         self.effortSlider.accessibilityLabel = @"Reasoning effort";
-        __weak PlyAgentComposer *weakSelf = self;
+        __weak RoamAgentComposer *weakSelf = self;
         self.effortSlider.preview = ^(NSInteger index) {
-            PlyAgentComposer *composer = weakSelf;
+            RoamAgentComposer *composer = weakSelf;
             if (index >= 0 && index < (NSInteger)composer.effortLevels.count) {
-                composer.chooseModel.effort = plyEffortName(composer.effortLevels[index]);
+                composer.chooseModel.effort = roamEffortName(composer.effortLevels[index]);
                 composer.effortSlider.accessibilityValueDescription = composer.chooseModel.effort;
                 [composer.chooseModel displayIfNeeded];
             }
@@ -2085,15 +2085,15 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
 }
 - (NSMenu *)permissionChoices {
     NSDictionary *spec=self.state[@"permissionMenu"];
-    NSArray *choices=plyComposerArray(spec[@"choices"]);
+    NSArray *choices=roamComposerArray(spec[@"choices"]);
     if (!choices.count) return nil;
     NSMenu *menu=[[NSMenu alloc] initWithTitle:spec[@"title"]];
     menu.autoenablesItems=NO;
-    menu.font=plyFont(16, NSFontWeightRegular);
+    menu.font=roamFont(16, NSFontWeightRegular);
     menu.minimumWidth=410;
     __weak typeof(self) weakSelf=self;
     NSString *key=self.conversationKey;
-    NSURL *help=[NSURL URLWithString:plyComposerString(spec[@"help"])];
+    NSURL *help=[NSURL URLWithString:roamComposerString(spec[@"help"])];
     if ([help.scheme isEqual:@"https"]) {
         [self addMenuItem:menu title:spec[@"title"] checked:NO enabled:YES handler:^{
             [weakSelf emit:@{@"action":@"link",@"url":help.absoluteString}];
@@ -2118,17 +2118,17 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
         item.subtitle=choice[@"detail"];
         if ([choice[@"warning"] boolValue]) {
             BOOL checked = [identifier isEqual:self.state[@"permission"]];
-            NSString *warning = plyComposerString(choice[@"warningTitle"]);
+            NSString *warning = roamComposerString(choice[@"warningTitle"]);
             NSString *title = [NSString stringWithFormat:@"⚠ %@%@%@%@", item.title,
                 warning.length ? @" · " : @"", warning, checked ? @"  ✓" : @""];
             item.attributedTitle = [[NSAttributedString alloc] initWithString:title attributes:@{
-                NSFontAttributeName:menu.font, NSForegroundColorAttributeName:plyPermissionWarningColor()}];
+                NSFontAttributeName:menu.font, NSForegroundColorAttributeName:roamPermissionWarningColor()}];
             // Keep the native checked state for accessibility and draw its mark at the end.
             item.onStateImage = [NSImage imageWithSize:NSMakeSize(14, 14) flipped:NO
                 drawingHandler:^BOOL(__unused NSRect rect) { return YES; }];
         }
     }
-    NSString *footer = plyComposerString(spec[@"footer"]);
+    NSString *footer = roamComposerString(spec[@"footer"]);
     if (footer.length) {
         [menu addItem:NSMenuItem.separatorItem];
         [self addMenuItem:menu title:footer checked:NO enabled:NO handler:nil];
@@ -2141,19 +2141,19 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     [self showComposerMenu:menu at:self.permissionButton above:YES];
 }
 - (void)optionsMenu:(id)sender {
-    __weak PlyAgentComposer *weakSelf = self;
+    __weak RoamAgentComposer *weakSelf = self;
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Composer options"];
     if (self.voiceButton.hidden)
         [self addMenuItem:menu title:@"Start dictation" checked:NO enabled:self.voiceButton.enabled handler:^{ [weakSelf dictate:nil]; }];
     [self addMenuItem:menu title:@"Model…" checked:NO enabled:YES handler:^{ [weakSelf modelMenu:nil]; }];
     [self addMenuItem:menu title:@"Reasoning effort…" checked:NO enabled:YES handler:^{ [weakSelf effortMenu:nil]; }];
     BOOL unrestricted = NO;
-    for (NSDictionary *choice in plyComposerArray(self.state[@"permissionMenu"][@"choices"]))
+    for (NSDictionary *choice in roamComposerArray(self.state[@"permissionMenu"][@"choices"]))
         if ([choice[@"id"] isEqual:self.state[@"permission"]]) unrestricted = [choice[@"warning"] boolValue];
     NSString *permissionTitle = unrestricted ? @"Permission mode… · ⚠ Unrestricted access" : @"Permission mode…";
     [self addMenuItem:menu title:permissionTitle checked:NO enabled:self.permissionButton.enabled handler:^{ [weakSelf permissionMenu:nil]; }];
     if (unrestricted) menu.itemArray.lastObject.attributedTitle = [[NSAttributedString alloc]
-        initWithString:permissionTitle attributes:@{NSForegroundColorAttributeName:plyPermissionWarningColor()}];
+        initWithString:permissionTitle attributes:@{NSForegroundColorAttributeName:roamPermissionWarningColor()}];
     [menu addItem:NSMenuItem.separatorItem];
     [self addMenuItem:menu title:@"Plan mode" checked:[self.state[@"plan"] boolValue] enabled:YES handler:^{
         [weakSelf changeOptions:@{@"plan":@(![weakSelf.state[@"plan"] boolValue])}];
@@ -2161,16 +2161,16 @@ static NSImage *plyComposerAttachmentImage(NSString *path) {
     [self addMenuItem:menu title:@"Fast mode" checked:[self.state[@"fast"] boolValue] enabled:[self supportsFast] handler:^{
         [weakSelf changeOptions:@{@"fast":@(![weakSelf.state[@"fast"] boolValue])}];
     }];
-    BOOL swap = [NSUserDefaults.standardUserDefaults boolForKey:@"PlySteerOnReturn"];
+    BOOL swap = [NSUserDefaults.standardUserDefaults boolForKey:@"RoamSteerOnReturn"];
     [self addMenuItem:menu title:@"Return steers during a turn" checked:swap enabled:YES handler:^{
-        [NSUserDefaults.standardUserDefaults setBool:!swap forKey:@"PlySteerOnReturn"];
+        [NSUserDefaults.standardUserDefaults setBool:!swap forKey:@"RoamSteerOnReturn"];
     }];
     [menu addItem:NSMenuItem.separatorItem];
     [self addMenuItem:menu title:@"Usage and limits…" checked:NO enabled:YES handler:^{ [weakSelf usageMenu:nil]; }];
-    [self showComposerMenu:menu at:[sender isKindOfClass:PlyComposerButton.class] ? sender : self.moreButton above:NO];
+    [self showComposerMenu:menu at:[sender isKindOfClass:RoamComposerButton.class] ? sender : self.moreButton above:NO];
 }
 - (void)attach:(id)sender {
-    __weak PlyAgentComposer *weakSelf = self;
+    __weak RoamAgentComposer *weakSelf = self;
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Attach context"];
     [self addMenuItem:menu title:@"Working directory…" checked:NO enabled:YES handler:^{ [weakSelf directory:nil]; }];
     [self addMenuItem:menu title:@"Composer settings…" checked:NO enabled:YES handler:^{ [weakSelf optionsMenu:weakSelf.attachButton]; }];

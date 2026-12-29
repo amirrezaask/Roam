@@ -18,8 +18,8 @@ pub(crate) struct Check {
 }
 impl Check {
     pub(crate) fn new() -> Option<Self> {
-        let url = std::env::var("PLY_CHECK_URL").ok()?;
-        (std::env::var("PLY_CHECK_M2").as_deref() == Ok("1")
+        let url = std::env::var("ROAM_CHECK_URL").ok()?;
+        (std::env::var("ROAM_CHECK_M2").as_deref() == Ok("1")
             && url.starts_with("http://127.0.0.1:"))
         .then(|| Self {
             url,
@@ -63,10 +63,10 @@ impl Check {
                 assert!(!output().trim().is_empty(), "missing prompt");
                 assert!(!s.engine.job_running(id), "idle shell reported busy");
                 s.engine
-                    .terminal_action(id, 200, "cd /private/tmp && printf 'Ply%s\n' Ready");
+                    .terminal_action(id, 200, "cd /private/tmp && printf 'Roam%s\n' Ready");
             }
             2 => {
-                assert!(output().contains("PlyReady"));
+                assert!(output().contains("RoamReady"));
                 assert_eq!(s.engine.terminal_value(id, 3), "/private/tmp");
                 self.count = s.engine.terminal_value(id, 9).parse().unwrap();
                 s.command(77, tx);
@@ -83,7 +83,7 @@ impl Check {
                 assert_eq!(s.ws.id(), id);
                 assert!(s.zoomed());
                 s.engine
-                    .terminal_action(id, 200, "sleep 3 && printf 'Ply%s\n' Done");
+                    .terminal_action(id, 200, "sleep 3 && printf 'Roam%s\n' Done");
             }
             3 => {
                 s.engine.check_restore();
@@ -116,7 +116,7 @@ impl Check {
             }
             8 => {
                 assert_eq!(s.ws.id(), id);
-                assert!(output().contains("PlyDone"));
+                assert!(output().contains("RoamDone"));
                 assert!(!s.engine.job_running(id));
                 s.input(
                     Input {
@@ -130,7 +130,7 @@ impl Check {
             9 => s.engine.terminal_action(s.ws.id(), 200, "exit"),
             10 => {
                 assert_eq!(s.ws.id(), id);
-                assert!(output().contains("PlyDone"));
+                assert!(output().contains("RoamDone"));
                 s.engine.terminal_action(id, 202, "");
             }
             11 => {
@@ -143,7 +143,7 @@ impl Check {
                 s.engine.terminal_action(id, 116, "");
                 s.engine.terminal_action(id, 115, "");
                 s.engine.terminal_action(id, 204, "");
-                assert!(s.engine.terminal_value(id, 5).contains("PlyDone"));
+                assert!(s.engine.terminal_value(id, 5).contains("RoamDone"));
                 s.input(
                     Input {
                         code: 118,
@@ -151,8 +151,8 @@ impl Check {
                     },
                     tx,
                 );
-                s.results("$ PlyDone");
-                s.finish_editor("$ PlyDone", false, 0, tx);
+                s.results("$ RoamDone");
+                s.finish_editor("$ RoamDone", false, 0, tx);
             }
             13 => {
                 assert_eq!(s.engine.terminal_value(id, 6), "found");
@@ -376,7 +376,7 @@ impl Check {
                 Instant::now() + Duration::from_millis(if self.step == 1 { 1800 } else { 750 });
             return true;
         }
-        if std::env::var_os("PLY_CHECK_M11").is_some() {
+        if std::env::var_os("ROAM_CHECK_M11").is_some() {
             return self.exercise_agents(s, tx);
         }
         if self.step == 36 && self.mixed > 0 {
@@ -406,7 +406,7 @@ impl Check {
             return false;
         }
         let count = parts[1].parse::<u32>().unwrap();
-        if std::env::var_os("PLY_CHECK_M10").is_some() {
+        if std::env::var_os("ROAM_CHECK_M10").is_some() {
             self.check_terminal(s, tx);
             self.step += 1;
             self.after =
@@ -414,7 +414,7 @@ impl Check {
             return true;
         }
         let mut delay = 110;
-        if self.step == 26 && std::env::var_os("PLY_CHECK_M9").is_some() && self.mixed < 10 {
+        if self.step == 26 && std::env::var_os("ROAM_CHECK_M9").is_some() && self.mixed < 10 {
             self.check_mixed(s, tx);
             self.mixed += 1;
             self.after = Instant::now() + Duration::from_millis(365);
@@ -447,7 +447,7 @@ impl Check {
             }
             4 => {
                 let result = s.engine.page_title(3);
-                if !result.starts_with("Ply scroll ") || count <= self.count {
+                if !result.starts_with("Roam scroll ") || count <= self.count {
                     self.after = Instant::now() + Duration::from_millis(150);
 
                     return false;
@@ -606,7 +606,7 @@ impl Check {
                 println!(
                     "M2 verified live form and scroll state, visible tiles and sibling timer, layout and lifecycle"
                 );
-                if std::env::var_os("PLY_CHECK_M3").is_some() {
+                if std::env::var_os("ROAM_CHECK_M3").is_some() {
                     s.command(33, tx);
                     assert_eq!(s.ws.active, 1);
                     assert!(s.editing);
@@ -715,7 +715,7 @@ impl Check {
                 println!(
                     "M3 verified flat tabs, sidebar, palette, immediate empty tabs, same-site and external links"
                 );
-                if std::env::var_os("PLY_CHECK_M8").is_some() {
+                if std::env::var_os("ROAM_CHECK_M8").is_some() {
                     s.ws.prefs.startup.suspend = true;
                     s.create_tab(&self.url, None, String::new(), tx);
                     s.ws.tabs[0].inactive_since = Some(Instant::now() - Duration::from_secs(901));

@@ -1,12 +1,12 @@
 #import <MetalKit/MetalKit.h>
 
 // The tile owns the surface, even while reparented to a detached window.
-@interface PlyMetalTest : MTKView
+@interface RoamMetalTest : MTKView
 @property(nonatomic, strong) id<MTLCommandQueue> queue;
 @property(nonatomic, strong) NSTextField *field;
 @property(nonatomic, strong) id<MTLCommandBuffer> frameCommand;
 @end
-@implementation PlyMetalTest
+@implementation RoamMetalTest
 - (void)layout {
     [super layout];
     CGFloat width = MIN(270, MAX(1, NSWidth(self.bounds) - 24));
@@ -24,10 +24,10 @@
 }
 @end
 
-void *ply_test_surface(int pane) {
+void *roam_test_surface(int pane) {
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();
     if (!device) return NULL;
-    PlyMetalTest *surface = [[PlyMetalTest alloc] initWithFrame:NSMakeRect(0,0,320,200) device:device];
+    RoamMetalTest *surface = [[RoamMetalTest alloc] initWithFrame:NSMakeRect(0,0,320,200) device:device];
     surface.queue = [device newCommandQueue];
     if (!surface.queue) return NULL;
     surface.paused = YES;
@@ -35,40 +35,40 @@ void *ply_test_surface(int pane) {
     surface.field = [NSTextField textFieldWithString:@""];
     surface.field.placeholderString = @"Metal test · Type to check focus";
     [surface addSubview:surface.field];
-    [(__bridge NSView *)ply_tile(pane) addSubview:surface];
+    [(__bridge NSView *)roam_tile(pane) addSubview:surface];
     return (__bridge void *)surface;
 }
-void ply_surface_focus(void *handle) {
-    if ([terminal(handle) isKindOfClass:PlyAgent.class]) {
-        PlyAgent *a=(__bridge PlyAgent *)handle;
+void roam_surface_focus(void *handle) {
+    if ([terminal(handle) isKindOfClass:RoamAgent.class]) {
+        RoamAgent *a=(__bridge RoamAgent *)handle;
         if (![a.window.firstResponder isKindOfClass:NSView.class] || ![(NSView *)a.window.firstResponder isDescendantOf:a])
             [a.composer focusEditor];
         return;
     }
-    if ([terminal(handle) isKindOfClass:PlyTerminal.class]) {
-        PlyTerminal *t=terminal(handle);
+    if ([terminal(handle) isKindOfClass:RoamTerminal.class]) {
+        RoamTerminal *t=terminal(handle);
         if (!t.search.currentEditor) [t.window makeFirstResponder:t];
         return;
     }
-    PlyMetalTest *surface = (__bridge PlyMetalTest *)handle;
+    RoamMetalTest *surface = (__bridge RoamMetalTest *)handle;
     if (!surface.field.currentEditor)
         [surface.window makeFirstResponder:surface.field];
 }
-bool ply_surface_dirty(void *handle) {
-    if ([terminal(handle) isKindOfClass:PlyAgent.class]) return [((__bridge PlyAgent *)handle).model[@"running"] boolValue];
-    if ([terminal(handle) isKindOfClass:PlyTerminal.class]) return ply_terminal_busy(handle);
-    NSTextField *field = ((__bridge PlyMetalTest *)handle).field;
+bool roam_surface_dirty(void *handle) {
+    if ([terminal(handle) isKindOfClass:RoamAgent.class]) return [((__bridge RoamAgent *)handle).model[@"running"] boolValue];
+    if ([terminal(handle) isKindOfClass:RoamTerminal.class]) return roam_terminal_busy(handle);
+    NSTextField *field = ((__bridge RoamMetalTest *)handle).field;
     return (field.currentEditor.string ?: field.stringValue).length > 0;
 }
-void ply_surface_clear(void *handle) {
-    if ([terminal(handle) isKindOfClass:PlyAgent.class]) return;
-    if ([terminal(handle) isKindOfClass:PlyTerminal.class]) return;
-    NSTextField *field = ((__bridge PlyMetalTest *)handle).field;
+void roam_surface_clear(void *handle) {
+    if ([terminal(handle) isKindOfClass:RoamAgent.class]) return;
+    if ([terminal(handle) isKindOfClass:RoamTerminal.class]) return;
+    NSTextField *field = ((__bridge RoamMetalTest *)handle).field;
     field.currentEditor.string = @"";
     field.stringValue = @"";
 }
-bool ply_surface_probe(void *handle, bool compose) {
-    PlyMetalTest *surface = (__bridge PlyMetalTest *)handle;
+bool roam_surface_probe(void *handle, bool compose) {
+    RoamMetalTest *surface = (__bridge RoamMetalTest *)handle;
     NSTextView *editor = (NSTextView *)surface.field.currentEditor;
     if (!editor || surface.window.firstResponder != editor) return false;
     if (compose) {
@@ -100,19 +100,19 @@ static const PaneAction *paneActionAt(size_t index) {
     }
     return NULL;
 }
-const char *ply_pane_action(size_t index, int *code) {
+const char *roam_pane_action(size_t index, int *code) {
     const PaneAction *action = paneActionAt(index);
     if (!action) return NULL;
     *code = action->code;
     return paneZoom && *code == 16 ? "Unzoom Pane" : action->title;
 }
-bool ply_detached(int pane) {
+bool roam_detached(int pane) {
     for (NSWindow *window in NSApp.windows)
-        if ([window.delegate isKindOfClass:PlyTile.class] && ((PlyTile *)window.delegate).pane == pane)
+        if ([window.delegate isKindOfClass:RoamTile.class] && ((RoamTile *)window.delegate).pane == pane)
             return true;
     return false;
 }
-void ply_dispatch_pane(int pane, int code) { emit(132, pane, code); }
+void roam_dispatch_pane(int pane, int code) { emit(132, pane, code); }
 static void paneItem(NSMenu *menu, int pane, int code, NSString *title, NSString *icon) {
     NSMenuItem *item = [menu addItemWithTitle:title action:@selector(paneAction:) keyEquivalent:@""];
     item.target = NSApp;
@@ -122,13 +122,13 @@ static void paneItem(NSMenu *menu, int pane, int code, NSString *title, NSString
 }
 static void appendPaneActions(NSMenu *menu, int pane) {
     if (menu.numberOfItems) [menu addItem:NSMenuItem.separatorItem];
-    if (ply_detached(pane)) {
+    if (roam_detached(pane)) {
         paneItem(menu,pane,90,@"Return to Workspace",@"rectangle.inset.filled");
         return;
     }
     int code;
     const char *label;
-    for (size_t i=0; (label=ply_pane_action(i,&code)); i++) {
+    for (size_t i=0; (label=roam_pane_action(i,&code)); i++) {
         NSString *icon = paneZoom && code==16 ? @"arrow.down.right.and.arrow.up.left" : @(paneActionAt(i)->symbol);
         paneItem(menu,pane,code,@(label),icon);
     }
@@ -150,9 +150,9 @@ static NSMenu *headerMenu(int pane, BOOL web, BOOL terminal, BOOL agent) {
     return menu;
 }
 static NSAlert *quitAlert;
-void ply_confirm_quit(void) {
+void roam_confirm_quit(void) {
     quitAlert = [NSAlert new];
-    quitAlert.messageText = @"Quit Ply?";
+    quitAlert.messageText = @"Quit Roam?";
     quitAlert.informativeText = @"Active agent turns and terminal jobs will stop. Codex conversations can be reopened.";
     [quitAlert addButtonWithTitle:@"Quit"];
     [quitAlert addButtonWithTitle:@"Cancel"].keyEquivalent = @"\033";
@@ -161,6 +161,6 @@ void ply_confirm_quit(void) {
         emit(result == NSAlertFirstButtonReturn ? 75 : 76, 0, 0);
     }];
 }
-void ply_cancel_test_quit(void) {
+void roam_cancel_test_quit(void) {
     [quitAlert.buttons.lastObject performClick:nil];
 }

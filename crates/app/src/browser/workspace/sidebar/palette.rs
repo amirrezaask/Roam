@@ -34,7 +34,7 @@ impl Window {
                 match std::env::current_exe().and_then(|exe| {
                     std::process::Command::new(exe)
                         .arg("--private")
-                        .env("PLY_PRIVATE", "1")
+                        .env("ROAM_PRIVATE", "1")
                         .spawn()
                 }) {
                     Ok(mut child) => {
@@ -42,7 +42,7 @@ impl Window {
                             let _ = child.wait();
                         });
                     }
-                    Err(e) => eprintln!("Ply private window: {e}"),
+                    Err(e) => eprintln!("Roam private window: {e}"),
                 }
             }
             61 | 62 => self.engine.downloads(code == 62),

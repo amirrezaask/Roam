@@ -1,10 +1,10 @@
-// Local terminal preferences. This suite is never included in Ply's sync or exports.
+// Local terminal preferences. This suite is never included in Roam's sync or exports.
 #include <stdlib.h>
 #include <pwd.h>
 #include <unistd.h>
 #include <string.h>
 extern char **environ;
-static NSString *const terminalSuite = @"io.ply.terminal.preferences";
+static NSString *const terminalSuite = @"io.roam.terminal.preferences";
 static NSMutableDictionary *terminalTestValues;
 static NSDictionary *terminalDefaults(void) {
     return @{
@@ -18,9 +18,9 @@ static NSDictionary *terminalDefaults(void) {
     };
 }
 static BOOL terminalTesting(void) {
-    if (getenv("XCTestConfigurationFilePath") || getenv("PLY_TEST")) return YES;
+    if (getenv("XCTestConfigurationFilePath") || getenv("ROAM_TEST")) return YES;
     for (char **e = environ; *e; e++)
-        if (!strncmp(*e, "PLY_CHECK_", 10)) return YES;
+        if (!strncmp(*e, "ROAM_CHECK_", sizeof("ROAM_CHECK_") - 1)) return YES;
     return NO;
 }
 static id terminalValue(NSString *key) {
@@ -94,7 +94,7 @@ static BOOL usableShell(NSString *path) {
 }
 static NSString *terminalShell(void) {
     // M10 supplies a disposable .zshrc and checks zsh prompt markers.
-    if (getenv("PLY_CHECK_M10") && getenv("PLY_CHECK_URL")) return @"/bin/zsh";
+    if (getenv("ROAM_CHECK_M10") && getenv("ROAM_CHECK_URL")) return @"/bin/zsh";
     NSString *choice = terminalChoice(@"shell", terminalShellChoices(), @"Login Shell");
     if (usableShell(choice)) return choice;
     // A Finder launch can omit SHELL. A parent terminal can also override it.
@@ -107,10 +107,10 @@ static NSString *terminalShell(void) {
     NSString *fallback = NSProcessInfo.processInfo.environment[@"SHELL"];
     return usableShell(fallback) ? fallback : @"/bin/zsh";
 }
-NSString *ply_terminal_scroll_speed(void) {
+NSString *roam_terminal_scroll_speed(void) {
     return terminalChoice(@"scroll", @[ @"0.5", @"1", @"2", @"3" ], @"1");
 }
-NSString *ply_terminal_config(void) {
+NSString *roam_terminal_config(void) {
     NSString *font = terminalValue(@"font");
     if (!terminalFontValid(font)) font = @"Menlo";
     NSString *weight = terminalChoice(@"weight", @[ @"Regular", @"Medium", @"Semibold", @"Bold" ], @"Regular");
@@ -129,7 +129,7 @@ NSString *ply_terminal_config(void) {
         (long)terminalNumber(@"paddingX", 0, 24, 8), (long)terminalNumber(@"paddingY", 0, 24, 6),
         [terminalValue(@"bell") boolValue] ? @"system,no-attention,no-title" : @"no-system,no-attention,no-title",
         [terminalValue(@"mouse") boolValue] ? @"true" : @"false",
-        ply_terminal_scroll_speed()];
+        roam_terminal_scroll_speed()];
     if (![terminalValue(@"animation") boolValue]) [s appendString:@"cursor-style-blink = false\n"];
     NSString *integration = [shell hasSuffix:@"zsh"] ? @"zsh" : [shell hasSuffix:@"bash"] ? @"bash" : [shell hasSuffix:@"fish"] ? @"fish" : @"none";
     [s appendFormat:@"shell-integration = %@\n", integration];
@@ -147,7 +147,7 @@ NSString *ply_terminal_config(void) {
     return s;
 }
 // The pinned Ghostty embedding API takes environment variables per surface.
-NSDictionary<NSString *, NSString *> *ply_terminal_environment(void) {
+NSDictionary<NSString *, NSString *> *roam_terminal_environment(void) {
     NSString *environment = terminalValue(@"environment");
     NSMutableDictionary *result = [NSMutableDictionary dictionary];
     result[@"SHELL"] = terminalShell();
@@ -160,14 +160,14 @@ NSDictionary<NSString *, NSString *> *ply_terminal_environment(void) {
     }
     return result;
 }
-NSString *ply_terminal_editor(void) {
+NSString *roam_terminal_editor(void) {
     NSString *path = terminalValue(@"editor");
     if (!terminalSingleLine(path) || !path.length || ![path hasPrefix:@"/"] ||
         ![path.pathExtension.lowercaseString isEqual:@"app"]) return nil;
     return path;
 }
-BOOL ply_terminal_web_external(void) { return [terminalValue(@"webExternal") boolValue]; }
-BOOL ply_terminal_notify(void) { return [terminalValue(@"notify") boolValue]; }
+BOOL roam_terminal_web_external(void) { return [terminalValue(@"webExternal") boolValue]; }
+BOOL roam_terminal_notify(void) { return [terminalValue(@"notify") boolValue]; }
 static void terminalReset(void) {
     for (NSString *key in terminalDefaults()) terminalSet(key, nil);
 }

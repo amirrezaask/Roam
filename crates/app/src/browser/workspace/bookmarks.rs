@@ -13,7 +13,7 @@ impl Bookmarks {
         static MEMORY_ID: AtomicU64 = AtomicU64::new(0);
         let location = if cfg!(test) || browser_engine::private_window() {
             Some(PathBuf::from(format!(
-                "file:ply-bookmarks-{}-{}?mode=memory&cache=shared",
+                "file:roam-bookmarks-{}-{}?mode=memory&cache=shared",
                 std::process::id(),
                 MEMORY_ID.fetch_add(1, Ordering::Relaxed)
             )))

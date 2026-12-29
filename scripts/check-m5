@@ -16,15 +16,15 @@ class Site(BaseHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.end_headers()
-        self.wfile.write(b"<title>Ply local fixture</title>")
+        self.wfile.write(b"<title>Roam local fixture</title>")
 
 
 def snapshot():
     return {p.relative_to(root): p.read_bytes() for p in root.rglob("*") if p.is_file()}
 
 
-subprocess.run(["scripts/ply", "--build-only"], check=True)
-exe = Path(os.getenv("CARGO_TARGET_DIR", "target")) / "debug/Ply.app/Contents/MacOS/Ply"
+subprocess.run(["scripts/roam", "--build-only"], check=True)
+exe = Path(os.getenv("CARGO_TARGET_DIR", "target")) / "debug/Roam.app/Contents/MacOS/Roam"
 subprocess.run(["codesign", "--verify", "--deep", "--strict", exe.parents[2]], check=True)
 with tempfile.TemporaryDirectory() as temp, HTTPServer(("127.0.0.1", 0), Site) as server:
     root = Path(temp)

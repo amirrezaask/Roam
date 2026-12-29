@@ -14,7 +14,7 @@ type Result<T> = std::result::Result<T, &'static str>;
 pub(super) type Job = std::thread::JoinHandle<Result<String>>;
 
 pub(super) fn start(profile: std::path::PathBuf, selection: Selection) -> Result<Job> {
-    let dir = browser_engine::data_dir().ok_or("Import needs a normal Ply window.")?;
+    let dir = browser_engine::data_dir().ok_or("Import needs a normal Roam window.")?;
     std::thread::Builder::new()
         .name("chrome-import".into())
         .spawn(move || merge(&dir, &profile, selection))
@@ -54,7 +54,7 @@ fn history(db: &Connection, path: &Path) -> rusqlite::Result<()> {
         let Some(url) = web(&row.get::<_, String>(0)?) else {
             continue;
         };
-        // Chrome counts microseconds from 1601. Ply stores whole Unix seconds.
+        // Chrome counts microseconds from 1601. Roam stores whole Unix seconds.
         let seconds = row.get::<_, i64>(2)? / 1_000_000 - 11_644_473_600;
         if seconds >= 0 {
             insert.execute(params![url, clean(&row.get::<_, String>(1)?), seconds])?;
@@ -117,7 +117,7 @@ fn bookmarks(db: &Connection, path: &Path) -> Result<()> {
     Ok(())
 }
 
-const WRITE: &str = "Could not update the Ply library. Close other Ply windows and retry.";
+const WRITE: &str = "Could not update the Roam library. Close other Roam windows and retry.";
 
 fn merge(dir: &Path, profile: &Path, selection: Selection) -> Result<String> {
     if !selection.history && !selection.bookmarks {
@@ -198,7 +198,7 @@ mod tests {
     impl Fixture {
         fn new() -> Self {
             let path = std::env::temp_dir().join(format!(
-                "ply-import-{}-{:?}",
+                "roam-import-{}-{:?}",
                 std::process::id(),
                 std::thread::current().id()
             ));

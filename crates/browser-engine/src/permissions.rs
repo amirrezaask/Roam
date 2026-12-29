@@ -114,8 +114,8 @@ struct ResultEvent {
 }
 
 unsafe extern "C" {
-    fn ply_permission_visible(view: *mut c_void, pending: u64) -> bool;
-    fn ply_permission_show(
+    fn roam_permission_visible(view: *mut c_void, pending: u64) -> bool;
+    fn roam_permission_show(
         id: u64,
         view: *mut c_void,
         origin: *const u8,
@@ -124,8 +124,8 @@ unsafe extern "C" {
         description_len: usize,
         notifications: bool,
     ) -> bool;
-    fn ply_permission_result(event: *mut ResultEvent) -> bool;
-    fn ply_permission_cancel(id: u64);
+    fn roam_permission_result(event: *mut ResultEvent) -> bool;
+    fn roam_permission_cancel(id: u64);
 }
 
 fn view(browser: &Browser) -> Option<*mut c_void> {
@@ -139,7 +139,7 @@ fn view(browser: &Browser) -> Option<*mut c_void> {
 fn visible(browser: &Browser, pending: u64) -> bool {
     view(browser).is_some_and(|handle| {
         // SAFETY: CEF owns the live NSView and this callback runs on the UI thread.
-        unsafe { ply_permission_visible(handle, pending) }
+        unsafe { roam_permission_visible(handle, pending) }
     })
 }
 
@@ -219,7 +219,7 @@ fn submit(
     };
     // SAFETY: AppKit copies both UTF-8 strings synchronously on the UI thread.
     let shown = unsafe {
-        ply_permission_show(
+        roam_permission_show(
             id,
             handle,
             origin.as_ptr(),
@@ -329,7 +329,7 @@ wrap_permission_handler! {
             if let Some(id) = id {
                 take(id);
                 // SAFETY: CEF dismissed this prompt on the shared AppKit thread.
-                unsafe { ply_permission_cancel(id) };
+                unsafe { roam_permission_cancel(id) };
             }
         }
     }
@@ -357,7 +357,7 @@ pub(super) fn invalidate(browser: &Browser) {
 fn cancel(id: u64) {
     if let Some(pending) = take(id) {
         // SAFETY: the native sheet is canceled only if its ID matches.
-        unsafe { ply_permission_cancel(id) };
+        unsafe { roam_permission_cancel(id) };
         pending.callback.finish(false);
     }
 }
@@ -376,13 +376,13 @@ pub(super) fn pump() {
             allow: false,
         };
         // SAFETY: AppKit writes the next result into the supplied structure.
-        if !unsafe { ply_permission_result(&mut event) } {
+        if !unsafe { roam_permission_result(&mut event) } {
             break;
         }
         if let Some(pending) = take(event.id) {
             let allow = event.allow && pending.valid();
             // SAFETY: clear the completed system request on the shared AppKit thread.
-            unsafe { ply_permission_cancel(event.id) };
+            unsafe { roam_permission_cancel(event.id) };
             pending.callback.finish(allow);
         }
     }

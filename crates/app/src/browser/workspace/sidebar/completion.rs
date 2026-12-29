@@ -350,7 +350,7 @@ mod tests {
     #[test]
     fn background_index_sees_visits_added_after_open() {
         let path = std::env::temp_dir().join(format!(
-            "ply-history-{}-{:?}.sqlite3",
+            "roam-history-{}-{:?}.sqlite3",
             std::process::id(),
             std::thread::current().id()
         ));
@@ -386,7 +386,7 @@ mod tests {
     #[test]
     fn refresh_reads_only_changed_urls_and_preserves_latest_and_frequency() {
         let path = std::env::temp_dir().join(format!(
-            "ply-history-journal-{}-{:?}.sqlite3",
+            "roam-history-journal-{}-{:?}.sqlite3",
             std::process::id(),
             std::thread::current().id()
         ));
@@ -446,7 +446,7 @@ mod tests {
     #[test]
     fn a_missed_journal_segment_rebuilds_the_index() {
         let path = std::env::temp_dir().join(format!(
-            "ply-history-gap-{}-{:?}.sqlite3",
+            "roam-history-gap-{}-{:?}.sqlite3",
             std::process::id(),
             std::thread::current().id()
         ));

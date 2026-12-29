@@ -14,7 +14,7 @@ PAGE = b"""<!doctype html><meta charset=utf-8><link rel="icon" href="/site.png">
 fetch('/viewport/' + innerWidth + '/' + innerHeight);
 for (let i=0; i<1000; i++) {
     const row = document.createElement('p');
-    row.textContent = 'Ply scrolling test ' + i;
+    row.textContent = 'Roam scrolling test ' + i;
     document.body.appendChild(row);
 }
 const samples = [];
@@ -24,13 +24,13 @@ function frame(t) {
     if (samples.length < 141) return requestAnimationFrame(frame);
     if (scrollY < 2200) return;
     const gaps = samples.slice(21).map((v,i)=>v-samples[i+20]).sort((a,b)=>a-b);
-    document.title = 'Ply scroll ' + scrollY + 'px, rAF median ' +
+    document.title = 'Roam scroll ' + scrollY + 'px, rAF median ' +
         gaps[59].toFixed(2) + ' ms, p95 ' + gaps[113].toFixed(2) + ' ms';
 }
 """
 
 
-multi = os.environ.get("PLY_CHECK_M2") == "1"
+multi = os.environ.get("ROAM_CHECK_M2") == "1"
 if multi:
     PAGE += b"""
     const input = document.createElement('input');
@@ -100,17 +100,17 @@ class Fixture(BaseHTTPRequestHandler):
 
 
 os.chdir(Path(__file__).resolve().parents[1])
-if "PLY_TEST_APP" in os.environ:
-    exe = Path(os.environ["PLY_TEST_APP"]) / "Contents/MacOS/Ply"
+if "ROAM_TEST_APP" in os.environ:
+    exe = Path(os.environ["ROAM_TEST_APP"]) / "Contents/MacOS/Roam"
 else:
-    subprocess.run(["scripts/ply", "--build-only"], check=True)
-    exe = Path(os.environ.get("CARGO_TARGET_DIR", "target")) / "debug/Ply.app/Contents/MacOS/Ply"
+    subprocess.run(["scripts/roam", "--build-only"], check=True)
+    exe = Path(os.environ.get("CARGO_TARGET_DIR", "target")) / "debug/Roam.app/Contents/MacOS/Roam"
 with HTTPServer(("127.0.0.1", 0), Fixture) as server:
     base = f"http://127.0.0.1:{server.server_port}"
     threading.Thread(target=server.serve_forever, daemon=True).start()
-    env = dict(os.environ, PLY_CHECK_URL=base + "/scroll")
-    if "PLY_TEST_ZDOTDIR" in env:
-        env["ZDOTDIR"] = env.pop("PLY_TEST_ZDOTDIR")
+    env = dict(os.environ, ROAM_CHECK_URL=base + "/scroll")
+    if "ROAM_TEST_ZDOTDIR" in env:
+        env["ZDOTDIR"] = env.pop("ROAM_TEST_ZDOTDIR")
     with subprocess.Popen([exe, base + "/start"], env=env, stdout=subprocess.PIPE,
                           text=True, start_new_session=True) as proc:
         try:
@@ -122,24 +122,24 @@ with HTTPServer(("127.0.0.1", 0), Fixture) as server:
                           if int(group) == proc.pid)
                 peak = max(peak, rss)
                 if time.monotonic() - start > 25 or peak > 6 * 1024 * 1024:
-                    raise SystemExit("Ply exceeded the 25 second or 6 GiB test budget")
+                    raise SystemExit("Roam exceeded the 25 second or 6 GiB test budget")
                 time.sleep(0.2)
             output, _ = proc.communicate(timeout=3)
             print(f"Peak process group RSS {peak // 1024} MiB")
             print(output.strip())
             if not viewports or any(min(size) <= 1 for size in viewports):
                 raise SystemExit(f"Invalid initial Chromium viewport: {viewports}")
-            if os.environ.get("PLY_CHECK_M9") and "M9 verified" not in output:
+            if os.environ.get("ROAM_CHECK_M9") and "M9 verified" not in output:
                 raise SystemExit("Mixed pane check failed")
-            if os.environ.get("PLY_CHECK_M8") and "M8 verified" not in output:
+            if os.environ.get("ROAM_CHECK_M8") and "M8 verified" not in output:
                 raise SystemExit("Suspension check failed")
-            if os.environ.get("PLY_CHECK_M3") and "M3 verified" not in output:
+            if os.environ.get("ROAM_CHECK_M3") and "M3 verified" not in output:
                 raise SystemExit("Sidebar check failed")
-            if os.environ.get("PLY_CHECK_M11"):
+            if os.environ.get("ROAM_CHECK_M11"):
                 if proc.returncode or "M11 verified" not in output:
                     raise SystemExit("Agent check failed")
                 raise SystemExit(0)
-            if os.environ.get("PLY_CHECK_M10"):
+            if os.environ.get("ROAM_CHECK_M10"):
                 if proc.returncode or "M10 verified" not in output:
                     raise SystemExit("Terminal check failed")
                 raise SystemExit(0)
@@ -149,7 +149,7 @@ with HTTPServer(("127.0.0.1", 0), Fixture) as server:
             # must never see the intermediate height before header insets.
             if multi and (len(viewports) < 2 or first_resizes != [viewports[1][1]]):
                 raise SystemExit(f"First resize {first_resizes} disagrees with split {viewports[:2]}")
-            if proc.returncode or "Ply scroll " not in output:
+            if proc.returncode or "Roam scroll " not in output:
                 raise SystemExit("Navigation or scrolling failed")
         finally:
             if proc.poll() is None:

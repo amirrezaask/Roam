@@ -94,7 +94,7 @@ impl Client {
         self.panel.status = if self.busy {
             "Working…"
         } else {
-            "Git worker stopped. Restart Ply."
+            "Git worker stopped. Restart Roam."
         }
         .into();
         self.render(engine, false);

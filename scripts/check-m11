@@ -3,8 +3,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-export PLY_CONFIG_DIR="$work/config" PLY_DATA_DIR="$work/data" PLY_FIXTURE_DIR="$work"
-export PLY_CODEX_BIN="$PWD/scripts/fixtures/codex" PLY_CHECK_M11=1
+export ROAM_CONFIG_DIR="$work/config" ROAM_DATA_DIR="$work/data" ROAM_FIXTURE_DIR="$work"
+export ROAM_CODEX_BIN="$PWD/scripts/fixtures/codex" ROAM_CHECK_M11=1
 scripts/check-m2
 python3 - "$work/requests.jsonl" <<'PY'
 import json,sys,time

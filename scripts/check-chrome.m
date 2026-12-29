@@ -10,18 +10,18 @@ static CGFloat textSize;
 static NSView *canvas;
 static NSView *root(void) {return nil;}
 static NSColor *tileColor(void) {return nil;}
-@interface PlyTile : NSView
+@interface RoamTile : NSView
 @property CALayer *target;
 @property BOOL blank;
 @end
-static NSColor *tileBorder(PlyTile *tile) {return nil;}
+static NSColor *tileBorder(RoamTile *tile) {return nil;}
 #include "settings.m"
 int main(int argc, char **argv) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         NSString *dir = @(argv[1]);
         snapshot = @{};
-        prefs = [PlySettings new];
+        prefs = [RoamSettings new];
         assert(terminalTesting());
         prefs.tabs.selectedSegment = 3;
         [prefs render];
@@ -31,21 +31,21 @@ int main(int argc, char **argv) {
         assert([size isKindOfClass:NSPopUpButton.class]);
         [size selectItemWithTitle:@"18"];
         [prefs terminalChange:size];
-        assert([ply_terminal_config() containsString:@"font-size = 18\n"]);
+        assert([roam_terminal_config() containsString:@"font-size = 18\n"]);
         assert([terminalValue(@"shell") isEqual:@"Login Shell"]);
         NSString *login = @(getpwuid(getuid())->pw_shell);
         assert([terminalShell() isEqual:login]);
-        assert([ply_terminal_environment()[@"SHELL"] isEqual:login]);
+        assert([roam_terminal_environment()[@"SHELL"] isEqual:login]);
         terminalSet(@"shell",@"/bin/bash");
-        assert([ply_terminal_config() containsString:@"command = direct:/bin/bash -l\n"]);
-        assert([ply_terminal_environment()[@"SHELL"] isEqual:@"/bin/bash"]);
-        terminalSet(@"environment",@"PLY_LOCAL=isolated");
-        assert([ply_terminal_environment()[@"PLY_LOCAL"] isEqual:@"isolated"]);
-        assert(![ply_terminal_config() containsString:@"isolated"]);
+        assert([roam_terminal_config() containsString:@"command = direct:/bin/bash -l\n"]);
+        assert([roam_terminal_environment()[@"SHELL"] isEqual:@"/bin/bash"]);
+        terminalSet(@"environment",@"ROAM_LOCAL=isolated");
+        assert([roam_terminal_environment()[@"ROAM_LOCAL"] isEqual:@"isolated"]);
+        assert(![roam_terminal_config() containsString:@"isolated"]);
         assert(requests.count==0);
         terminalReset();
         assert([terminalShell() isEqual:login]);
-        assert([ply_terminal_config() containsString:@"font-size = 13\n"]);
+        assert([roam_terminal_config() containsString:@"font-size = 13\n"]);
         puts("Terminal controls, local environment isolation and reset passed");
         prefs.tabs.selectedSegment = 2;
         prefs.profiles = chromeProfiles(dir);

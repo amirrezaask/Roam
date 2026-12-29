@@ -1,8 +1,8 @@
 # M10 terminal scrollback
 
-On a 120 Hz Retina display at 2× scale, the original Ply build (f4987f1)
+On a 120 Hz Retina display at 2× scale, the original Roam build (f4987f1)
 frequently presented identical terminal text. Ghostty accumulated point
-deltas as pixels and advanced only after a full 30-pixel row. Ply now uses
+deltas as pixels and advanced only after a full 30-pixel row. Roam now uses
 Ghostty's revision-checked row and pixel offset API for precise scrolling
 through normal shell history. Alternate screens and applications capturing
 the mouse keep Ghostty wheel handling.

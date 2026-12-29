@@ -1,12 +1,12 @@
-# Ply
+# Roam
 
-Ply is a keyboard-first browser for Apple Silicon Macs. **Each tab is a workspace** where you can arrange Chromium pages, Ghostty terminals and Codex conversations side by side.
+Roam is a keyboard-first browser for Apple Silicon Macs. **Each tab is a workspace** where you can arrange Chromium pages, Ghostty terminals and Codex conversations side by side.
 
 Keep a local preview open while you run tests below it and discuss a failure with Codex in the next column. Switch tabs to work on something else. When you come back, the preview, shell and conversation are still together.
 
-[Full-quality demo (30-second MP4)](docs/demo.mp4) · [Run Ply](#run-ply) · [Developer guide](docs/development.md)
+[Full-quality demo (30-second MP4)](docs/demo.mp4) · [Run Roam](#run-roam) · [Developer guide](docs/development.md)
 
-[![Ply demo showing split browser panes, Codex, a terminal and both tab layouts](docs/demo.gif)](docs/demo.mp4)
+[![Roam demo showing split browser panes, Codex, a terminal and both tab layouts](docs/demo.gif)](docs/demo.mp4)
 
 [View a still screenshot](docs/screenshots/workspace.png)
 
@@ -14,11 +14,11 @@ Keep a local preview open while you run tests below it and discuss a failure wit
 
 1. Open a long page and press **⌥⌘D** to open the same URL beside it. Scroll the second pane while keeping your place in the first.
 2. Press **⇧⌘Return** to give the focused pane the whole tab. Press it again to restore the layout.
-3. Press **⌃⌘A** to open an Agent beside the page. Choose a working folder in the composer before sending your first message. Ply uses your [local Codex installation](docs/m11.md#connect-codex).
+3. Press **⌃⌘A** to open an Agent beside the page. Choose a working folder in the composer before sending your first message. Roam uses your [local Codex installation](docs/m11.md#connect-codex).
 
 To choose what goes where, press **⌘D** to split right or **⇧⌘D** to stack a pane below. Click Browser, Terminal or Agent in the dial. Drag a divider to resize the panes.
 
-![Ply’s split chooser with Browser, Terminal and Agent options to the right of a web page](docs/screenshots/split.png)
+![Roam’s split chooser with Browser, Terminal and Agent options to the right of a web page](docs/screenshots/split.png)
 
 ## Everyday shortcuts
 
@@ -34,17 +34,17 @@ To choose what goes where, press **⌘D** to split right or **⇧⌘D** to stack
 
 Choose vertical or horizontal tabs in **Settings → Appearance**. Both layouts hide the tab bar when only one tab is open. See [browser controls](docs/development.md#browser-controls) for bookmarks, history, private windows and site permissions.
 
-## Run Ply
+## Run Roam
 
 You'll need an Apple Silicon Mac running macOS 26 or later, Rust, Xcode Command Line Tools and CMake. From the repository root, run
 
 ```sh
-scripts/ply
+scripts/roam
 ```
 
-The first build fetches Rune, the Chromium Embedded Framework SDK and GhosttyKit. To open a specific page, run `scripts/ply https://rust-lang.org`.
+The first build fetches Rune, the Chromium Embedded Framework SDK and GhosttyKit. To open a specific page, run `scripts/roam https://rust-lang.org`.
 
-**Use test data only while Ply is in development.** Regular windows keep local history, bookmarks and download records. Website logins are temporary by default. In **Settings → Startup**, you can enable persistent logins and tab restoration separately. [Chrome extensions and Bitwarden](docs/extensions.md) require persistent logins and a restart.
+**Use test data only while Roam is in development.** Regular windows keep local history, bookmarks and download records. Website logins are temporary by default. In **Settings → Startup**, you can enable persistent logins and tab restoration separately. [Chrome extensions and Bitwarden](docs/extensions.md) require persistent logins and a restart.
 
 ## Explore the project
 

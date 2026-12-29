@@ -3,16 +3,16 @@
 #import <AppKit/AppKit.h>
 #import <AVFoundation/AVFoundation.h>
 
-static NSString *plyTLString(id value) {
+static NSString *roamTLString(id value) {
     return [value isKindOfClass:NSString.class] ? value : @"";
 }
-static NSArray *plyTLArray(id value) {
+static NSArray *roamTLArray(id value) {
     return [value isKindOfClass:NSArray.class] ? value : @[];
 }
-static NSDictionary *plyTLDict(id value) {
+static NSDictionary *roamTLDict(id value) {
     return [value isKindOfClass:NSDictionary.class] ? value : @{};
 }
-static NSString *plyTLJSON(id value) {
+static NSString *roamTLJSON(id value) {
     if (!value || value == NSNull.null) return @"";
     if ([value isKindOfClass:NSString.class]) return value;
     if (![NSJSONSerialization isValidJSONObject:value]) return [value description];
@@ -20,16 +20,16 @@ static NSString *plyTLJSON(id value) {
         options:NSJSONWritingPrettyPrinted | NSJSONWritingSortedKeys error:nil];
     return data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : @"";
 }
-static NSFont *plyTLFont(BOOL mono, CGFloat size) {
+static NSFont *roamTLFont(BOOL mono, CGFloat size) {
     return mono ? [NSFont monospacedSystemFontOfSize:size weight:NSFontWeightRegular]
-                : plyFont(size, NSFontWeightRegular);
+                : roamFont(size, NSFontWeightRegular);
 }
 #import "agent_media.m"
 #import "agent_rich.m"
-static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale) {
+static NSAttributedString *roamTLCode(NSString *source, BOOL diff, CGFloat scale) {
     NSMutableAttributedString *out = [NSMutableAttributedString new];
     NSArray *lines = [source componentsSeparatedByString:@"\n"];
-    NSDictionary *base = @{NSFontAttributeName:plyTLFont(YES, 12 * scale),
+    NSDictionary *base = @{NSFontAttributeName:roamTLFont(YES, 12 * scale),
                             NSForegroundColorAttributeName:NSColor.secondaryLabelColor};
     for (NSUInteger i = 0; i < lines.count; i++) {
         NSString *line = lines[i];
@@ -48,18 +48,18 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
     return out;
 }
 
-@interface PlyTLButton : PlyAgentButton
+@interface RoamTLButton : RoamAgentButton
 @property(nonatomic, copy) void (^invoke)(void);
 @property(nonatomic) BOOL disclosure;
 @property(nonatomic) BOOL expanded;
 @end
-@implementation PlyTLButton
+@implementation RoamTLButton
 - (instancetype)initWithFrame:(NSRect)frame {
     if ((self = [super initWithFrame:frame])) {
         self.bordered = NO;
         self.buttonType = NSButtonTypeMomentaryPushIn;
         self.bezelStyle = NSBezelStyleInline;
-        self.font = plyFont(12, NSFontWeightMedium);
+        self.font = roamFont(12, NSFontWeightMedium);
         self.contentTintColor = NSColor.secondaryLabelColor;
         self.imagePosition = NSImageLeft;
         self.alignment = NSTextAlignmentLeft;
@@ -81,10 +81,10 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
 }
 @end
 
-@interface PlyTLActionButton : PlyAgentButton
+@interface RoamTLActionButton : RoamAgentButton
 @property(nonatomic,copy) void (^focused)(BOOL);
 @end
-@implementation PlyTLActionButton
+@implementation RoamTLActionButton
 - (BOOL)becomeFirstResponder {
     BOOL accepted=[super becomeFirstResponder];
     if (accepted && self.focused) self.focused(YES);
@@ -97,7 +97,7 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
 }
 @end
 
-@interface PlyTLRow : NSView <AVSpeechSynthesizerDelegate>
+@interface RoamTLRow : NSView <AVSpeechSynthesizerDelegate>
 @property(nonatomic,strong) AVSpeechSynthesizer *speech;
 @property(nonatomic,strong) NSTextField *timeLabel;
 @property(nonatomic,strong) NSArray<NSButton *> *responseButtons;
@@ -105,8 +105,8 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
 @property(nonatomic,copy) void (^branch)(NSString *);
 @property(nonatomic, copy) NSDictionary *descriptor;
 @property(nonatomic, strong) NSTextView *text;
-@property PlyRichText *rich;
-@property PlyChatMedia *media;
+@property RoamRichText *rich;
+@property RoamChatMedia *media;
 @property NSButton *messageCopy,*reuseButton;
 @property NSTrackingArea *hoverArea;
 @property(nonatomic) NSUInteger copyGeneration;
@@ -116,15 +116,15 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
 @property CGFloat measuredWidth, measuredHeight, naturalTextWidth;
 @property(copy) void (^openURL)(NSString *);
 @property(copy) void (^reuse)(NSDictionary *);
-@property(nonatomic, strong) PlyTLButton *header;
+@property(nonatomic, strong) RoamTLButton *header;
 @property(nonatomic, strong) NSImageView *activityIcon;
-@property(nonatomic, strong) NSMutableArray<PlyTLButton *> *links;
+@property(nonatomic, strong) NSMutableArray<RoamTLButton *> *links;
 @property(nonatomic, copy) void (^toggle)(NSString *);
 @property(nonatomic, copy) void (^openThread)(NSString *);
 - (void)configure:(NSDictionary *)descriptor;
 - (CGFloat)placeAtWidth:(CGFloat)width;
 @end
-@implementation PlyTLRow
+@implementation RoamTLRow
 - (BOOL)isFlipped { return YES; }
 - (NSTextView *)makeText {
     NSTextView *view = [[NSTextView alloc] initWithFrame:NSZeroRect];
@@ -154,7 +154,7 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
 - (void)showActions:(BOOL)show {
     BOOL pinned=[self.descriptor[@"lastAnswer"] boolValue];
     BOOL visible=show || pinned;
-    CGFloat fadeTime=self.window.visible ? plyChatMotion() * .52 : 0;
+    CGFloat fadeTime=self.window.visible ? roamChatMotion() * .52 : 0;
     [NSAnimationContext runAnimationGroup:^(NSAnimationContext *context) {
         context.duration=fadeTime;
         self.messageCopy.animator.alphaValue=visible ? 1 : 0;
@@ -167,7 +167,7 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
 - (void)mouseExited:(NSEvent *)event {
     NSPoint point=[self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil];
     NSView *responder=[self.window.firstResponder isKindOfClass:NSView.class] ? (NSView *)self.window.firstResponder : nil;
-    if (!NSPointInRect(point,self.bounds) && !(responder.superview==self && [responder isKindOfClass:PlyTLActionButton.class]))
+    if (!NSPointInRect(point,self.bounds) && !(responder.superview==self && [responder isKindOfClass:RoamTLActionButton.class]))
         [self showActions:NO];
 }
 - (void)showOptions:(NSButton *)sender {
@@ -187,12 +187,12 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
 }
 - (void)hookStats:(id)sender {
     NSMutableArray *lines=[NSMutableArray new];
-    NSDictionary *hooks=plyTLDict(self.descriptor[@"hooks"]);
+    NSDictionary *hooks=roamTLDict(self.descriptor[@"hooks"]);
     for (NSString *key in [hooks.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
         NSDictionary *run=hooks[key];
         NSString *duration=[run[@"duration"] isKindOfClass:NSNumber.class] ?
             [NSString stringWithFormat:@" · %@ ms",run[@"duration"]] : @"";
-        [lines addObject:[NSString stringWithFormat:@"%@ · %@%@",plyTLString(run[@"name"]),plyTLString(run[@"status"]),duration]];
+        [lines addObject:[NSString stringWithFormat:@"%@ · %@%@",roamTLString(run[@"name"]),roamTLString(run[@"status"]),duration]];
     }
     NSAlert *alert=[NSAlert new];
     alert.messageText=@"Hook events in this session";
@@ -240,13 +240,13 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
     [super viewWillMoveToWindow:window];
 }
 - (NSButton *)actionButton:(NSString *)symbol title:(NSString *)title action:(SEL)action {
-    PlyTLActionButton *b=[[PlyTLActionButton alloc] initWithFrame:NSZeroRect];
+    RoamTLActionButton *b=[[RoamTLActionButton alloc] initWithFrame:NSZeroRect];
     b.image=[NSImage imageWithSystemSymbolName:symbol accessibilityDescription:title];
     b.target=self;
     b.action=action;
     __weak typeof(self) weakSelf=self;
     b.focused=^(BOOL focused) {
-        PlyTLRow *row=weakSelf;
+        RoamTLRow *row=weakSelf;
         if (!row) return;
         NSPoint point=[row convertPoint:row.window.mouseLocationOutsideOfEventStream fromView:nil];
         [row showActions:focused || NSPointInRect(point,row.bounds)];
@@ -276,7 +276,7 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
 }
 - (void)configure:(NSDictionary *)descriptor {
     if ([self.descriptor isEqual:descriptor]) return;
-    NSString *kind = descriptor[@"kind"], *body = plyTLString(descriptor[@"body"]);
+    NSString *kind = descriptor[@"kind"], *body = roamTLString(descriptor[@"body"]);
     CGFloat scale = [descriptor[@"scale"] doubleValue] ?: 1;
     BOOL sameFooter=[self.descriptor[@"lastAnswer"] isEqual:descriptor[@"lastAnswer"]] && [self.descriptor[@"time"] isEqual:descriptor[@"time"]] &&
         [self.descriptor[@"final"] isEqual:descriptor[@"final"]];
@@ -288,7 +288,7 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
     }
     // Completion changes the footer. Preserve the selected text, code expansion
     // and keyboard focus inside the answer while replacing only its actions.
-    PlyRichText *answer=[kind isEqual:@"message"] ? _rich : nil;
+    RoamRichText *answer=[kind isEqual:@"message"] ? _rich : nil;
     [_statusSpinner stopAnimation:nil];
     for (NSView *child in self.subviews) if (child!=answer) [child removeFromSuperview];
     _timeLabel=nil; _responseButtons=nil;
@@ -296,13 +296,13 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
     self.text = nil; self.header = nil; self.activityIcon = nil; self.links = [NSMutableArray new];
     if ([kind isEqual:@"message"] || [kind isEqual:@"user"] || [kind isEqual:@"generated"]) {
         if ([kind isEqual:@"message"]) {
-            _rich=answer ?: [[PlyRichText alloc] initWithFrame:NSZeroRect];
+            _rich=answer ?: [[RoamRichText alloc] initWithFrame:NSZeroRect];
             _rich.openURL=self.openURL;
             if (!answer) [self addSubview:_rich];
             [_rich updateText:body scale:scale];
         } else {
             if ([descriptor[@"attachments"] count]) {
-                _media=[[PlyChatMedia alloc] initWithFrame:NSZeroRect];
+                _media=[[RoamChatMedia alloc] initWithFrame:NSZeroRect];
                 [self addSubview:_media];
                 [_media configure:descriptor[@"attachments"]];
             }
@@ -310,7 +310,7 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
             if (body.length) {
                 _text=[self makeText];
                 NSMutableParagraphStyle *style=[NSMutableParagraphStyle new];
-                style.minimumLineHeight=style.maximumLineHeight=round(plyChatLine*scale);
+                style.minimumLineHeight=style.maximumLineHeight=round(roamChatLine*scale);
                 style.lineBreakMode=NSLineBreakByWordWrapping;
                 NSColor *ink=[NSColor colorWithName:nil dynamicProvider:^NSColor *(NSAppearance *appearance) {
                     return [[appearance bestMatchFromAppearancesWithNames:@[NSAppearanceNameAqua,NSAppearanceNameDarkAqua]] isEqual:NSAppearanceNameDarkAqua]
@@ -319,7 +319,7 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
                 }];
                 NSString *formatted=[body stringByReplacingOccurrencesOfString:@"(?m)^[-*] " withString:@"  •  " options:NSRegularExpressionSearch range:NSMakeRange(0,body.length)];
                 [_text.textStorage setAttributedString:[[NSAttributedString alloc]initWithString:formatted attributes:@{
-                    NSFontAttributeName:plyTLFont(NO,plyChatFont*scale),NSForegroundColorAttributeName:ink,NSParagraphStyleAttributeName:style,NSBaselineOffsetAttributeName:@(2*scale)}]];
+                    NSFontAttributeName:roamTLFont(NO,roamChatFont*scale),NSForegroundColorAttributeName:ink,NSParagraphStyleAttributeName:style,NSBaselineOffsetAttributeName:@(2*scale)}]];
                 _naturalTextWidth=ceil(_text.textStorage.size.width)+2;
             }
         }
@@ -334,7 +334,7 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
             if ([descriptor[@"time"] doubleValue]>0) {
                 NSDate *date=[NSDate dateWithTimeIntervalSince1970:[descriptor[@"time"] doubleValue]];
                 _timeLabel=[NSTextField labelWithString:[NSDateFormatter localizedStringFromDate:date dateStyle:NSDateFormatterNoStyle timeStyle:NSDateFormatterShortStyle]];
-                _timeLabel.font=plyFont(12*scale, NSFontWeightRegular);
+                _timeLabel.font=roamFont(12*scale, NSFontWeightRegular);
                 _timeLabel.textColor=NSColor.secondaryLabelColor;
                 [self addSubview:_timeLabel];
             }
@@ -344,8 +344,8 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
         return;
     }
     if ([kind isEqual:@"pending"]) {
-        NSString *state=plyTLString(descriptor[@"state"]);
-        if ([state isEqual:@"working"] && plyChatMotion()>0) {
+        NSString *state=roamTLString(descriptor[@"state"]);
+        if ([state isEqual:@"working"] && roamChatMotion()>0) {
             _statusSpinner=[[NSProgressIndicator alloc] initWithFrame:NSZeroRect];
             _statusSpinner.style=NSProgressIndicatorStyleSpinning;
             _statusSpinner.controlSize=NSControlSizeSmall;
@@ -361,9 +361,9 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
             self.activityIcon.accessibilityElement=NO;
             [self addSubview:self.activityIcon];
         }
-        PlyTLButton *label=[[PlyTLButton alloc] initWithFrame:NSZeroRect];
-        label.title=plyTLString(descriptor[@"title"]);
-        label.font=plyFont(13*scale, NSFontWeightRegular);
+        RoamTLButton *label=[[RoamTLButton alloc] initWithFrame:NSZeroRect];
+        label.title=roamTLString(descriptor[@"title"]);
+        label.font=roamFont(13*scale, NSFontWeightRegular);
         label.image=nil;
         label.action=NULL;
         label.accessibilityRole=NSAccessibilityStaticTextRole;
@@ -374,9 +374,9 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
         return;
     }
     if ([kind isEqual:@"fold"] || [kind isEqual:@"diff"] || [kind isEqual:@"agent"] || [kind isEqual:@"action"]) {
-        PlyTLButton *button = [[PlyTLButton alloc] initWithFrame:NSZeroRect];
-        button.title = plyTLString(descriptor[@"title"]);
-        button.font = plyFont(13 * scale, NSFontWeightRegular);
+        RoamTLButton *button = [[RoamTLButton alloc] initWithFrame:NSZeroRect];
+        button.title = roamTLString(descriptor[@"title"]);
+        button.font = roamFont(13 * scale, NSFontWeightRegular);
         button.contentTintColor=NSColor.secondaryLabelColor;
         NSString *symbol = [descriptor[@"expanded"] boolValue] ? @"chevron.down" : @"chevron.right";
         button.image = [NSImage imageWithSystemSymbolName:symbol accessibilityDescription:nil];
@@ -394,7 +394,7 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
         button.toolTip = [descriptor[@"expanded"] boolValue] ? @"Collapse details" : @"Expand details";
         button.disclosure=YES;
         button.expanded=[descriptor[@"expanded"] boolValue];
-        button.accessibilityLabel=plyTLString(descriptor[@"fullTitle"]).length ? descriptor[@"fullTitle"] : button.title;
+        button.accessibilityLabel=roamTLString(descriptor[@"fullTitle"]).length ? descriptor[@"fullTitle"] : button.title;
         if ([descriptor[@"fullTitle"] length]) button.toolTip=descriptor[@"fullTitle"];
         NSString *key = descriptor[@"id"];
         __weak typeof(self) weakSelf = self;
@@ -411,10 +411,10 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
         self.header = button;
         [self addSubview:button];
     }
-    NSString *heading=plyTLString(descriptor[@"detailHeading"]);
+    NSString *heading=roamTLString(descriptor[@"detailHeading"]);
     if (heading.length) {
         _detailHeading=[NSTextField wrappingLabelWithString:heading];
-        _detailHeading.font=plyTLFont(NO,13*scale);
+        _detailHeading.font=roamTLFont(NO,13*scale);
         _detailHeading.textColor=NSColor.secondaryLabelColor;
         [self addSubview:_detailHeading];
     }
@@ -422,18 +422,18 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
         self.text = [self makeText];
         BOOL prose=[descriptor[@"prose"] boolValue];
         NSAttributedString *content=prose ? [[NSAttributedString alloc] initWithString:body attributes:@{
-            NSFontAttributeName:plyTLFont(NO,plyChatFont*scale), NSForegroundColorAttributeName:NSColor.secondaryLabelColor
-        }] : plyTLCode(body,[kind isEqual:@"diff"],scale);
+            NSFontAttributeName:roamTLFont(NO,roamChatFont*scale), NSForegroundColorAttributeName:NSColor.secondaryLabelColor
+        }] : roamTLCode(body,[kind isEqual:@"diff"],scale);
         [self.text.textStorage setAttributedString:content];
     }
     if ([kind isEqual:@"agent"]) {
-        for (NSDictionary *agent in plyTLArray(descriptor[@"agents"])) {
-            NSString *tid = plyTLString(agent[@"id"]);
+        for (NSDictionary *agent in roamTLArray(descriptor[@"agents"])) {
+            NSString *tid = roamTLString(agent[@"id"]);
             if (!tid.length) continue;
-            PlyTLButton *link = [[PlyTLButton alloc] initWithFrame:NSZeroRect];
-            NSString *status = plyTLString(agent[@"status"]);
+            RoamTLButton *link = [[RoamTLButton alloc] initWithFrame:NSZeroRect];
+            NSString *status = roamTLString(agent[@"status"]);
             link.title = status.length ? [NSString stringWithFormat:@"Open thread · %@", status] : @"Open thread";
-            link.font = plyFont(12 * scale, NSFontWeightMedium);
+            link.font = roamFont(12 * scale, NSFontWeightMedium);
             link.toolTip = tid;
             link.contentTintColor = NSColor.linkColor;
             link.image = [NSImage imageWithSystemSymbolName:@"arrow.up.right.square" accessibilityDescription:nil];
@@ -518,7 +518,7 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
         _timeLabel.frame=NSMakeRect(user?MAX(0,width-used-tw-4):used+4,y+4,width>=used+tw+4?tw:0,21);
         y+=28;
     }
-    for (PlyTLButton *link in self.links) {
+    for (RoamTLButton *link in self.links) {
         CGFloat h = MAX(24, ceil(22 * scale));
         link.frame = NSMakeRect(12, y, MAX(20, width - 12), h);
         y += h;
@@ -548,47 +548,47 @@ static NSAttributedString *plyTLCode(NSString *source, BOOL diff, CGFloat scale)
 }
 @end
 
-@interface PlyTLDocument : NSView
+@interface RoamTLDocument : NSView
 @end
-@implementation PlyTLDocument
+@implementation RoamTLDocument
 - (BOOL)isFlipped { return YES; }
 @end
 
-static NSString *plyTLShortPath(NSString *path, NSString *cwd) {
+static NSString *roamTLShortPath(NSString *path, NSString *cwd) {
     if (!path.length) return @"";
     if (cwd.length && [path hasPrefix:[cwd stringByAppendingString:@"/"]])
         return [path substringFromIndex:cwd.length + 1];
     return path;
 }
 // Separate the quoted path references emitted by Session::turn from ordinary prose.
-static NSString *plyTLInput(NSArray *content, NSMutableArray *attachments) {
+static NSString *roamTLInput(NSArray *content, NSMutableArray *attachments) {
     NSMutableArray *parts = [NSMutableArray new];
     for (NSDictionary *entry in content) {
         if (![entry isKindOfClass:NSDictionary.class]) continue;
-        NSString *type = plyTLString(entry[@"type"]);
+        NSString *type = roamTLString(entry[@"type"]);
         if ([type isEqual:@"text"]) {
-            NSMutableArray *lines=[[plyTLString(entry[@"text"]) componentsSeparatedByString:@"\n"] mutableCopy];
+            NSMutableArray *lines=[[roamTLString(entry[@"text"]) componentsSeparatedByString:@"\n"] mutableCopy];
             NSUInteger referenceIndex=attachments.count;
             while ([lines.lastObject hasPrefix:@"Referenced path: "]) {
                 NSString *encoded=[lines.lastObject substringFromIndex:@"Referenced path: ".length];
-                NSString *path=plyTLString([NSJSONSerialization JSONObjectWithData:[encoded dataUsingEncoding:NSUTF8StringEncoding] options:NSJSONReadingFragmentsAllowed error:nil]);
+                NSString *path=roamTLString([NSJSONSerialization JSONObjectWithData:[encoded dataUsingEncoding:NSUTF8StringEncoding] options:NSJSONReadingFragmentsAllowed error:nil]);
                 if (!path.isAbsolutePath) break;
                 [attachments insertObject:@{@"type":@"file",@"path":path} atIndex:referenceIndex];
                 [lines removeLastObject];
             }
             [parts addObject:[lines componentsJoinedByString:@"\n"]];
         } else if ([type isEqual:@"skill"] || [type isEqual:@"mention"]) {
-            NSString *token=[([type isEqual:@"skill"]?@"$":@"@") stringByAppendingString:plyTLString(entry[@"name"])];
+            NSString *token=[([type isEqual:@"skill"]?@"$":@"@") stringByAppendingString:roamTLString(entry[@"name"])];
             if (![[parts componentsJoinedByString:@" "] containsString:token]) [parts addObject:token];
         } else [attachments addObject:entry];
     }
     return [parts componentsJoinedByString:@"\n"];
 }
-static NSString *plyTLActionTitle(NSDictionary *item, NSString *cwd) {
-    NSString *type = plyTLString(item[@"type"]);
+static NSString *roamTLActionTitle(NSDictionary *item, NSString *cwd) {
+    NSString *type = roamTLString(item[@"type"]);
     BOOL live = [item[@"status"] isEqual:@"inProgress"];
     if ([type isEqual:@"commandExecution"]) {
-        NSString *command = plyTLString(item[@"command"]);
+        NSString *command = roamTLString(item[@"command"]);
         for (NSString *prefix in @[@"/bin/zsh -lc '",@"/bin/bash -lc '",@"/bin/sh -c '", @"zsh -lc '", @"bash -lc '"]) {
             if (command.length > prefix.length && [command hasPrefix:prefix] && [command hasSuffix:@"'"]) {
                 command = [command substringWithRange:NSMakeRange(prefix.length,command.length-prefix.length-1)];
@@ -598,19 +598,19 @@ static NSString *plyTLActionTitle(NSDictionary *item, NSString *cwd) {
         return [(live ? @"Running " : @"Ran ") stringByAppendingString:command];
     }
     if ([type isEqual:@"mcpToolCall"] || [type isEqual:@"dynamicToolCall"]) {
-        NSString *title = plyTLString(item[@"title"]);
-        if (!title.length) title = plyTLString(plyTLDict(item[@"arguments"])[@"title"]);
+        NSString *title = roamTLString(item[@"title"]);
+        if (!title.length) title = roamTLString(roamTLDict(item[@"arguments"])[@"title"]);
         if (title.length) return title;
-        NSString *server = plyTLString(item[@"server"]), *tool = plyTLString(item[@"tool"]);
+        NSString *server = roamTLString(item[@"server"]), *tool = roamTLString(item[@"tool"]);
         if (!tool.length) tool=@"Tool";
         return server.length ? [NSString stringWithFormat:@"%@ · %@", server, tool] : tool;
     }
-    if ([type isEqual:@"webSearch"]) return [(live ? @"Searching the web for " : @"Searched the web for ") stringByAppendingString:plyTLString(item[@"query"])];
-    if ([type isEqual:@"imageView"]) return [@"View  " stringByAppendingString:plyTLShortPath(plyTLString(item[@"path"]), cwd)];
+    if ([type isEqual:@"webSearch"]) return [(live ? @"Searching the web for " : @"Searched the web for ") stringByAppendingString:roamTLString(item[@"query"])];
+    if ([type isEqual:@"imageView"]) return [@"View  " stringByAppendingString:roamTLShortPath(roamTLString(item[@"path"]), cwd)];
     if ([type isEqual:@"imageGeneration"]) return @"Generate image";
     if ([type isEqual:@"sleep"]) return @"Wait";
     if ([type isEqual:@"reasoning"]) {
-        NSString *summary = [plyTLArray(item[@"summary"]) componentsJoinedByString:@"\n"];
+        NSString *summary = [roamTLArray(item[@"summary"]) componentsJoinedByString:@"\n"];
         return [[summary stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]
             stringByReplacingOccurrencesOfString:@"**" withString:@""];
     }
@@ -619,43 +619,43 @@ static NSString *plyTLActionTitle(NSDictionary *item, NSString *cwd) {
     if ([type isEqual:@"enteredReviewMode"] || [type isEqual:@"exitedReviewMode"]) return @"Review";
     return type.length ? type : @"Activity";
 }
-static NSString *plyTLActionBody(NSDictionary *item) {
-    NSString *type = plyTLString(item[@"type"]);
+static NSString *roamTLActionBody(NSDictionary *item) {
+    NSString *type = roamTLString(item[@"type"]);
     if ([type isEqual:@"commandExecution"]) {
         NSMutableArray *parts = [NSMutableArray new];
-        NSString *command = plyTLString(item[@"command"]);
+        NSString *command = roamTLString(item[@"command"]);
         if (command.length) [parts addObject:[@"$ " stringByAppendingString:command]];
-        NSString *output = plyTLString(item[@"aggregatedOutput"]);
+        NSString *output = roamTLString(item[@"aggregatedOutput"]);
         if (output.length) [parts addObject:[@"Output\n" stringByAppendingString:output]];
         return [parts componentsJoinedByString:@"\n"];
     }
-    if ([type isEqual:@"reasoning"]) return [plyTLArray(item[@"summary"]) componentsJoinedByString:@"\n"];
-    if ([type isEqual:@"plan"]) return plyTLString(item[@"text"]);
-    if ([type isEqual:@"functionCallOutput"]) return plyTLJSON(item[@"output"]);
+    if ([type isEqual:@"reasoning"]) return [roamTLArray(item[@"summary"]) componentsJoinedByString:@"\n"];
+    if ([type isEqual:@"plan"]) return roamTLString(item[@"text"]);
+    if ([type isEqual:@"functionCallOutput"]) return roamTLJSON(item[@"output"]);
     if ([type isEqual:@"mcpToolCall"] || [type isEqual:@"dynamicToolCall"]) {
         NSMutableArray *parts = [NSMutableArray new];
         for (NSString *key in @[@"arguments", @"progress", @"result", @"contentItems", @"error"]) {
-            NSString *value = plyTLJSON(item[key]);
+            NSString *value = roamTLJSON(item[key]);
             if (value.length) [parts addObject:[NSString stringWithFormat:@"%@\n%@", key.capitalizedString, value]];
         }
         return [parts componentsJoinedByString:@"\n\n"];
     }
-    return plyTLString(item[@"text"]);
+    return roamTLString(item[@"text"]);
 }
-static NSString *plyTLStatusTitle(NSString *status) {
+static NSString *roamTLStatusTitle(NSString *status) {
     NSDictionary *names=@{@"inProgress":@"In progress",@"completed":@"Completed",
         @"failed":@"Failed",@"declined":@"Declined",@"interrupted":@"Interrupted"};
     return names[status] ?: status;
 }
-static NSString *plyTLDetailHeading(NSDictionary *item) {
+static NSString *roamTLDetailHeading(NSDictionary *item) {
     NSMutableArray *parts=[NSMutableArray new];
-    NSString *status=plyTLStatusTitle(plyTLString(item[@"status"]));
+    NSString *status=roamTLStatusTitle(roamTLString(item[@"status"]));
     if (status.length) [parts addObject:[NSString stringWithFormat:@"Status: %@",status]];
     if ([item[@"exitCode"] isKindOfClass:NSNumber.class])
         [parts addObject:[NSString stringWithFormat:@"Exit code: %@",item[@"exitCode"]]];
     return [parts componentsJoinedByString:@" · "];
 }
-static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
+static NSString *roamTLDiffTitle(NSString *path, NSString *diff) {
     NSInteger added = 0, removed = 0;
     for (NSString *line in [diff componentsSeparatedByString:@"\n"]) {
         if ([line hasPrefix:@"+"] && ![line hasPrefix:@"+++"]) added++;
@@ -666,9 +666,9 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
 
 // The rail is an index of user messages. Native buttons give each tick a
 // keyboard-accessible destination and a tooltip without obscuring the text.
-@interface PlyChatTick : PlyAgentButton
+@interface RoamChatTick : RoamAgentButton
 @end
-@implementation PlyChatTick
+@implementation RoamChatTick
 - (void)drawRect:(NSRect)dirty {
     CGFloat width=self.highlighted?10:self.hovered?14:8;
     [(self.hovered?NSColor.labelColor:self.state?NSColor.secondaryLabelColor:NSColor.tertiaryLabelColor) setFill];
@@ -676,7 +676,7 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
 }
 @end
 
-@interface PlyAgentTimeline : NSView
+@interface RoamAgentTimeline : NSView
 @property CGFloat bottomOverlap;
 + (BOOL)exerciseFollow;
 + (BOOL)exerciseHistory;
@@ -684,16 +684,16 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
 - (void)apply:(NSDictionary *)model;
 @end
 
-@implementation PlyAgentTimeline {
-    NSMutableArray<PlyChatTick *> *_ticks;
-    NSMutableArray<PlyTLRow *> *_prompts;
+@implementation RoamAgentTimeline {
+    NSMutableArray<RoamChatTick *> *_ticks;
+    NSMutableArray<RoamTLRow *> *_prompts;
     NSScrollView *_scroll;
-    PlyTLDocument *_document;
-    PlyTLButton *_latest;
+    RoamTLDocument *_document;
+    RoamTLButton *_latest;
     NSTextField *_emptyTitle;
     NSTextField *_emptyDetail;
     NSImageView *_emptyIcon;
-    NSMutableDictionary<NSString *, PlyTLRow *> *_rows;
+    NSMutableDictionary<NSString *, RoamTLRow *> *_rows;
     NSMutableDictionary<NSString *, NSNumber *> *_expanded;
     NSArray<NSString *> *_order;
     NSDictionary *_model;
@@ -704,7 +704,7 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
     CFTimeInterval _jumpTime, _jumpDuration;
 }
 + (BOOL)exerciseHistory {
-    PlyAgentTimeline *view=[[self alloc] initWithFrame:NSMakeRect(0,0,760,560)];
+    RoamAgentTimeline *view=[[self alloc] initWithFrame:NSMakeRect(0,0,760,560)];
     [view resizeSubviewsWithOldSize:NSZeroSize];
     NSMutableArray *turns=[NSMutableArray new];
     for (NSUInteger i=0;i<100;i++) {
@@ -716,7 +716,7 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
     NSMutableDictionary *model=[@{@"key":@"history",@"running":@YES} mutableCopy];
     NSMutableString *body=[NSMutableString stringWithString:@"Selected text"];
     NSMutableArray<NSNumber *> *samples=[NSMutableArray array];
-    PlyRichText *answer=nil;
+    RoamRichText *answer=nil;
     NSTextView *text=nil;
     for (NSUInteger i=0;i<=21;i++) {
         @autoreleasepool {
@@ -730,7 +730,7 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
             CFTimeInterval start=CACurrentMediaTime();
             [view apply:model];
             if (i && !done) [samples addObject:@((CACurrentMediaTime()-start)*1000)];
-            PlyTLRow *row=view->_rows[@"message:live/response"];
+            RoamTLRow *row=view->_rows[@"message:live/response"];
             if (!i) {
                 answer=row.rich;
                 text=(NSTextView *)answer.subviews.firstObject;
@@ -755,7 +755,7 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
 }
 // Isolated M11 fixture: a send resumes following, subsequent reading pauses it.
 + (BOOL)exerciseFollow {
-    PlyAgentTimeline *view=[[self alloc] initWithFrame:NSMakeRect(0,0,420,210)];
+    RoamAgentTimeline *view=[[self alloc] initWithFrame:NSMakeRect(0,0,420,210)];
     [view resizeSubviewsWithOldSize:NSZeroSize];
     NSString *longText=[@"One paragraph.\n" stringByPaddingToLength:800 withString:@"Another paragraph.\n" startingAtIndex:0];
     NSMutableDictionary *model=[@{@"key":@"fixture",@"submission":@0,@"running":@NO,
@@ -793,13 +793,13 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
     _scroll.scrollerStyle = NSScrollerStyleOverlay;
     _scroll.horizontalScrollElasticity = NSScrollElasticityNone;
     _scroll.contentView.postsBoundsChangedNotifications = YES;
-    _document = [[PlyTLDocument alloc] initWithFrame:NSZeroRect];
+    _document = [[RoamTLDocument alloc] initWithFrame:NSZeroRect];
     _scroll.documentView = _document;
     [self addSubview:_scroll];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(clipChanged:)
         name:NSViewBoundsDidChangeNotification object:_scroll.contentView];
-    _latest = [[PlyTLButton alloc] initWithFrame:NSZeroRect];
-    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(richChanged:) name:PlyRichTextDidChangeHeight object:nil];
+    _latest = [[RoamTLButton alloc] initWithFrame:NSZeroRect];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(richChanged:) name:RoamRichTextDidChangeHeight object:nil];
     _latest.title = @"";
     _latest.accessibilityLabel=_latest.toolTip=@"Jump to latest";
     _latest.image = [NSImage imageWithSystemSymbolName:@"arrow.down" accessibilityDescription:nil];
@@ -816,11 +816,11 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
     _emptyIcon.contentTintColor = NSColor.tertiaryLabelColor;
     [self addSubview:_emptyIcon];
     _emptyTitle = [NSTextField labelWithString:@"What should we work on?"];
-    _emptyTitle.font = plyFont(17, NSFontWeightSemibold);
+    _emptyTitle.font = roamFont(17, NSFontWeightSemibold);
     _emptyTitle.alignment = NSTextAlignmentCenter;
     [self addSubview:_emptyTitle];
     _emptyDetail = [NSTextField wrappingLabelWithString:@""];
-    _emptyDetail.font = plyFont(13, NSFontWeightRegular);
+    _emptyDetail.font = roamFont(13, NSFontWeightRegular);
     _emptyDetail.textColor = NSColor.secondaryLabelColor;
     _emptyDetail.alignment = NSTextAlignmentCenter;
     [self addSubview:_emptyDetail];
@@ -844,7 +844,7 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
 - (void)advanceJump:(CFTimeInterval)progress {
     CGFloat end=MAX(0, NSHeight(_document.bounds)-NSHeight(_scroll.contentView.bounds));
     // Resolve the destination again as text streams or wraps during navigation.
-    PlyTLRow *row=_jumpKey ? _rows[_jumpKey] : nil;
+    RoamTLRow *row=_jumpKey ? _rows[_jumpKey] : nil;
     if (_jumpKey && !row) { [self cancelJump]; return; }
     CGFloat goal=row ? MIN(end,MAX(0,NSMinY(row.frame)-14)) : end;
     CGFloat remaining=1-MIN(1,MAX(0,progress));
@@ -857,20 +857,20 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
 - (void)jumpFrame:(CADisplayLink *)link {
     if (_jumpLink!=link) return;
     CGFloat progress=(link.targetTimestamp-_jumpTime)/_jumpDuration;
-    [self advanceJump:plyChatMotion()>0 && self.window.visible ? progress : 1];
+    [self advanceJump:roamChatMotion()>0 && self.window.visible ? progress : 1];
 }
 - (void)navigateToPrompt:(NSString *)key {
     [self cancelJump];
     _jumpKey=key;
     _jumpStart=NSMinY(_scroll.contentView.bounds);
     _jumpTime=CACurrentMediaTime();
-    _jumpDuration=plyChatMotion();
+    _jumpDuration=roamChatMotion();
     if (!_jumpDuration || !self.window.visible) { [self advanceJump:1]; return; }
     _following=NO;
     _jumpLink=[self displayLinkWithTarget:self selector:@selector(jumpFrame:)];
     [_jumpLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
 }
-- (void)jump:(PlyChatTick *)sender {
+- (void)jump:(RoamChatTick *)sender {
     if (sender.tag<0 || (NSUInteger)sender.tag>=_prompts.count) return;
     [self navigateToPrompt:_prompts[sender.tag].descriptor[@"id"]];
 }
@@ -886,7 +886,7 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
     while(_ticks.count>count) {[_ticks.lastObject removeFromSuperview];[_ticks removeLastObject];}
     for (NSUInteger i=0;i<count;i++) {
         if(i==_ticks.count) {
-            PlyChatTick *tick=[[PlyChatTick alloc]initWithFrame:NSZeroRect];
+            RoamChatTick *tick=[[RoamChatTick alloc]initWithFrame:NSZeroRect];
             tick.bordered=NO;
             tick.title=@"";
             tick.target=self;
@@ -894,9 +894,9 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
             [self addSubview:tick];
             [_ticks addObject:tick];
         }
-        PlyChatTick *tick=_ticks[i];
-        CGFloat left=MAX(0,MIN(10,floor((w-plyChatColumn(w))/2)-19));
-        NSRect frame=NSMakeRect(left,round((h-count*14)/2)+i*14,MIN(19,floor((w-plyChatColumn(w))/2)),14);
+        RoamChatTick *tick=_ticks[i];
+        CGFloat left=MAX(0,MIN(10,floor((w-roamChatColumn(w))/2)-19));
+        NSRect frame=NSMakeRect(left,round((h-count*14)/2)+i*14,MIN(19,floor((w-roamChatColumn(w))/2)),14);
         if (!NSEqualRects(tick.frame,frame)) tick.frame=frame;
         tick.tag=start+i;
         if (tick.state!=(tick.tag==(NSInteger)current)) tick.state=tick.tag==(NSInteger)current;
@@ -907,8 +907,8 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
     }
 }
 - (void)richChanged:(NSNotification *)note {
-    PlyTLRow *row=(PlyTLRow *)[note.object superview];
-    if ([row isKindOfClass:PlyTLRow.class] && row.superview==_document) {
+    RoamTLRow *row=(RoamTLRow *)[note.object superview];
+    if ([row isKindOfClass:RoamTLRow.class] && row.superview==_document) {
         row.measuredWidth=0;
         [self placeRowsWithAnchor:[self anchor]];
     }
@@ -925,7 +925,7 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
     CGFloat top = NSMinY(_scroll.contentView.bounds);
     NSString *previous = nil;
     for (NSString *key in _order) {
-        PlyTLRow *row = _rows[key];
+        RoamTLRow *row = _rows[key];
         if (NSMaxY(row.frame) > top)
             return @{@"key":key, @"offset":@(top - NSMinY(row.frame)), @"top":@(top),
                 @"previous":previous ?: @"", @"previousOffset": previous ?
@@ -948,11 +948,11 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
     _layingOut = YES;
     NSSize size = _scroll.contentSize;
     CGFloat width = MAX(1, size.width);
-    CGFloat contentWidth = plyChatColumn(width);
+    CGFloat contentWidth = roamChatColumn(width);
     CGFloat y = 16;
     [_prompts removeAllObjects];
     for (NSString *key in _order) {
-        PlyTLRow *row = _rows[key];
+        RoamTLRow *row = _rows[key];
         BOOL user = [row.descriptor[@"kind"] isEqual:@"user"];
         if(user) [_prompts addObject:row];
         CGFloat w = user ? MAX(MIN(176,contentWidth),[row bubbleWidth:contentWidth]) : contentWidth;
@@ -965,8 +965,8 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
     _document.frame = NSMakeRect(0, 0, width, MAX(size.height, y + 8 + self.bottomOverlap));
     if (_following) [self scrollToY:NSHeight(_document.bounds)];
     else {
-        PlyTLRow *row = _rows[anchor[@"key"]];
-        PlyTLRow *previous = _rows[anchor[@"previous"]];
+        RoamTLRow *row = _rows[anchor[@"key"]];
+        RoamTLRow *previous = _rows[anchor[@"previous"]];
         CGFloat target = row ? NSMinY(row.frame) + [anchor[@"offset"] doubleValue] :
             previous ? NSMinY(previous.frame) + [anchor[@"previousOffset"] doubleValue] : [anchor[@"top"] doubleValue];
         [self scrollToY:target];
@@ -1003,8 +1003,8 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
     id fontScale = _model[@"fontScale"];
     CGFloat scale = [fontScale isKindOfClass:NSNumber.class] ? [fontScale doubleValue] : 1;
     scale = MAX(.75, MIN(2, scale));
-    _emptyTitle.font = plyFont(23 * scale, NSFontWeightSemibold);
-    _emptyDetail.font = plyFont(13 * scale, NSFontWeightRegular);
+    _emptyTitle.font = roamFont(23 * scale, NSFontWeightSemibold);
+    _emptyDetail.font = roamFont(13 * scale, NSFontWeightRegular);
     CGFloat center = (height-self.bottomOverlap) * .42;
     _emptyIcon.frame = NSMakeRect((width - 36) / 2, MAX(0, center - 43), 36, 36);
     CGFloat titleHeight = ceil(31 * scale);
@@ -1029,9 +1029,9 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
     [self render];
     if (_rows[key]) [self scrollToY:NSMinY(_rows[key].frame)-offset];
     for (NSString *identifier in _order) {
-        PlyTLRow *row=_rows[identifier];
+        RoamTLRow *row=_rows[identifier];
         if (!before[identifier] && NSIntersectsRect(row.frame,_scroll.contentView.bounds))
-            plyChatReveal(row,0,-4);
+            roamChatReveal(row,0,-4);
     }
     [self positionTicks];
     _following = NSHeight(_document.bounds)-NSMaxY(_scroll.contentView.bounds)<2;
@@ -1056,7 +1056,7 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
     BOOL summary = [first[@"type"] isEqual:@"reasoning"];
     if (nested) {
         BOOL open = [self expanded:gid fallback:active];
-        NSString *title = plyTLActionTitle(first,cwd);
+        NSString *title = roamTLActionTitle(first,cwd);
         if (!summary && [first[@"type"] isEqual:@"commandExecution"]) {
             BOOL live=NO;
             for (NSDictionary *item in group) if ([item[@"status"] isEqual:@"inProgress"]) live=YES;
@@ -1071,26 +1071,26 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
         if (!open) return;
     }
     for (NSDictionary *item in group) {
-        NSString *type = plyTLString(item[@"type"]);
-        NSString *idKey = [@"action:" stringByAppendingString:plyTLString(item[@"_timelineId"])];
-        NSString *body = plyTLActionBody(item);
-        NSString *title = plyTLActionTitle(item, cwd);
+        NSString *type = roamTLString(item[@"type"]);
+        NSString *idKey = [@"action:" stringByAppendingString:roamTLString(item[@"_timelineId"])];
+        NSString *body = roamTLActionBody(item);
+        NSString *title = roamTLActionTitle(item, cwd);
         if (nested && summary && item == first) {
             // The group heading already contains this summary. Its complete text
             // is available above the actions when the group is expanded.
             continue;
         }
         BOOL prose=[type isEqual:@"reasoning"] || [type isEqual:@"plan"];
-        NSString *heading=plyTLDetailHeading(item);
+        NSString *heading=roamTLDetailHeading(item);
         if (!body.length && (title.length>60 || [title containsString:@"\n"])) {
             body=title;
             prose=YES;
         }
         BOOL hasDetail=body.length || heading.length;
         BOOL detail = hasDetail && [self expanded:idKey fallback:NO];
-        NSString *status = plyTLString(item[@"status"]);
+        NSString *status = roamTLString(item[@"status"]);
         if ([status isEqual:@"failed"] || [status isEqual:@"declined"])
-            title = [title stringByAppendingFormat:@" · %@", plyTLStatusTitle(status)];
+            title = [title stringByAppendingFormat:@" · %@", roamTLStatusTitle(status)];
         NSString *symbol = @{@"commandExecution":@"terminal", @"webSearch":@"magnifyingglass",
             @"imageView":@"photo", @"imageGeneration":@"photo", @"plan":@"checklist"}[type] ?: @"display";
         [self addDescriptor:list key:idKey kind:@"action" title:[title componentsSeparatedByString:@"\n"].firstObject
@@ -1106,16 +1106,16 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
     NSUInteger start=0;
     while (start<group.count) {
         NSDictionary *first=group[start];
-        NSString *type=plyTLString(first[@"type"]);
+        NSString *type=roamTLString(first[@"type"]);
         BOOL summary=[type isEqual:@"reasoning"];
         NSUInteger end=start+1;
         while (end<group.count) {
-            NSString *next=plyTLString(group[end][@"type"]);
+            NSString *next=roamTLString(group[end][@"type"]);
             if ([next isEqual:@"reasoning"] || (!summary && ![next isEqual:type])) break;
             end++;
         }
         NSArray *related=[group subarrayWithRange:NSMakeRange(start,end-start)];
-        NSString *relatedKey=plyTLString(first[@"_timelineId"]);
+        NSString *relatedKey=roamTLString(first[@"_timelineId"]);
         [self appendRelatedGroup:related key:relatedKey.length ? relatedKey : key active:active cwd:cwd to:list];
         start=end;
     }
@@ -1123,19 +1123,19 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
 - (void)appendDiff:(NSString *)diff path:(NSString *)path key:(NSString *)key to:(NSMutableArray *)list {
     NSString *did = [@"diff:" stringByAppendingString:key];
     BOOL open = [self expanded:did fallback:NO];
-    [self addDescriptor:list key:did kind:@"diff" title:plyTLDiffTitle(path, diff)
+    [self addDescriptor:list key:did kind:@"diff" title:roamTLDiffTitle(path, diff)
                    body:open ? diff : @"" expanded:open extra:nil];
 }
 - (void)appendAgent:(NSDictionary *)item key:(NSString *)key to:(NSMutableArray *)list {
     NSMutableArray *agents = [NSMutableArray new];
-    NSDictionary *states = plyTLDict(item[@"agentsStates"]);
-    NSArray *ids = plyTLArray(item[@"receiverThreadIds"]);
-    NSString *single = plyTLString(item[@"agentThreadId"]);
+    NSDictionary *states = roamTLDict(item[@"agentsStates"]);
+    NSArray *ids = roamTLArray(item[@"receiverThreadIds"]);
+    NSString *single = roamTLString(item[@"agentThreadId"]);
     if (single.length) ids = @[single];
     for (NSString *tid in ids) {
         if (![tid isKindOfClass:NSString.class] || !tid.length) continue;
-        NSDictionary *state = plyTLDict(states[tid]);
-        [agents addObject:@{@"id":tid, @"status":plyTLString(state[@"status"])}];
+        NSDictionary *state = roamTLDict(states[tid]);
+        [agents addObject:@{@"id":tid, @"status":roamTLString(state[@"status"])}];
     }
     NSString *aid = [@"agent:" stringByAppendingString:key];
     BOOL open = [self expanded:aid fallback:NO];
@@ -1144,16 +1144,16 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
     else if (agents.count == 1 && [agents[0][@"status"] length])
         title = [title stringByAppendingFormat:@" · %@", agents[0][@"status"]];
     NSMutableArray *parts = [NSMutableArray new];
-    NSString *prompt = plyTLString(item[@"prompt"]);
+    NSString *prompt = roamTLString(item[@"prompt"]);
     if (prompt.length) [parts addObject:prompt];
     for (NSDictionary *agent in agents) {
-        NSString *message = plyTLString(plyTLDict(states[agent[@"id"]])[@"message"]);
+        NSString *message = roamTLString(roamTLDict(states[agent[@"id"]])[@"message"]);
         if (message.length) [parts addObject:message];
     }
     if (single.length) {
-        NSString *kind = plyTLString(item[@"kind"]);
+        NSString *kind = roamTLString(item[@"kind"]);
         if (kind.length) [parts addObject:[NSString stringWithFormat:@"%@ · %@", kind.capitalizedString,
-                                          plyTLString(item[@"agentPath"])]];
+                                          roamTLString(item[@"agentPath"])]];
     }
     [self addDescriptor:list key:aid kind:@"agent" title:title
                    body:open ? [parts componentsJoinedByString:@"\n\n"] : @"" expanded:open
@@ -1162,20 +1162,20 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
 - (void)render {
     NSDictionary *anchor = [self anchor];
     NSMutableArray *list = [NSMutableArray new];
-    NSString *cwd = plyTLString(_model[@"cwd"]);
-    NSArray *turns = plyTLArray(_model[@"turns"]);
+    NSString *cwd = roamTLString(_model[@"cwd"]);
+    NSArray *turns = roamTLArray(_model[@"turns"]);
     NSUInteger turnIndex = 0;
     for (NSDictionary *turn in turns) {
         if (![turn isKindOfClass:NSDictionary.class]) continue;
-        NSString *turnID = plyTLString(turn[@"id"]);
+        NSString *turnID = roamTLString(turn[@"id"]);
         if (!turnID.length) turnID = [NSString stringWithFormat:@"turn-%lu", (unsigned long)turnIndex];
         turnIndex++;
-        NSArray *items = plyTLArray(turn[@"items"]);
+        NSArray *items = roamTLArray(turn[@"items"]);
         NSMutableArray *group = [NSMutableArray new];
         NSString *groupKey = nil;
         BOOL hasFileDiff = NO;
         NSUInteger index = 0;
-        BOOL active = [plyTLString(turn[@"status"]) isEqual:@"inProgress"];
+        BOOL active = [roamTLString(turn[@"status"]) isEqual:@"inProgress"];
         // Keep the final answer in view, with one disclosure for the preceding work.
         NSDictionary *answer=nil;
         for (NSDictionary *item in items.reverseObjectEnumerator)
@@ -1186,7 +1186,7 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
             for (NSDictionary *item in items) {
                 if (item==answer) break;
                 if (![item isKindOfClass:NSDictionary.class] || [item[@"type"] isEqual:@"userMessage"]) continue;
-                if ([item[@"type"] isEqual:@"reasoning"] && !plyTLActionTitle(item,cwd).length) continue;
+                if ([item[@"type"] isEqual:@"reasoning"] && !roamTLActionTitle(item,cwd).length) continue;
                 fold=YES;
                 break;
             }
@@ -1194,15 +1194,15 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
         BOOL showing=YES, added=NO;
         for (NSDictionary *raw in items) {
             if (![raw isKindOfClass:NSDictionary.class]) continue;
-            NSString *itemID = plyTLString(raw[@"id"]);
+            NSString *itemID = roamTLString(raw[@"id"]);
             if (!itemID.length) itemID = [NSString stringWithFormat:@"item-%lu", (unsigned long)index];
             index++;
             NSString *key = [NSString stringWithFormat:@"%@/%@", turnID, itemID];
-            NSString *type = plyTLString(raw[@"type"]);
-            if ([type isEqual:@"reasoning"] && !plyTLActionTitle(raw,cwd).length) continue;
+            NSString *type = roamTLString(raw[@"type"]);
+            if ([type isEqual:@"reasoning"] && !roamTLActionTitle(raw,cwd).length) continue;
             if ([type isEqual:@"imageGeneration"]) {
-                NSString *result=plyTLString(raw[@"result"]);
-                NSString *path=plyTLString(raw[@"savedPath"]);
+                NSString *result=roamTLString(raw[@"result"]);
+                NSString *path=roamTLString(raw[@"savedPath"]);
                 if (path.length || result.length) {
                     NSString *uri=([result hasPrefix:@"data:"]||!result.length)?result:[@"data:image/png;base64," stringByAppendingString:result];
                     [self addDescriptor:list key:key kind:@"generated" title:nil body:nil expanded:NO
@@ -1235,7 +1235,7 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
                 if (message) {
                     BOOL user = [type isEqual:@"userMessage"];
                     NSMutableArray *attachments=[NSMutableArray new];
-                    NSString *body = user ? plyTLInput(plyTLArray(raw[@"content"]),attachments) : plyTLString(raw[@"text"]);
+                    NSString *body = user ? roamTLInput(roamTLArray(raw[@"content"]),attachments) : roamTLString(raw[@"text"]);
                     id timestamp=raw[user?@"startedAtMs":@"completedAtMs"];
                     id fallback=turn[user?@"startedAt":@"completedAt"];
                     double seconds=[timestamp isKindOfClass:NSNumber.class] ? [timestamp doubleValue]/1000 :
@@ -1243,15 +1243,15 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
                     if (body.length || attachments.count)
                         [self addDescriptor:list key:[@"message:" stringByAppendingString:key]
                             kind:user ? @"user" : @"message" title:nil body:body expanded:NO extra:@{@"attachments":attachments,@"time":@(seconds),
-                                @"lastAnswer":@(raw==answer && !active && turn==plyTLArray(_model[@"turns"]).lastObject),
-                                @"final":@(raw==answer && !active),@"turnId":turnID,@"hooks":plyTLDict(turn[@"hookStats"]),
+                                @"lastAnswer":@(raw==answer && !active && turn==roamTLArray(_model[@"turns"]).lastObject),
+                                @"final":@(raw==answer && !active),@"turnId":turnID,@"hooks":roamTLDict(turn[@"hookStats"]),
                                 @"branchable":@([turn[@"status"] isEqual:@"completed"] && ![_model[@"running"] boolValue])}];
                 } else if (diff) {
                     NSUInteger fileIndex = 0;
-                    for (NSDictionary *change in plyTLArray(raw[@"changes"])) {
+                    for (NSDictionary *change in roamTLArray(raw[@"changes"])) {
                         if (![change isKindOfClass:NSDictionary.class]) continue;
-                        NSString *patch = plyTLString(change[@"diff"]);
-                        NSString *path = plyTLShortPath(plyTLString(change[@"path"]), cwd);
+                        NSString *patch = roamTLString(change[@"diff"]);
+                        NSString *path = roamTLShortPath(roamTLString(change[@"path"]), cwd);
                         if (patch.length) {
                             hasFileDiff = YES;
                             NSString *fileKey = [NSString stringWithFormat:@"%@/%lu", key, (unsigned long)fileIndex];
@@ -1271,31 +1271,31 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
         }
         if (group.count)
             [self appendGroup:group key:groupKey active:active cwd:cwd to:list];
-        NSArray *plan = plyTLArray(turn[@"plan"]);
+        NSArray *plan = roamTLArray(turn[@"plan"]);
         if (plan.count) {
             NSMutableArray *steps = [NSMutableArray new];
-            NSString *explanation = plyTLString(turn[@"planExplanation"]);
+            NSString *explanation = roamTLString(turn[@"planExplanation"]);
             if (explanation.length) [steps addObject:explanation];
             for (NSDictionary *entry in plan) {
                 if (![entry isKindOfClass:NSDictionary.class]) continue;
-                NSString *status = plyTLString(entry[@"status"]);
+                NSString *status = roamTLString(entry[@"status"]);
                 NSString *mark = [status isEqual:@"completed"] ? @"✓" :
                     [status isEqual:@"inProgress"] ? @"◉" : @"○";
-                [steps addObject:[NSString stringWithFormat:@"%@  %@", mark, plyTLString(entry[@"step"])]];
+                [steps addObject:[NSString stringWithFormat:@"%@  %@", mark, roamTLString(entry[@"step"])]];
             }
             NSString *pid = [@"plan:" stringByAppendingString:turnID];
             BOOL open = [self expanded:pid fallback:active];
             [self addDescriptor:list key:pid kind:@"action" title:@"Plan"
                 body:open ? [steps componentsJoinedByString:@"\n"] : @"" expanded:open extra:@{@"prose":@YES}];
         }
-        NSString *patch = plyTLString(turn[@"diff"]);
+        NSString *patch = roamTLString(turn[@"diff"]);
         if (patch.length && !hasFileDiff)
             [self appendDiff:patch path:@"Turn changes" key:turnID to:list];
-        NSString *error = plyTLString(plyTLDict(turn[@"error"])[@"message"]);
+        NSString *error = roamTLString(roamTLDict(turn[@"error"])[@"message"]);
         if (error.length)
             [self addDescriptor:list key:[@"error:" stringByAppendingString:turnID] kind:@"message"
                 title:nil body:[@"**Error**\n\n" stringByAppendingString:error] expanded:NO extra:nil];
-        else if ([plyTLString(turn[@"status"]) isEqual:@"interrupted"])
+        else if ([roamTLString(turn[@"status"]) isEqual:@"interrupted"])
             [self addDescriptor:list key:[@"interrupted:" stringByAppendingString:turnID] kind:@"message"
                 title:nil body:@"*Turn interrupted.*" expanded:NO extra:nil];
     }
@@ -1309,15 +1309,15 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
     } else if ([_model[@"queue"] count]) {
         statusState=@"queued";
         statusTitle=[_model[@"paused"] boolValue] ? @"Queue paused" : @"Message queued";
-    } else if ([plyTLDict(turns.lastObject)[@"status"] isEqual:@"failed"]) {
+    } else if ([roamTLDict(turns.lastObject)[@"status"] isEqual:@"failed"]) {
         statusState=@"failed"; statusTitle=@"Turn failed";
     }
     if (statusState) [self addDescriptor:list key:@"status" kind:@"pending" title:statusTitle body:nil
                                expanded:NO extra:@{@"state":statusState}];
-    NSDictionary *preview=plyTLDict(_model[@"preview"]);
+    NSDictionary *preview=roamTLDict(_model[@"preview"]);
     if (preview.count) {
-        NSString *body=plyTLString(preview[@"text"]);
-        for (NSString *path in plyTLArray(preview[@"attachments"]))
+        NSString *body=roamTLString(preview[@"text"]);
+        for (NSString *path in roamTLArray(preview[@"attachments"]))
             body=[body stringByAppendingFormat:@"%@%@",body.length?@"\n":@"",path.lastPathComponent];
         NSUInteger pos=list.count;
         if ([list.lastObject[@"kind"] isEqual:@"pending"]) pos--;
@@ -1329,9 +1329,9 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
     __weak typeof(self) weakSelf = self;
     for (NSDictionary *d in list) {
         NSString *key = d[@"id"];
-        PlyTLRow *row = _rows[key];
+        RoamTLRow *row = _rows[key];
         if (!row) {
-            row = [[PlyTLRow alloc] initWithFrame:NSZeroRect];
+            row = [[RoamTLRow alloc] initWithFrame:NSZeroRect];
             row.toggle = ^(NSString *identifier) { [weakSelf toggle:identifier]; };
             row.openURL = ^(NSString *url) {
                 if (weakSelf.submit) weakSelf.submit(@{@"action":@"link",@"url":url});
@@ -1367,9 +1367,9 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
     [self placeRowsWithAnchor:anchor];
 }
 - (void)apply:(NSDictionary *)model {
-    NSString *key = plyTLString(model[@"key"]);
+    NSString *key = roamTLString(model[@"key"]);
     if (![_model[@"key"] isEqual:key]) {
-        for (PlyTLRow *row in _rows.allValues) [row removeFromSuperview];
+        for (RoamTLRow *row in _rows.allValues) [row removeFromSuperview];
         [_rows removeAllObjects];
         [_expanded removeAllObjects];
         _order = @[];
@@ -1385,13 +1385,13 @@ static NSString *plyTLDiffTitle(NSString *path, NSString *diff) {
     }
     _model = [model copy];
     if (unchanged) return;
-    NSString *cwd=plyTLString(model[@"cwd"]);
+    NSString *cwd=roamTLString(model[@"cwd"]);
     _emptyDetail.stringValue=cwd.stringByAbbreviatingWithTildeInPath;
     _emptyDetail.toolTip=cwd;
     [self placeEmpty];
     BOOL beganWorking=!_rows[@"status"] && [model[@"running"] boolValue];
     [self render];
-    if (submitted) plyChatReveal(_rows[@"sending"],0,6);
-    if (beganWorking && _following) plyChatReveal(_rows[@"status"],0,3);
+    if (submitted) roamChatReveal(_rows[@"sending"],0,6);
+    if (beganWorking && _following) roamChatReveal(_rows[@"status"],0,3);
 }
 @end

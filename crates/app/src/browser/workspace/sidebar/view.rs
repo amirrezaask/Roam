@@ -450,7 +450,7 @@ impl Workspace {
                     .size(width, 60.)
                     .center()
                     .child(
-                        text(if private { "Private Browsing" } else { "Ply" })
+                        text(if private { "Private Browsing" } else { "Roam" })
                             .font(rune::TextStyle::new(if private { 27. } else { 42. }, 600.))
                             .color(theme.text),
                     ),

@@ -177,7 +177,7 @@ fn poll(s: &mut Window, _: f64, tx: &mut Tx) -> bool {
         s.check = Some(check);
     } else if s.check_url.as_ref() == Some(&s.nav.url) && !s.nav.loading {
         let title = s.engine.page_title(s.ws.id());
-        if title.starts_with("Ply scroll ") || title == "Ply local fixture" {
+        if title.starts_with("Roam scroll ") || title == "Roam local fixture" {
             println!("{title}");
             tx.quit();
         }
@@ -256,8 +256,8 @@ pub fn run() {
         nav: Navigation::default(),
         editing: false,
         check: workspace::Check::new(),
-        check_url: std::env::var("PLY_CHECK_URL")
-            .or_else(|_| std::env::var("PLY_CHECK_M5_URL"))
+        check_url: std::env::var("ROAM_CHECK_URL")
+            .or_else(|_| std::env::var("ROAM_CHECK_M5_URL"))
             .ok(),
         initial: Some(
             std::env::args()
@@ -277,7 +277,7 @@ pub fn run() {
             },
             320.,
         )),
-        ..AppSpec::new("Ply", (1180., 780.), || unreachable!(), view)
+        ..AppSpec::new("Roam", (1180., 780.), || unreachable!(), view)
     }
     .with_state(s)
     .chrome(rune::Chrome {

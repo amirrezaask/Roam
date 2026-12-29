@@ -14,7 +14,7 @@ static NSButton *shieldCheck(NSView *view, CGFloat y, NSString *title, BOOL chec
 static void closeShield(void) {
     [shield.sheetParent endSheet:shield];
 }
-void ply_shield(const unsigned char *bytes, size_t len, NSUInteger pane) {
+void roam_shield(const unsigned char *bytes, size_t len, NSUInteger pane) {
     NSWindow *parent = root().window;
     if (!parent || parent.attachedSheet || shield)
         return;
@@ -32,11 +32,11 @@ void ply_shield(const unsigned char *bytes, size_t len, NSUInteger pane) {
     shield.title = @"Privacy";
     shield.appearance = parent.appearance;
     shield.releasedWhenClosed = NO;
-    NSView *body = [[PlySheet alloc] initWithFrame:shield.contentView.bounds];
+    NSView *body = [[RoamSheet alloc] initWithFrame:shield.contentView.bounds];
     shield.contentView = body;
     NSTextField *heading =
         label(body, NSMakeRect(27, 18, 424, 27), host.length ? host : @"Site protection", NO);
-    heading.font = plyFont(19, NSFontWeightSemibold);
+    heading.font = roamFont(19, NSFontWeightSemibold);
     heading.toolTip = host;
     NSString *detail =
         host.length ? [NSString stringWithFormat:@"%@ %@ blocked on this page", data[@"blocked"],
@@ -62,7 +62,7 @@ void ply_shield(const unsigned char *bytes, size_t len, NSUInteger pane) {
     if (local) {
         NSTextField *title =
             label(body, NSMakeRect(28, 201, 420, 21), @"Filter lists for all sites", NO);
-        title.font = plyFont(13, NSFontWeightSemibold);
+        title.font = roamFont(13, NSFontWeightSemibold);
         label(body, NSMakeRect(28, 225, 425, 20),
               @"Selected lists refresh daily. Built-in rules work offline.", YES);
         easyCheck = shieldCheck(body, 250, @"EasyList", [sources containsObject:easy]);
@@ -93,12 +93,12 @@ void ply_shield(const unsigned char *bytes, size_t len, NSUInteger pane) {
         label(body, NSMakeRect(28, bottom - 78, 424, 21),
               local ? data[@"status"] : @"Private changes last only in this window.", YES);
     shieldStatus.toolTip = shieldStatus.stringValue;
-    button(body, NSMakeRect(206, bottom - 49, 98, 32), @"Cancel", ^(__unused PlyButton *b) {
+    button(body, NSMakeRect(206, bottom - 49, 98, 32), @"Cancel", ^(__unused RoamButton *b) {
       closeShield();
     }).keyEquivalent = @"\033";
     shieldApply = button(
         body, NSMakeRect(310, bottom - 49, 145, 32), host.length ? @"Apply and Reload" : @"Apply",
-        ^(PlyButton *b) {
+        ^(RoamButton *b) {
           NSMutableArray *urls = [NSMutableArray array];
           if (easyCheck.state == NSControlStateValueOn)
               [urls addObject:easy];
@@ -137,7 +137,7 @@ void ply_shield(const unsigned char *bytes, size_t len, NSUInteger pane) {
       }
     }];
 }
-const char *ply_shield_edit(NSUInteger *pane) {
+const char *roam_shield_edit(NSUInteger *pane) {
     if (!shieldEdit)
         return NULL;
     *pane = shieldId;
@@ -145,7 +145,7 @@ const char *ply_shield_edit(NSUInteger *pane) {
     shieldEdit = nil;
     return lastShieldEdit.UTF8String;
 }
-void ply_shield_result(const unsigned char *bytes, size_t len) {
+void roam_shield_result(const unsigned char *bytes, size_t len) {
     if (!len) {
         closeShield();
         return;

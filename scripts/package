@@ -8,8 +8,8 @@ export CEF_PATH
 mkdir -p "$CARGO_TARGET_DIR/dist"
 # Core Location rejects a second signature for a connected bundle ID.
 check_release_closed() {
-    if [[ -n "$(lsappinfo find bundleid=org.ply.browser)" ]]; then
-        echo "Quit the running release copy of Ply before replacing it. The development app can stay open." >&2
+    if [[ -n "$(lsappinfo find bundleid=org.roam.browser)" ]]; then
+        echo "Quit the running release copy of Roam before replacing it. The development app can stay open." >&2
         exit 1
     fi
 }
@@ -20,14 +20,14 @@ work=$(mktemp -d "$CARGO_TARGET_DIR/dist/stage.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 stage="$work/image"
 mkdir "$stage"
-scripts/ply --stage-release "$stage"
-app="$stage/Ply.app"
+scripts/roam --stage-release "$stage"
+app="$stage/Roam.app"
 contents="$app/Contents"
 scripts/notices "$CEF_PATH" "$contents/Resources"
 cp docs/upgrade.md "$stage/Installation.txt"
 ln -s /Applications "$stage/Applications"
 version=$(plutil -extract CFBundleShortVersionString raw "$contents/Info.plist")
-identity="${PLY_SIGN_IDENTITY:--}"
+identity="${ROAM_SIGN_IDENTITY:--}"
 flags=(--force --sign "$identity")
 suffix=-local
 if [[ "$identity" != - ]]; then
@@ -38,9 +38,9 @@ fi
 scripts/sign-app "$app" "${flags[@]}"
 if [[ "${1:-}" == --app-only ]]; then
     check_release_closed
-    dest="$CARGO_TARGET_DIR/dist/Ply.app"
+    dest="$CARGO_TARGET_DIR/dist/Roam.app"
     if [[ -e "$dest" ]]; then
-        [[ ! -L "$dest" && "$(plutil -extract CFBundleIdentifier raw "$dest/Contents/Info.plist")" == org.ply.browser ]] || exit 1
+        [[ ! -L "$dest" && "$(plutil -extract CFBundleIdentifier raw "$dest/Contents/Info.plist")" == org.roam.browser ]] || exit 1
         mv "$dest" "$work/previous.app"
     fi
     if ! mv "$app" "$dest"; then
@@ -50,10 +50,10 @@ if [[ "${1:-}" == --app-only ]]; then
     echo "$dest"
     exit 0
 fi
-out="$CARGO_TARGET_DIR/dist/Ply-$version-arm64$suffix.dmg"
-hdiutil create -quiet -volname Ply -srcfolder "$stage" -format UDZO -fs HFS+ "$work/Ply.dmg"
+out="$CARGO_TARGET_DIR/dist/Roam-$version-arm64$suffix.dmg"
+hdiutil create -quiet -volname Roam -srcfolder "$stage" -format UDZO -fs HFS+ "$work/Roam.dmg"
 if [[ "$identity" != - ]]; then
-    codesign --sign "$identity" --timestamp "$work/Ply.dmg"
+    codesign --sign "$identity" --timestamp "$work/Roam.dmg"
 fi
-mv "$work/Ply.dmg" "$out"
+mv "$work/Roam.dmg" "$out"
 echo "$out"

@@ -1,8 +1,8 @@
 // The transparent sky leaves Rune's favorites interactive.
-@interface PlyLandscape : NSView
+@interface RoamLandscape : NSView
 @property BOOL night, moving;
 @end
-@implementation PlyLandscape
+@implementation RoamLandscape
 - (BOOL)isFlipped { return YES; }
 - (NSView *)hitTest:(NSPoint)point { return nil; }
 @end
@@ -26,7 +26,7 @@ static void slope(CGMutablePathRef path, CGPoint a, CGPoint b, CGFloat roughness
     slope(path, mid, b, roughness * .57, seed ^ 0x92ac31u, depth - 1);
 }
 
-static void paintLandscape(PlyLandscape *scene) {
+static void paintLandscape(RoamLandscape *scene) {
     BOOL night = scene.night;
     CGFloat w = NSWidth(scene.bounds), h = NSHeight(scene.bounds);
     scene.layer.sublayers = nil;
@@ -87,8 +87,8 @@ static void paintLandscape(PlyLandscape *scene) {
     }
 }
 
-void ply_landscape(bool visible, bool night, bool moving) {
-    static PlyLandscape *scene;
+void roam_landscape(bool visible, bool night, bool moving) {
+    static RoamLandscape *scene;
     if (!visible || !canvas) {
         [scene removeFromSuperview];
         scene = nil;
@@ -103,7 +103,7 @@ void ply_landscape(bool visible, bool night, bool moving) {
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
     if (!scene) {
-        scene = [PlyLandscape new];
+        scene = [RoamLandscape new];
         scene.wantsLayer = YES;
         scene.layer.masksToBounds = YES;
         scene.layer.zPosition = 5;

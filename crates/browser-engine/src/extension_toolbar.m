@@ -7,9 +7,9 @@ static NSString *pendingExtension;
 static NSUInteger visibleActions;
 static const NSInteger extensionBase = 1000;
 
-@interface PlyExtensionButton : PlyToolButton
+@interface RoamExtensionButton : RoamToolButton
 @end
-@implementation PlyExtensionButton
+@implementation RoamExtensionButton
 - (void)selectExtension:(NSMenuItem *)item {
     pendingExtension = item.representedObject;
     extensionAnchor = self;
@@ -33,7 +33,7 @@ static const NSInteger extensionBase = 1000;
 }
 @end
 
-void ply_extension_actions(const uint8_t *bytes, size_t length) {
+void roam_extension_actions(const uint8_t *bytes, size_t length) {
     NSData *data = [NSData dataWithBytes:bytes length:length];
     extensionActions = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
     NSMutableArray *icons = [NSMutableArray array];
@@ -52,7 +52,7 @@ void ply_extension_actions(const uint8_t *bytes, size_t length) {
     NSData *model = lastToolbar;
     if (model) {
         lastToolbar = nil;
-        ply_toolbar(model.bytes, model.length);
+        roam_toolbar(model.bytes, model.length);
     }
 }
 
@@ -60,10 +60,10 @@ static void extensionButtons(NSView *group, NSUInteger slots) {
     visibleActions = slots && slots < extensionActions.count ? slots - 1 : slots;
     for (NSUInteger i = 0; i < slots; ++i) {
         NSNumber *key = @(extensionBase + i);
-        PlyExtensionButton *button = (PlyExtensionButton *)tools[key];
+        RoamExtensionButton *button = (RoamExtensionButton *)tools[key];
         if (!button) {
-            button = [[PlyExtensionButton alloc] initWithFrame:NSMakeRect(0, 0, 32, 32)];
-            button.hover = [[PlyHover alloc] initWithView:button rect:button.bounds];
+            button = [[RoamExtensionButton alloc] initWithFrame:NSMakeRect(0, 0, 32, 32)];
+            button.hover = [[RoamHover alloc] initWithView:button rect:button.bounds];
             button.title = @"";
             button.bordered = NO;
             button.imagePosition = NSImageOnly;
@@ -82,14 +82,14 @@ static void extensionButtons(NSView *group, NSUInteger slots) {
     }
 }
 
-const char *ply_extension_click(void) {
+const char *roam_extension_click(void) {
     static NSString *selected;
     selected = pendingExtension;
     pendingExtension = nil;
     return selected.UTF8String;
 }
 
-void *ply_extension_show(int width, int height) {
+void *roam_extension_show(int width, int height) {
     if (!extensionAnchor.window || extensionAnchor.hiddenOrHasHiddenAncestor) return NULL;
     NSViewController *controller = [NSViewController new];
     controller.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, width, height)];
@@ -102,15 +102,15 @@ void *ply_extension_show(int width, int height) {
     [extensionPopover showRelativeToRect:extensionAnchor.bounds ofView:extensionAnchor preferredEdge:NSMinYEdge];
     return (__bridge void *)controller.view;
 }
-bool ply_extension_visible(void) {
+bool roam_extension_visible(void) {
     return extensionPopover.shown && !extensionAnchor.hiddenOrHasHiddenAncestor;
 }
-void ply_extension_close(void) {
+void roam_extension_close(void) {
     [extensionPopover close];
     extensionPopover = nil;
 }
 
-bool ply_extension_probe(void) {
+bool roam_extension_probe(void) {
     NSButton *button = tools[@(extensionBase)];
     if (!button.window || button.hiddenOrHasHiddenAncestor || !button.image ||
         !button.accessibilityLabel.length) return false;

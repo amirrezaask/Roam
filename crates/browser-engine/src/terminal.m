@@ -2,18 +2,18 @@
 #import <libproc.h>
 #import <UserNotifications/UserNotifications.h>
 
-NSDictionary *ply_terminal_environment(void);
-NSString *ply_terminal_config(void);
-NSString *ply_terminal_scroll_speed(void);
-NSString *ply_terminal_editor(void);
-BOOL ply_terminal_web_external(void);
-BOOL ply_terminal_notify(void);
+NSDictionary *roam_terminal_environment(void);
+NSString *roam_terminal_config(void);
+NSString *roam_terminal_scroll_speed(void);
+NSString *roam_terminal_editor(void);
+BOOL roam_terminal_web_external(void);
+BOOL roam_terminal_notify(void);
 
 static ghostty_app_t terminalApp;
 static BOOL terminalReady;
 static NSMutableDictionary<NSNumber *,NSString *> *terminalLinks;
 
-@interface PlyTerminal : NSView <NSTextInputClient, NSSearchFieldDelegate>
+@interface RoamTerminal : NSView <NSTextInputClient, NSSearchFieldDelegate>
 @property ghostty_surface_t surface;
 @property int pane;
 @property double scrollSpeed, scrollPixels;
@@ -36,9 +36,9 @@ static NSMutableDictionary<NSNumber *,NSString *> *terminalLinks;
 - (NSString *)contents;
 @end
 
-static PlyTerminal *terminal(void *p) { return (__bridge PlyTerminal *)p; }
+static RoamTerminal *terminal(void *p) { return (__bridge RoamTerminal *)p; }
 static BOOL checkingTerminal(void) {
-    return getenv("PLY_CHECK_M10") && getenv("PLY_CHECK_URL");
+    return getenv("ROAM_CHECK_M10") && getenv("ROAM_CHECK_URL");
 }
 static NSPasteboard *terminalBoard(void) {
     if (!checkingTerminal()) return NSPasteboard.generalPasteboard;
@@ -51,7 +51,7 @@ static void terminalWake(__unused void *p) {
     dispatch_async(dispatch_get_main_queue(), ^{ if (terminalApp) ghostty_app_tick(terminalApp); });
 }
 static void terminalExit(void *p, bool alive) {
-    PlyTerminal *t = terminal(p);
+    RoamTerminal *t = terminal(p);
     if (!alive && !t.exited) {
         t.exited = YES;
         emit(128,t.pane,0);
@@ -70,7 +70,7 @@ static void terminalConfirm(void *p,const char *text,void *state,__unused ghostt
     [alert addButtonWithTitle:@"Cancel"];
     [alert addButtonWithTitle:@"Allow"];
     NSString *value = [NSString stringWithUTF8String:text];
-    PlyTerminal *t = terminal(p);
+    RoamTerminal *t = terminal(p);
     [alert beginSheetModalForWindow:t.window completionHandler:^(NSModalResponse result) {
         if (t.surface) ghostty_surface_complete_clipboard_request(t.surface,
             result==NSAlertSecondButtonReturn ? value.UTF8String : "",state,true);
@@ -89,7 +89,7 @@ static void terminalWrite(__unused void *p,__unused ghostty_clipboard_e kind,con
     }
 }
 static void terminalNotification(int status) {
-    if (!ply_terminal_notify() || !NSBundle.mainBundle.bundleIdentifier) return;
+    if (!roam_terminal_notify() || !NSBundle.mainBundle.bundleIdentifier) return;
     UNUserNotificationCenter *center = UNUserNotificationCenter.currentNotificationCenter;
     [center requestAuthorizationWithOptions:UNAuthorizationOptionAlert completionHandler:^(BOOL ok,__unused NSError *error) {
         if (!ok) return;
@@ -100,12 +100,12 @@ static void terminalNotification(int status) {
             content:body trigger:nil] withCompletionHandler:nil];
     }];
 }
-static void openTerminalLink(PlyTerminal *t,NSString *value) {
+static void openTerminalLink(RoamTerminal *t,NSString *value) {
     if (!value.length) return;
     t.clickedLink=YES;
     NSURL *url = [NSURL URLWithString:value];
     if ([@[@"http",@"https"] containsObject:url.scheme.lowercaseString] && url.host.length) {
-        if (ply_terminal_web_external()) [NSWorkspace.sharedWorkspace openURL:url];
+        if (roam_terminal_web_external()) [NSWorkspace.sharedWorkspace openURL:url];
         else {
             if (!terminalLinks) terminalLinks = [NSMutableDictionary dictionary];
             terminalLinks[@(t.pane)] = value;
@@ -119,7 +119,7 @@ static void openTerminalLink(PlyTerminal *t,NSString *value) {
     BOOL directory = NO;
     if (![NSFileManager.defaultManager fileExistsAtPath:path isDirectory:&directory]) return;
     url = [NSURL fileURLWithPath:path];
-    NSString *editor = ply_terminal_editor();
+    NSString *editor = roam_terminal_editor();
     if (directory) [NSWorkspace.sharedWorkspace selectFile:nil inFileViewerRootedAtPath:path];
     else if (editor.length) [NSWorkspace.sharedWorkspace openURLs:@[url] withApplicationAtURL:
         [NSURL fileURLWithPath:editor] configuration:NSWorkspaceOpenConfiguration.configuration completionHandler:nil];
@@ -127,7 +127,7 @@ static void openTerminalLink(PlyTerminal *t,NSString *value) {
 }
 static bool terminalAction(__unused ghostty_app_t app,ghostty_target_s target,ghostty_action_s event) {
     if (target.tag != GHOSTTY_TARGET_SURFACE) return false;
-    PlyTerminal *t = terminal(ghostty_surface_userdata(target.target.surface));
+    RoamTerminal *t = terminal(ghostty_surface_userdata(target.target.surface));
     switch(event.tag) {
         case GHOSTTY_ACTION_SEARCH_TOTAL:
             t.matches=event.action.search_total.total;
@@ -164,15 +164,15 @@ static BOOL prepareTerminal(void) {
     if (!terminalReady) {
         NSString *resources = [NSBundle.mainBundle.resourcePath stringByAppendingPathComponent:@"ghostty"];
         setenv("GHOSTTY_RESOURCES_DIR",resources.fileSystemRepresentation,1);
-        static char executable[] = "ply";
+        static char executable[] = "roam";
         static char *argv[] = { executable, NULL };
         if (ghostty_init(1,argv) != GHOSTTY_SUCCESS) return NO;
         terminalReady = YES;
     }
     ghostty_config_t config = ghostty_config_new();
     if (!config) return NO;
-    NSString *options = [@"keybind = clear\nshell-integration = detect\nterm = xterm-256color\nclipboard-read = ask\nclipboard-write = deny\n" stringByAppendingString:ply_terminal_config()];
-    ghostty_config_load_string(config,options.UTF8String,strlen(options.UTF8String),"/Ply/terminal");
+    NSString *options = [@"keybind = clear\nshell-integration = detect\nterm = xterm-256color\nclipboard-read = ask\nclipboard-write = deny\n" stringByAppendingString:roam_terminal_config()];
+    ghostty_config_load_string(config,options.UTF8String,strlen(options.UTF8String),"/Roam/terminal");
     ghostty_config_finalize(config);
     if (checkingTerminal()) {
         for (uint32_t i=0;i<ghostty_config_diagnostics_count(config);i++)
@@ -196,7 +196,7 @@ static ghostty_input_mods_e terminalMods(NSEvent *e) {
            (f & NSEventModifierFlagOption ? GHOSTTY_MODS_ALT : 0) |
            (f & NSEventModifierFlagCommand ? GHOSTTY_MODS_SUPER : 0);
 }
-@implementation PlyTerminal
+@implementation RoamTerminal
 - (BOOL)acceptsFirstResponder { return YES; }
 - (BOOL)isFlipped { return YES; }
 - (BOOL)becomeFirstResponder {
@@ -537,14 +537,14 @@ static ghostty_input_mods_e terminalMods(NSEvent *e) {
 }
 @end
 
-void *ply_new_terminal(int pane,void *parent) {
+void *roam_new_terminal(int pane,void *parent) {
     if (!prepareTerminal()) return NULL;
-    PlyTerminal *t = [[PlyTerminal alloc] initWithFrame:NSMakeRect(0,0,640,400)];
+    RoamTerminal *t = [[RoamTerminal alloc] initWithFrame:NSMakeRect(0,0,640,400)];
     t.pane = pane;
-    t.scrollSpeed = ply_terminal_scroll_speed().doubleValue;
-    t.directory = parent && [terminal(parent) isKindOfClass:PlyTerminal.class] ? terminal(parent).directory : NSHomeDirectory();
+    t.scrollSpeed = roam_terminal_scroll_speed().doubleValue;
+    t.directory = parent && [terminal(parent) isKindOfClass:RoamTerminal.class] ? terminal(parent).directory : NSHomeDirectory();
     if (![NSFileManager.defaultManager fileExistsAtPath:t.directory]) t.directory=NSHomeDirectory();
-    PlyTile *tile = (__bridge PlyTile *)ply_tile(pane);
+    RoamTile *tile = (__bridge RoamTile *)roam_tile(pane);
     [tile addSubview:t];
     ghostty_surface_config_s c = ghostty_surface_config_new();
     c.platform_tag=GHOSTTY_PLATFORM_MACOS;
@@ -552,7 +552,7 @@ void *ply_new_terminal(int pane,void *parent) {
     c.userdata=(__bridge void *)t;
     c.scale_factor=t.window.backingScaleFactor;
     c.working_directory=t.directory.fileSystemRepresentation;
-    __attribute__((objc_precise_lifetime)) NSDictionary *env = ply_terminal_environment();
+    __attribute__((objc_precise_lifetime)) NSDictionary *env = roam_terminal_environment();
     __attribute__((objc_precise_lifetime)) NSMutableData *storage = [NSMutableData dataWithLength:env.count*sizeof(ghostty_env_var_s)];
     c.env_vars = storage.mutableBytes;
     for (NSString *key in env) {
@@ -571,20 +571,20 @@ void *ply_new_terminal(int pane,void *parent) {
     [t resizeTerminal];
     return (__bridge void *)t;
 }
-void ply_terminal_shutdown(void) {
+void roam_terminal_shutdown(void) {
     if (terminalApp && checkingTerminal()) [terminalBoard() releaseGlobally];
     if (terminalApp) { ghostty_app_free(terminalApp); terminalApp=NULL; }
 }
-void ply_terminal_dispose(void *p) {
-    PlyTerminal *t=terminal(p);
-    if (![t isKindOfClass:PlyTerminal.class] || !t.surface) return;
+void roam_terminal_dispose(void *p) {
+    RoamTerminal *t=terminal(p);
+    if (![t isKindOfClass:RoamTerminal.class] || !t.surface) return;
     [terminalLinks removeObjectForKey:@(t.pane)];
     ghostty_surface_free(t.surface);
     t.surface=NULL;
 }
-bool ply_terminal_busy(void *p) {
-    PlyTerminal *t=terminal(p);
-    if (![t isKindOfClass:PlyTerminal.class] || !t.surface || t.exited) return false;
+bool roam_terminal_busy(void *p) {
+    RoamTerminal *t=terminal(p);
+    if (![t isKindOfClass:RoamTerminal.class] || !t.surface || t.exited) return false;
     if (!ghostty_surface_needs_confirm_quit(t.surface)) return false;
     // Without prompt markers, a shell itself may be the foreground process.
     char name[256]={0};
@@ -597,7 +597,7 @@ bool ply_terminal_busy(void *p) {
 }
 // The isolated M10 shell seeds scrollback. A one-point gesture must move
 // less than a row, and its inverse must land exactly at the live prompt.
-static BOOL checkTerminalScroll(PlyTerminal *t) {
+static BOOL checkTerminalScroll(RoamTerminal *t) {
     ghostty_surface_scrollbar_s bar;
     if (!ghostty_surface_scrollbar(t.surface,&bar) || !bar.offset) return NO;
     uint64_t bottom = bar.offset;
@@ -609,9 +609,9 @@ static BOOL checkTerminalScroll(PlyTerminal *t) {
            [t scrollHistory:1e6] && !t.scrollRow && !t.scrollPixels &&
            [t scrollHistory:-1e6] && t.scrollRow == bottom && !t.scrollPixels;
 }
-const char *ply_terminal_value(void *p,int code) {
-    PlyTerminal *t=terminal(p);
-    if (![t isKindOfClass:PlyTerminal.class]) return NULL;
+const char *roam_terminal_value(void *p,int code) {
+    RoamTerminal *t=terminal(p);
+    if (![t isKindOfClass:RoamTerminal.class]) return NULL;
     if (checkingTerminal() && code==4) {
         ghostty_surface_size_s size=ghostty_surface_size(t.surface);
         BOOL fits = size.width_px == round(t.frame.size.width*t.window.backingScaleFactor) && size.height_px == round(t.frame.size.height*t.window.backingScaleFactor);
@@ -634,9 +634,9 @@ const char *ply_terminal_value(void *p,int code) {
     }
     return (t.title.length ? t.title : t.directory.lastPathComponent).UTF8String;
 }
-void ply_terminal_action(void *p,int code,const char *query) {
-    PlyTerminal *t=terminal(p);
-    if (![t isKindOfClass:PlyTerminal.class] || !t.surface) return;
+void roam_terminal_action(void *p,int code,const char *query) {
+    RoamTerminal *t=terminal(p);
+    if (![t isKindOfClass:RoamTerminal.class] || !t.surface) return;
     if (checkingTerminal()) {
         if (code==202) {
             NSRange none=NSMakeRange(NSNotFound,0);
@@ -673,7 +673,7 @@ void ply_terminal_action(void *p,int code,const char *query) {
         case 117: [t copyLast]; break;
     }
 }
-void ply_confirm_job(int pane,bool tab) {
+void roam_confirm_job(int pane,bool tab) {
     NSAlert *alert=[NSAlert new];
     alert.messageText=tab ? @"Close this tab and stop its jobs?" : @"Stop the running task?";
     alert.informativeText=@"Closing stops active agent turns and foreground jobs.";

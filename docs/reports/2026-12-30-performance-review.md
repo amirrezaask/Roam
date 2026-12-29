@@ -1,4 +1,4 @@
-# Ply performance review · 30 December 2026
+# Roam performance review · 30 December 2026
 
 Reviewed main at `7fb6b93` against the browser and pane workflows in [the architecture](../architecture.md) and [browser spec](../browser-spec.md). Scope covers the app, browser engine and native bridges, multiplexer, privacy and sync. The ranking weights frequency, main-thread stalls, scaling and evidence. It assumes a desktop session with 10–100 tabs, sometimes split with a terminal or streaming Agent, and up to 100,000 imported visits. These are test scenarios, not usage telemetry.
 
@@ -15,7 +15,7 @@ Two isolated probes ran on arm64 macOS. Times in ms are medians with min–max o
 | Address ranking, exa | 0.134 (0.133–0.137) | 0.809 (0.782–0.834) |
 | Address ranking, missing-xyz | 0.676 (0.648–1.125) | 4.56 (4.12–5.25) |
 
-The picker probe ran the schema and SELECT from `session.rs` with Python SQLite 3.54.0 in memory, fetching up to seven rows. The plan was `SCAN visits USING INDEX visits_by_time`. All URLs were distinct, so no additional deduplication was needed. SQLite bindings, cache and disk behavior can differ in Ply. The ranking probe compiled the Rust page representation, query normalization, score and top-six loop from `completion.rs` with rustc 1.102 nightly -O. It consumed the result and checked six hits or zero. It excluded refresh, worker scheduling and UI delivery. A 60 Hz frame lasts 16.7 ms and a 120 Hz frame 8.3 ms. Only the picker runs on the input thread.
+The picker probe ran the schema and SELECT from `session.rs` with Python SQLite 3.54.0 in memory, fetching up to seven rows. The plan was `SCAN visits USING INDEX visits_by_time`. All URLs were distinct, so no additional deduplication was needed. SQLite bindings, cache and disk behavior can differ in Roam. The ranking probe compiled the Rust page representation, query normalization, score and top-six loop from `completion.rs` with rustc 1.102 nightly -O. It consumed the result and checked six hits or zero. It excluded refresh, worker scheduling and UI delivery. A 60 Hz frame lasts 16.7 ms and a 120 Hz frame 8.3 ms. Only the picker runs on the input thread.
 
 All other findings are source traces or operation counts. Impact and ordering remain estimates. There was no live CEF, GPU, energy or memory profile and no before/after app run. Paths below are relative to `crates/app/src/browser/` unless prefixed with **E** for `crates/browser-engine/src/` or **P** for `crates/privacy/src/`. **S** abbreviates `workspace/sidebar/`.
 

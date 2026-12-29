@@ -22,15 +22,15 @@ class Site(BaseHTTPRequestHandler):
 
 
 os.chdir(Path(__file__).resolve().parents[1])
-subprocess.run(["scripts/ply", "--build-only"], check=True)
-exe = Path(os.getenv("CARGO_TARGET_DIR", "target")) / "debug/Ply.app/Contents/MacOS/Ply"
+subprocess.run(["scripts/roam", "--build-only"], check=True)
+exe = Path(os.getenv("CARGO_TARGET_DIR", "target")) / "debug/Roam.app/Contents/MacOS/Roam"
 with tempfile.TemporaryDirectory() as temp, HTTPServer(("127.0.0.1", 0), Site) as server:
     popup_seen = threading.Event()
     root = Path(temp).resolve()
     ext = root / "extension"
     (ext / "popup").mkdir(parents=True)
     (ext / "manifest.json").write_text(json.dumps({
-        "name": "Ply fixture", "manifest_version": 3, "version": "1.0",
+        "name": "Roam fixture", "manifest_version": 3, "version": "1.0",
         "host_permissions": ["http://127.0.0.1/*"],
         "action": {"default_popup": "popup/index.html"},
         "content_scripts": [{"matches": ["http://127.0.0.1/*"], "js": ["fixture.js"]}]
@@ -38,15 +38,15 @@ with tempfile.TemporaryDirectory() as temp, HTTPServer(("127.0.0.1", 0), Site) a
     (ext / "popup/index.html").write_text('<title>MV3 popup</title><script src="test.js"></script>')
     (ext / "popup/test.js").write_text(
         f"fetch('http://127.0.0.1:{server.server_port}/popup/ready');")
-    (ext / "fixture.js").write_text("document.title = 'Ply local fixture';")
+    (ext / "fixture.js").write_text("document.title = 'Roam local fixture';")
     # Chromium derives the unpacked extension ID from the absolute directory.
     digest = hashlib.sha256(os.fsencode(ext)).hexdigest()[:32]
     identifier = "".join(chr(ord("a") + int(char, 16)) for char in digest)
-    os.environ.update(PLY_M0="1", PLY_VIEW="native", PLY_SMOKE="1",
-                      PLY_EXTENSION_ID=identifier, PLY_EXTENSION_FIXTURE=str(server.server_port))
+    os.environ.update(ROAM_M0="1", ROAM_VIEW="native", ROAM_SMOKE="1",
+                      ROAM_EXTENSION_ID=identifier, ROAM_EXTENSION_FIXTURE=str(server.server_port))
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        launch(exe, root, "", f"--load-extension={ext}", marker="Ply local fixture")
+        launch(exe, root, "", f"--load-extension={ext}", marker="Roam local fixture")
         assert popup_seen.is_set(), "The toolbar popup did not run"
     finally:
         server.shutdown()

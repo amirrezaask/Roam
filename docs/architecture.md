@@ -1,4 +1,4 @@
-# Ply · Technical architecture
+# Roam · Technical architecture
 
 [Product specification](browser-spec.md) · [Milestones](implementation-plan.md)
 
@@ -23,13 +23,13 @@ See the [M0 rendering decision and evidence](m0.md).
 
 ## First-party pane boundaries
 
-Ply owns native UI, windows, keyboard routing and multiplexing. Keep one layout tree for all pane types. Moving, zooming or hiding a pane preserves its live engine or harness connection. Each pane contributes its own toolbar actions and input handling.
+Roam owns native UI, windows, keyboard routing and multiplexing. Keep one layout tree for all pane types. Moving, zooming or hiding a pane preserves its live engine or harness connection. Each pane contributes its own toolbar actions and input handling.
 
 | Pane | Integration boundary |
 | --- | --- |
 | Browser | The browser-engine crate hosts CEF and owns web navigation and rendering. |
-| Terminal | Embed the Ghostty library for terminal behavior and rendering. Ply supplies the containing view, settings and all splits. Validate the embedding API and shell lifecycle in an isolated probe. |
-| Agent | Ply renders the composer and conversation. An adapter speaks the official harness protocol, starting with Codex app-server. Keep pane IDs distinct from harness thread, turn and request IDs. |
+| Terminal | Embed the Ghostty library for terminal behavior and rendering. Roam supplies the containing view, settings and all splits. Validate the embedding API and shell lifecycle in an isolated probe. |
+| Agent | Roam renders the composer and conversation. An adapter speaks the official harness protocol, starting with Codex app-server. Keep pane IDs distinct from harness thread, turn and request IDs. |
 
 See the [pane interview](pane-interview.md) for product decisions.
 

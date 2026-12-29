@@ -1,4 +1,4 @@
-# Ply · Implementation plan
+# Roam · Implementation plan
 
 [Product specification](browser-spec.md) · [Architecture](architecture.md)
 
@@ -16,7 +16,7 @@ Each milestone ends with a working demonstration and regression checks. The HTML
 | M7 · Git | Use two temporary checkouts to test completed edits, offline changes, startup pull, manual sync, optional push, conflict recovery and restoration. Verify exclusions against committed contents. |
 | M8 · Release | Verify performance, optional inactive-tab suspension, crash recovery, accessibility and DMG installation on a clean target machine. Check signing, notarization, notices, MIT licensing for original work and manual upgrade instructions. Publish via GitHub Releases when authorized. |
 | M9 · Pane foundation | Exercise shared focus, layout, pane-specific actions, type picker, shortcut overrides and lifecycle with a non-web test pane. Preserve ⌘T. |
-| M10 · Terminal | Embed Ghostty with Ply-owned controls and settings. Verify the [Terminal decisions](pane-interview.md#terminal-decisions--round-three), including passthrough, search, background execution, foreground-job confirmation and clean quit without terminal restoration. |
+| M10 · Terminal | Embed Ghostty with Roam-owned controls and settings. Verify the [Terminal decisions](pane-interview.md#terminal-decisions--round-three), including passthrough, search, background execution, foreground-job confirmation and clean quit without terminal restoration. |
 | M11 · Agent | Integrate the official Codex app-server. Verify composer drafts, streamed conversation, approvals, interruption, independent conversation resumption and subagent activity. Test opening supported subagent threads in separate panes without duplicating runs. |
 | M12 · Cross-pane workflows | Introduce explicit context sharing and permission-controlled actions incrementally. Verify isolation between panes. |
 | M13 · Bitwarden follow-up | Verify install, unlock, origin-aware autofill, save and update with test accounts. |

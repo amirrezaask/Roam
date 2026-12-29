@@ -29,15 +29,15 @@ use std::{
 pub use topics::organize_tabs;
 
 unsafe extern "C" {
-    fn ply_bootstrap(regular: bool);
-    fn ply_begin_pump() -> bool;
-    fn ply_end_pump();
-    fn ply_insert(bytes: *const u8, length: usize);
-    fn ply_number() -> i64;
-    fn ply_detach(handle: *mut c_void);
-    fn ply_parent() -> *mut c_void;
-    fn ply_scale() -> f64;
-    fn ply_place(handle: *mut c_void, x: i32, y: i32, w: i32, h: i32, hidden: bool);
+    fn roam_bootstrap(regular: bool);
+    fn roam_begin_pump() -> bool;
+    fn roam_end_pump();
+    fn roam_insert(bytes: *const u8, length: usize);
+    fn roam_number() -> i64;
+    fn roam_detach(handle: *mut c_void);
+    fn roam_parent() -> *mut c_void;
+    fn roam_scale() -> f64;
+    fn roam_place(handle: *mut c_void, x: i32, y: i32, w: i32, h: i32, hidden: bool);
 }
 
 #[derive(Default)]
@@ -171,15 +171,15 @@ wrap_app! {
             if let Some(cmd) = cmd {
                 // Loopback fixture captures unexpected browser traffic during checks.
                 if self.temporary
-                    && let Ok(port)=std::env::var("PLY_FIXTURE_PROXY")
+                    && let Ok(port)=std::env::var("ROAM_FIXTURE_PROXY")
                     && port.parse::<u16>().is_ok()
-                    && std::env::var("PLY_CHECK_M5_URL").as_deref()==Ok(format!("http://127.0.0.1:{port}/").as_str())
+                    && std::env::var("ROAM_CHECK_M5_URL").as_deref()==Ok(format!("http://127.0.0.1:{port}/").as_str())
                 {
                     cmd.append_switch_with_value(Some(&CefString::from("proxy-server")),
                         Some(&CefString::from(format!("http://127.0.0.1:{port}").as_str())));
                 }
                 if self.temporary && chromium_tabs::fixture()
-                    && let Ok(root) = std::env::var("PLY_DATA_DIR")
+                    && let Ok(root) = std::env::var("ROAM_DATA_DIR")
                     && !root.contains(',')
                     && std::path::Path::new(&root).is_absolute()
                 {
@@ -257,7 +257,7 @@ impl Engine {
         api_hash(sys::CEF_API_VERSION_LAST, 0);
         // SAFETY: called once on the main thread before Rune creates NSApplication.
         unsafe {
-            ply_bootstrap(
+            roam_bootstrap(
                 live && !private_window()
                     && !std::env::args_os()
                         .nth(1)
@@ -279,7 +279,7 @@ impl Engine {
             windowless_rendering_enabled: offscreen.into(),
             // M0 also exercises an extension inside its own disposable directory.
             cache_path: if !extension_profile
-                && (live || std::env::var_os("PLY_EXTENSION_FIXTURE").is_none())
+                && (live || std::env::var_os("ROAM_EXTENSION_FIXTURE").is_none())
             {
                 CefString::default()
             } else {
@@ -300,7 +300,7 @@ impl Engine {
         );
         assert_eq!(flags.has_switch(Some(&CefString::from("no-sandbox"))), 0);
         if temporary {
-            eprintln!("Ply disposable profile: mock Keychain enabled, sandbox enabled");
+            eprintln!("Roam disposable profile: mock Keychain enabled, sandbox enabled");
         }
         Self {
             stopped: false,
@@ -309,7 +309,7 @@ impl Engine {
             pending_focus: Default::default(),
             tab_backed: chromium_tabs::enabled(
                 extension_profile,
-                std::env::var("PLY_CHROMIUM_TABS").ok().as_deref(),
+                std::env::var("ROAM_CHROMIUM_TABS").ok().as_deref(),
             ),
             surfaces: Default::default(),
             agents: Default::default(),
@@ -333,12 +333,12 @@ impl Engine {
     pub fn pump(&mut self) {
         // SAFETY: this poll runs on AppKit’s main thread. A nested CEF pump
         // would consume mouse-up events owned by AppKit tracking loops.
-        if self.stopped || !unsafe { ply_begin_pump() } {
+        if self.stopped || !unsafe { roam_begin_pump() } {
             return;
         }
         do_message_loop_work();
         // SAFETY: balances the successful main-thread entry above.
-        unsafe { ply_end_pump() };
+        unsafe { roam_end_pump() };
         if self.live {
             downloads::pump();
             permissions::pump();
@@ -354,12 +354,12 @@ impl Engine {
             return;
         }
         // SAFETY: parent is borrowed from the live Rune window on the main thread.
-        let parent = unsafe { ply_parent() };
+        let parent = unsafe { roam_parent() };
         if parent.is_null() {
             return;
         }
         // SAFETY: the Rune content view is live on the main thread.
-        let number = unsafe { ply_number() };
+        let number = unsafe { roam_number() };
         eprintln!("probe window {number} scale {}", scale());
         if self.live {
             self.open_web_page(0);
@@ -418,7 +418,7 @@ impl Engine {
     }
     pub fn probe_extension(&mut self, id: &str) {
         if !self.live
-            && let Ok(port) = std::env::var("PLY_EXTENSION_FIXTURE")
+            && let Ok(port) = std::env::var("ROAM_EXTENSION_FIXTURE")
             && let Ok(port) = port.parse::<u16>()
             && let Some(frame) = self.pages.get(1).and_then(|p| p.browser.main_frame())
         {
@@ -488,7 +488,7 @@ impl Engine {
             }
         } else {
             // SAFETY: Alloy returns the browser's NSView while its host is live.
-            unsafe { ply_place(host.window_handle(), x, y, w, h, hidden) }
+            unsafe { roam_place(host.window_handle(), x, y, w, h, hidden) }
         }
     }
     pub fn click(&self, i: usize, x: i32, y: i32) {
@@ -533,14 +533,14 @@ impl Engine {
                 host.ime_finish_composing_text(0);
             } else {
                 // SAFETY: send the fixture string to the current native first responder.
-                unsafe { ply_insert(text.as_ptr(), text.len()) };
+                unsafe { roam_insert(text.as_ptr(), text.len()) };
             }
         }
     }
 }
 fn scale() -> f32 {
     // SAFETY: queried on the main thread with a live Rune window.
-    unsafe { ply_scale().max(1.) as f32 }
+    unsafe { roam_scale().max(1.) as f32 }
 }
 impl Drop for Engine {
     fn drop(&mut self) {
@@ -560,7 +560,7 @@ impl Engine {
             self.close_pane(id);
         }
         // SAFETY: all native surfaces have been retired on the main thread.
-        unsafe { navigation::ply_terminal_shutdown() };
+        unsafe { navigation::roam_terminal_shutdown() };
         if self.live {
             permissions::shutdown();
         }
@@ -585,7 +585,7 @@ impl Engine {
                     navigation::remove(&h);
                 } else if !self.offscreen {
                     // SAFETY: detach the live Alloy child before its Rune parent is destroyed.
-                    unsafe { ply_detach(h.window_handle()) };
+                    unsafe { roam_detach(h.window_handle()) };
                 }
                 if self.offscreen && !p.shared.closed.load(Ordering::Acquire) {
                     h.close_browser(1);

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deliver a real Get URL Apple event to an isolated Ply without changing browser defaults."""
+"""Deliver a real Get URL Apple event to an isolated Roam without changing browser defaults."""
 import os
 import plistlib
 import signal
@@ -19,7 +19,7 @@ class Site(BaseHTTPRequestHandler):
         if self.path == "/first":
             self.wfile.write(b"""<script>
             new BroadcastChannel('check').onmessage = async () => {
-                await fetch('/still-open'); document.title = 'Ply local fixture';
+                await fetch('/still-open'); document.title = 'Roam local fixture';
             };
             fetch('/ready')</script>""")
         if self.path == "/second?q=1":
@@ -34,8 +34,8 @@ class Site(BaseHTTPRequestHandler):
 
 
 os.chdir(Path(__file__).resolve().parents[1])
-subprocess.run(["scripts/ply", "--build-only"], check=True)
-app = Path(os.environ.get("CARGO_TARGET_DIR", "target")) / "debug/Ply.app/Contents"
+subprocess.run(["scripts/roam", "--build-only"], check=True)
+app = Path(os.environ.get("CARGO_TARGET_DIR", "target")) / "debug/Roam.app/Contents"
 info = plistlib.loads((app / "Info.plist").read_bytes())
 assert info["CFBundleURLTypes"][0]["CFBundleURLSchemes"] == ["http", "https"]
 local_loaded = threading.Event()
@@ -62,9 +62,9 @@ int main(int argc, char **argv) {
 """)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     url = f"http://127.0.0.1:{server.server_port}"
-    proc = subprocess.Popen([app / "MacOS/Ply", url + "/first"], start_new_session=True,
-                            env=dict(os.environ, TMPDIR=temp, PLY_DATA_DIR=temp, PLY_CONFIG_DIR=temp,
-                                     PLY_CHECK_M5_URL=url + '/second?q=1'))
+    proc = subprocess.Popen([app / "MacOS/Roam", url + "/first"], start_new_session=True,
+                            env=dict(os.environ, TMPDIR=temp, ROAM_DATA_DIR=temp, ROAM_CONFIG_DIR=temp,
+                                     ROAM_CHECK_M5_URL=url + '/second?q=1'))
     def wait(event):
         deadline = time.monotonic() + 10
         while not event.wait(0.2):

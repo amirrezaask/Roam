@@ -595,7 +595,7 @@ impl Workspace {
         self.side.session_dirty = true;
         self.update_pins();
         if let Err(e) = self.side.save() {
-            eprintln!("Ply sidebar save failed: {e}");
+            eprintln!("Roam sidebar save failed: {e}");
         }
     }
 }

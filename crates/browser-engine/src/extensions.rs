@@ -23,10 +23,10 @@ impl ExtensionPage {
 }
 
 fn first_offer(path: &Path, temporary: bool) -> bool {
-    if temporary {
+    if temporary || path.join("ply-bitwarden-offered").exists() {
         return false;
     }
-    match std::fs::File::create_new(path.join("ply-bitwarden-offered")) {
+    match std::fs::File::create_new(path.join("roam-bitwarden-offered")) {
         Ok(_) => true,
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => false,
         Err(e) => {
@@ -80,8 +80,8 @@ wrap_client! {
 }
 
 unsafe extern "C" {
-    fn ply_offer_bitwarden();
-    fn ply_extensions_unavailable(temporary: bool);
+    fn roam_offer_bitwarden();
+    fn roam_extensions_unavailable(temporary: bool);
 }
 
 impl Engine {
@@ -89,7 +89,7 @@ impl Engine {
         let profile = &self.runtime.profile;
         if first_offer(&profile.path, profile.temporary()) {
             // SAFETY: The first pane and AppKit event queue are ready on the main thread.
-            unsafe { ply_offer_bitwarden() };
+            unsafe { roam_offer_bitwarden() };
         }
     }
 
@@ -113,7 +113,7 @@ impl Engine {
         let temporary = self.runtime.profile.temporary();
         if temporary || !self.extension_windows.open(url) {
             // SAFETY: Menu actions run on the AppKit thread.
-            unsafe { ply_extensions_unavailable(temporary) };
+            unsafe { roam_extensions_unavailable(temporary) };
         }
     }
 }
@@ -163,7 +163,7 @@ mod tests {
     use super::*;
     #[test]
     fn only_offer_once_per_persistent_profile() {
-        let dir = std::env::temp_dir().join(format!("ply-offer-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("roam-offer-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
         assert!(!first_offer(&dir, true));
         assert_eq!(dir.read_dir().unwrap().count(), 0);

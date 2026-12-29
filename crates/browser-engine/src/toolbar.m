@@ -1,8 +1,8 @@
 // Included by macos.m. AppKit tracks native clicks and keyboard focus.
-@interface PlyToolButton : NSButton
-@property PlyHover *hover;
+@interface RoamToolButton : NSButton
+@property RoamHover *hover;
 @end
-@implementation PlyToolButton
+@implementation RoamToolButton
 - (BOOL)acceptsFirstMouse:(NSEvent *)event {
     // A click that activates the window can also navigate the current page.
     if (self.target == NSApp && (self.tag == 2 || self.tag == 3 || self.tag == 4 || self.tag == 67)) return YES;
@@ -16,19 +16,19 @@
 @end
 
 // Send stable tab identifiers back to Rust, never transient segment indices.
-@interface PlyTabs : NSSegmentedControl
+@interface RoamTabs : NSSegmentedControl
 @property(copy) NSArray *items;
 @property(copy) NSArray<NSValue *> *frames;
 - (void)sizeTopics;
 - (NSRect)tabRect:(NSInteger)i;
 @end
-static PlyTabs *tabStrip;
+static RoamTabs *tabStrip;
 
-@interface PlyTabClose : PlyToolButton
+@interface RoamTabClose : RoamToolButton
 @property NSTrackingArea *row;
 @property BOOL selectedTab, horizontal;
 @end
-@implementation PlyTabClose
+@implementation RoamTabClose
 - (void)closeTab:(id)sender { emit(98, self.tag, 0); }
 - (void)setRowHovered:(BOOL)inside {
     BOOL visible = inside || (!self.horizontal && self.selectedTab);
@@ -48,12 +48,12 @@ static PlyTabs *tabStrip;
 }
 @end
 
-static NSMutableDictionary<NSNumber *, PlyTabClose *> *closers;
+static NSMutableDictionary<NSNumber *, RoamTabClose *> *closers;
 static void placeClose(NSView *parent, NSRect row, NSArray *tab) {
-    PlyTabClose *button = closers[tab[0]];
+    RoamTabClose *button = closers[tab[0]];
     if (!button) {
-        button = [[PlyTabClose alloc] initWithFrame:NSMakeRect(0, 0, 22, 22)];
-        button.hover = [[PlyHover alloc] initWithView:button rect:button.bounds];
+        button = [[RoamTabClose alloc] initWithFrame:NSMakeRect(0, 0, 22, 22)];
+        button.hover = [[RoamHover alloc] initWithView:button rect:button.bounds];
         button.bordered = NO;
         button.title = @"";
         button.imagePosition = NSImageOnly;
@@ -89,8 +89,8 @@ static void placeClose(NSView *parent, NSRect row, NSArray *tab) {
 
 // A mouse-down can precede the tracking area's enter notification. Reveal
 // the real control before AppKit dispatches the event and Rune selects a row.
-static PlyTabClose *closeAtPoint(NSPoint windowPoint) {
-    for (PlyTabClose *button in closers.allValues) {
+static RoamTabClose *closeAtPoint(NSPoint windowPoint) {
+    for (RoamTabClose *button in closers.allValues) {
         NSView *parent = button.superview;
         if (parent.hiddenOrHasHiddenAncestor) continue;
         NSPoint point = [parent convertPoint:windowPoint fromView:nil];
@@ -101,7 +101,7 @@ static PlyTabClose *closeAtPoint(NSPoint windowPoint) {
     return nil;
 }
 
-@implementation PlyTabs
+@implementation RoamTabs
 // Keep AppKit's segmented tracking, keyboard navigation and accessibility.
 // Its stock bezel adds horizontal gutters and caps the visible height at 28.
 - (void)sizeTopics {
@@ -109,7 +109,7 @@ static PlyTabClose *closeAtPoint(NSPoint windowPoint) {
     NSUInteger count = self.items.count, headers = 0;
     if (!count) { self.frames = nil; return; }
     CGFloat average = width / count, desired = 0;
-    NSDictionary *bold = @{NSFontAttributeName:plyFont(13, NSFontWeightSemibold)};
+    NSDictionary *bold = @{NSFontAttributeName:roamFont(13, NSFontWeightSemibold)};
     NSMutableArray *sizes = [NSMutableArray array];
     for (NSArray *item in self.items) {
         CGFloat size = 0;
@@ -158,7 +158,7 @@ static PlyTabClose *closeAtPoint(NSPoint windowPoint) {
     }
     NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
     style.lineBreakMode = NSLineBreakByTruncatingTail;
-    NSDictionary *attrs = @{NSFontAttributeName:plyFont(13, darkUI ? NSFontWeightMedium : NSFontWeightRegular),
+    NSDictionary *attrs = @{NSFontAttributeName:roamFont(13, darkUI ? NSFontWeightMedium : NSFontWeightRegular),
         NSForegroundColorAttributeName:NSColor.labelColor, NSParagraphStyleAttributeName:style};
     for (NSInteger i = 0; i < self.segmentCount; i++) {
         NSRect rect = [self tabRect:i];
@@ -168,7 +168,7 @@ static PlyTabClose *closeAtPoint(NSPoint windowPoint) {
         if (starts) {rect.origin.x += 3; rect.size.width -= 3;}
         if (i + 1 < self.segmentCount && ![item[6] isEqual:self.items[i + 1][6]]) rect.size.width -= 3;
         BOOL active = self.selectedSegment == i;
-        PlyTabClose *close = closers[self.items[i][0]];
+        RoamTabClose *close = closers[self.items[i][0]];
         BOOL hovered = ![item[7] integerValue] && close && !close.hidden;
         NSBezierPath *pill = [NSBezierPath bezierPathWithRoundedRect:NSInsetRect(rect, 2, 2)
                                                             xRadius:14 yRadius:14];
@@ -195,7 +195,7 @@ static PlyTabClose *closeAtPoint(NSPoint windowPoint) {
             [pill fill];
         }
         if ([item[7] integerValue]) {
-            NSDictionary *bold = @{NSFontAttributeName:plyFont(13, NSFontWeightSemibold),
+            NSDictionary *bold = @{NSFontAttributeName:roamFont(13, NSFontWeightSemibold),
                 NSForegroundColorAttributeName:NSColor.labelColor, NSParagraphStyleAttributeName:style};
             NSString *count = [item[7] stringValue];
             CGFloat countWidth = ceil([count sizeWithAttributes:attrs].width);
@@ -246,9 +246,9 @@ static PlyTabClose *closeAtPoint(NSPoint windowPoint) {
 }
 @end
 
-@interface PlyLocationButton : NSButton
+@interface RoamLocationButton : NSButton
 @end
-@implementation PlyLocationButton
+@implementation RoamLocationButton
 - (void)resetCursorRects {
     [self addCursorRect:self.bounds cursor:NSCursor.IBeamCursor];
 }
@@ -284,8 +284,8 @@ static NSView *capsule(NSInteger tag, CGFloat x, CGFloat width) {
 static void tool(NSView *view, NSInteger code, NSString *symbol, NSString *title, CGFloat x, BOOL enabled) {
     NSButton *button = tools[@(code)];
     if (!button) {
-        PlyToolButton *control = [[PlyToolButton alloc] initWithFrame:NSMakeRect(0, 0, 32, 32)];
-        control.hover = [[PlyHover alloc] initWithView:control rect:control.bounds];
+        RoamToolButton *control = [[RoamToolButton alloc] initWithFrame:NSMakeRect(0, 0, 32, 32)];
+        control.hover = [[RoamHover alloc] initWithView:control rect:control.bounds];
         control.title = @"";
         control.target = NSApp;
         control.action = @selector(sidebarAction:);
@@ -343,20 +343,20 @@ static void updateProgress(NSView *context, NSDictionary *model) {
     if (!loading && !reset)
         animate(line, @"opacity", @1, @0, duration * 0.75);
     else if (loading || next != pane || !duration)
-        [line removeAnimationForKey:@"ply.opacity"];
+        [line removeAnimationForKey:@"roam.opacity"];
     pane = next;
 }
 
-void ply_toolbar(const unsigned char *bytes, size_t n);
+void roam_toolbar(const unsigned char *bytes, size_t n);
 #include "extension_toolbar.m"
 
-bool ply_toolbar_current(void) {
+bool roam_toolbar_current(void) {
     if (!lastToolbar || snapshot != lastSnapshot) return false;
     if (pageFind) positionFind();
     return true;
 }
 
-void ply_toolbar(const unsigned char *bytes, size_t n) {
+void roam_toolbar(const unsigned char *bytes, size_t n) {
     NSData *data = [NSData dataWithBytesNoCopy:(void *)bytes length:n freeWhenDone:NO];
     if (snapshot == lastSnapshot && [lastToolbar isEqualToData:data]) {
         if (pageFind) positionFind();
@@ -387,7 +387,7 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
     if (!tools) {
         closers = [NSMutableDictionary dictionary];
         tools = [NSMutableDictionary dictionary];
-        tabStrip = [[PlyTabs alloc] initWithFrame:NSZeroRect];
+        tabStrip = [[RoamTabs alloc] initWithFrame:NSZeroRect];
         tabStrip.target = tabStrip;
         tabStrip.action = @selector(selectTab:);
         tabStrip.trackingMode = NSSegmentSwitchTrackingSelectOne;
@@ -397,7 +397,7 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
         tabStrip.segmentStyle = NSSegmentStyleSeparated;
         privateLabel = [NSTextField labelWithString:@"Private"];
         privateLabel.textColor = NSColor.systemPurpleColor;
-        privateLabel.font = plyFont(12, NSFontWeightSemibold);
+        privateLabel.font = roamFont(12, NSFontWeightSemibold);
         privateLabel.autoresizingMask = tabStrip.autoresizingMask;
         [view addSubview:privateLabel];
     }
@@ -408,9 +408,9 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
     BOOL zoom = [m[@"zoom"] boolValue];
     if (paneZoom != zoom) {
         paneZoom = zoom;
-        for (PlyTile *tile in canvas.subviews) {
+        for (RoamTile *tile in canvas.subviews) {
             NSView *body = tile.subviews.firstObject;
-            if ([body isKindOfClass:PlyTerminal.class]) [(PlyTerminal *)body layoutFind];
+            if ([body isKindOfClass:RoamTerminal.class]) [(RoamTerminal *)body layoutFind];
         }
     }
     if (activePane != [m[@"paneID"] intValue] || !browser) [extensionPopover close];
@@ -426,8 +426,8 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
         restoreGlass.wantsLayer = YES;
         restoreGlass.layer.zPosition = 15;
         [parent addSubview:restoreGlass];
-        PlyToolButton *button = [[PlyToolButton alloc] initWithFrame:NSMakeRect(0,0,36,36)];
-        button.hover = [[PlyHover alloc] initWithView:button rect:button.bounds];
+        RoamToolButton *button = [[RoamToolButton alloc] initWithFrame:NSMakeRect(0,0,36,36)];
+        button.hover = [[RoamHover alloc] initWithView:button rect:button.bounds];
         button.title = @"";
         button.imagePosition = NSImageOnly;
         button.bordered = NO;
@@ -506,18 +506,18 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
         NSButton *folder=tools[@113];
         folder.frame=NSMakeRect(74,2,contextWidth-76,32);
         folder.imagePosition=w>820 ? NSImageLeft : NSImageOnly;
-        folder.font=plyFont(12, NSFontWeightMedium);
+        folder.font=roamFont(12, NSFontWeightMedium);
         folder.cell.lineBreakMode=NSLineBreakByTruncatingTail;
         folder.title=[NSString stringWithFormat:@"  %@  ·  %@",[m[@"directory"] lastPathComponent],m[@"shell"]];
         folder.toolTip=m[@"directory"];
     } else if (browser) {
         if (!location) {
-            location = [[PlyLocationButton alloc] initWithFrame:NSZeroRect];
+            location = [[RoamLocationButton alloc] initWithFrame:NSZeroRect];
             location.target = NSApp;
             location.action = @selector(sidebarAction:);
             location.bordered = NO;
             location.tag = 1;
-            location.font = plyFont(13, NSFontWeightRegular);
+            location.font = roamFont(13, NSFontWeightRegular);
             location.cell.lineBreakMode = NSLineBreakByTruncatingMiddle;
             location.accessibilityLabel = @"Search or enter an address";
         }
@@ -558,7 +558,7 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
     for (NSArray *tab in rows)
         if (!horizontal || ![tab[7] integerValue]) [unused removeObject:tab[0]];
     for (NSNumber *key in unused) {
-        PlyTabClose *button = closers[key];
+        RoamTabClose *button = closers[key];
         [button.superview removeTrackingArea:button.row];
         [button removeFromSuperview];
         [closers removeObjectForKey:key];
@@ -594,7 +594,7 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
         placeClose(tabRow, [tabStrip convertRect:[tabStrip tabRect:i] toView:tabRow], tab);
         NSImage *icon = nil;
         if (tab[4] != NSNull.null) {
-            for (PlyTile *tile in canvas.subviews)
+            for (RoamTile *tile in canvas.subviews)
                 if (tile.pane == [tab[4] intValue]) {
                     icon = tile.icon;
                     break;

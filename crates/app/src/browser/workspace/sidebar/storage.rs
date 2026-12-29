@@ -25,7 +25,7 @@ impl Writer {
                     if let Some((path, library)) = job
                         && let Err(e) = write(&path, &library)
                     {
-                        eprintln!("Ply session save failed: {e}");
+                        eprintln!("Roam session save failed: {e}");
                     }
                 }
             });
@@ -61,7 +61,7 @@ mod tests {
     use super::*;
     #[test]
     fn flush_preserves_last_checkpoint_and_allows_restart() {
-        let path = std::env::temp_dir().join(format!("ply-session-{}.json", std::process::id()));
+        let path = std::env::temp_dir().join(format!("roam-session-{}.json", std::process::id()));
         let mut writer = Writer::default();
         for n in [20, 1] {
             for i in 1..=n {

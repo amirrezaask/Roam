@@ -58,9 +58,9 @@ pub(super) fn create(client: &mut Client, context: &mut RequestContext) -> Optio
 pub(super) fn fixture() -> bool {
     cfg!(debug_assertions)
         && !crate::private_window()
-        && std::env::var("PLY_CHECK_M2").as_deref() == Ok("1")
-        && std::env::var("PLY_CHECK_TABS").as_deref() == Ok("1")
-        && std::env::var("PLY_CHECK_URL").is_ok_and(|s| {
+        && std::env::var("ROAM_CHECK_M2").as_deref() == Ok("1")
+        && std::env::var("ROAM_CHECK_TABS").as_deref() == Ok("1")
+        && std::env::var("ROAM_CHECK_URL").is_ok_and(|s| {
             s.strip_prefix("http://127.0.0.1:")
                 .and_then(|tail| tail.strip_suffix('/'))
                 .is_some_and(|port| port.parse::<u16>().is_ok())

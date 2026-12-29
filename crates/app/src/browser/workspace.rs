@@ -19,7 +19,7 @@ enum Motion {
 }
 impl Motion {
     fn from_env() -> Self {
-        match std::env::var("PLY_MOTION").as_deref() {
+        match std::env::var("ROAM_MOTION").as_deref() {
             Ok("fast") => Self::Fast,
             Ok("off") => Self::Off,
             _ => Self::Normal,
@@ -103,11 +103,11 @@ impl Workspace {
             next: 1,
             closed: vec![],
             confirming_quit: false,
-            test_panes: std::env::var("PLY_TEST_PANES").as_deref() == Ok("1"),
+            test_panes: std::env::var("ROAM_TEST_PANES").as_deref() == Ok("1"),
             floating: vec![],
             panes: BTreeMap::from([(0, Pane::browser(Navigation::default()))]),
-            gap: setting("PLY_GAP", 8., 4., 24.),
-            radius: setting("PLY_RADIUS", 10., 0., 24.) as i32,
+            gap: setting("ROAM_GAP", 8., 4., 24.),
+            radius: setting("ROAM_RADIUS", 10., 0., 24.) as i32,
             side: Sidebar::new(),
             bookmarks: bookmarks::Bookmarks::new(),
             git: git::Client::new(),
@@ -587,9 +587,9 @@ impl Window {
             return false;
         }
         let a = &self.ws.prefs.look;
-        self.ws.gap = setting("PLY_GAP", a.gap.into(), 4., 24.);
-        self.ws.radius = setting("PLY_RADIUS", a.radius.into(), 0., 24.) as i32;
-        if std::env::var_os("PLY_MOTION").is_none() {
+        self.ws.gap = setting("ROAM_GAP", a.gap.into(), 4., 24.);
+        self.ws.radius = setting("ROAM_RADIUS", a.radius.into(), 0., 24.) as i32;
+        if std::env::var_os("ROAM_MOTION").is_none() {
             self.ws.motion = match a.motion.as_str() {
                 "Fast" => Motion::Fast,
                 "Off" => Motion::Off,

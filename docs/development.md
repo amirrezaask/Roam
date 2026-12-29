@@ -1,14 +1,14 @@
-# Building and testing Ply
+# Building and testing Roam
 
-[Back to Ply](../README.md)
+[Back to Roam](../README.md)
 
 ## Run the browser
 
 Use an Apple Silicon Mac with macOS 26+, Rust, Xcode command line tools and CMake. The first build fetches the pinned Rune revision, CEF SDK and GhosttyKit. Run `scripts/ghostty && scripts/cef-sdk` before using Cargo directly on a clean checkout. Run from the repository root.
 
 ```sh
-scripts/ply
-scripts/ply https://example.com
+scripts/roam
+scripts/roam https://example.com
 scripts/check-m1              # Local redirect and scroll check, requires Python 3
 scripts/check-m2              # Four live panes, scrolling, state and layout checks
 scripts/check-m3              # Sidebar, tabs, palette and real link clicks
@@ -27,9 +27,9 @@ scripts/check-m10             # Embedded Ghostty, shell lifecycle and input
 Development, release and DMG builds use [Anomaly’s CEF 158.0.7](https://github.com/anomalyco/cef-builds/releases/tag/158.0.7%2Bg8900448%2Bchromium-158.0.8127.108) for H.264 and AAC playback. After a clean, the build downloads the Apple Silicon SDK from GitHub and verifies its pinned SHA-256 before extraction. A failed download or checksum stops the build. To prepare an offline build, pass the matching archive to `scripts/cef-sdk --install-codecs ARCHIVE`.
 
 ```sh
-scripts/ply --build-only
+scripts/roam --build-only
 scripts/check-media           # Local H.264/AAC playback, requires FFmpeg with libx264 and AAC
-PLY_TEST_APP=/Volumes/Ply/Ply.app scripts/check-media  # With the DMG mounted
+ROAM_TEST_APP=/Volumes/Roam/Roam.app scripts/check-media  # With the DMG mounted
 ```
 
 Set `CEF_PATH` to override the SDK explicitly. For Cargo with a custom target directory, use `CEF_PATH="$(scripts/cef-sdk)" cargo build` after preparing GhosttyKit. When updating CEF, keep the Cargo bindings, `.cargo/config.toml`, and the SDK version and checksum in `scripts/cef-sdk` in sync. Review the upstream release’s codec licensing notice before redistributing builds.
@@ -38,17 +38,17 @@ Set `CEF_PATH` to override the SDK explicitly. For Cargo with a custom target di
 
 Use ⌘T for a new tab with the address field focused. In Settings → Appearance choose vertical tabs (default) or horizontal tabs in a separate row below the toolbar. Both layouts hide the tab bar for a single tab, even with split panes. Opening a second tab restores the chosen layout. Both layouts show site favicons and distinct terminal and agent icons. ⌘S toggles the sidebar or lists all horizontal tabs. Right-click a tab to manage it. Right-click empty sidebar space for placement, hover reveal and Control-Tab previews. Related browser tabs group into topics automatically. Click a topic to collapse or expand it. Right-click it to ungroup or close its tabs. Settings → Appearance → Organize tabs also offers Show Related Tabs for suggestions and Never to disable grouping.
 
-With a browser pane focused, press ⌘L or click the toolbar address to edit the full URL or search Google. Paste a local file URL such as `file:///Users/me/Documents/report.html` to open it in the pane. Return opens it and Escape cancels editing. Use ⌘[ and ⌘] for history, ⌘R to reload and ⌥⌘I to toggle Chromium DevTools in an adjacent pane. After building, launch again with `open target/debug/Ply.app`.
+With a browser pane focused, press ⌘L or click the toolbar address to edit the full URL or search Google. Paste a local file URL such as `file:///Users/me/Documents/report.html` to open it in the pane. Return opens it and Escape cancels editing. Use ⌘[ and ⌘] for history, ⌘R to reload and ⌥⌘I to toggle Chromium DevTools in an adjacent pane. After building, launch again with `open target/debug/Roam.app`.
 
 Use ⌘F to find text on the current page. Return or ⌘G advances to the next match. Hold Shift to go backward. Escape closes Find.
 
 Use ⌘B to bookmark a page, ⇧⌘B to search bookmarks, ⌘Y for history, ⇧⌘N for a private window and ⌘J for downloads. See [M5 local data](m5.md).
 
-For [Chrome extensions and Bitwarden](extensions.md), enable **Settings → Startup → Keep website logins between launches** and restart Ply. Use **Extensions → Chrome Web Store** to install or **Manage Extensions** to load an unpacked directory. Click the Bitwarden shield beside the address field to open its popup. Look under the puzzle piece for additional extensions. To autofill, focus the login page and choose **Fill** under **Autofill suggestions** in the [Bitwarden popup](extensions.md#using-bitwarden-in-a-regular-pane).
+For [Chrome extensions and Bitwarden](extensions.md), enable **Settings → Startup → Keep website logins between launches** and restart Roam. Use **Extensions → Chrome Web Store** to install or **Manage Extensions** to load an unpacked directory. Click the Bitwarden shield beside the address field to open its popup. Look under the puzzle piece for additional extensions. To autofill, focus the login page and choose **Fill** under **Autofill suggestions** in the [Bitwarden popup](extensions.md#using-bitwarden-in-a-regular-pane).
 
-Use **Ply → Default Browser Settings…** to open Desktop & Dock and select the installed Ply app as your default browser. HTTP and HTTPS links from other apps open in new tabs in the regular window. A fresh launch can use its blank tab. Building Ply leaves your current default unchanged.
+Use **Roam → Default Browser Settings…** to open Desktop & Dock and select the installed Roam app as your default browser. HTTP and HTTPS links from other apps open in new tabs in the regular window. A fresh launch can use its blank tab. Building Roam leaves your current default unchanged.
 
-In persistent profiles use **Ply → Website Permissions…** to review location and notification decisions. Screen sharing uses Chromium’s picker. See [permission checks](m6.md#checking-website-permissions).
+In persistent profiles use **Roam → Website Permissions…** to review location and notification decisions. Screen sharing uses Chromium’s picker. See [permission checks](m6.md#checking-website-permissions).
 
 Press ⌥⌘P to review blocked requests, change site protections or add filter lists. See [M6 privacy](m6.md).
 
@@ -68,7 +68,7 @@ Press **⌘,** for [Settings and keyboard shortcuts](m4.md). See [M3 sidebar and
 
 ## Release build
 
-For daily permission testing, quit the previous release, then run `scripts/package --app-only` and `open target/dist/Ply.app`. This locally signed build has a separate macOS identity from the development app. Quit any other copy using the normal profile before switching so Ply can retain website logins. See [macOS permission checks](m6.md#checking-website-permissions).
+For daily permission testing, quit the previous release, then run `scripts/package --app-only` and `open target/dist/Roam.app`. This locally signed build has a separate macOS identity from the development app. Quit any other copy using the normal profile before switching so Roam can retain website logins. See [macOS permission checks](m6.md#checking-website-permissions).
 
 Run `scripts/package` for a local Apple Silicon disk image. See the [release checklist](m8.md) and [manual upgrade guide](upgrade.md).
 
@@ -78,7 +78,7 @@ In Settings → Startup you can suspend inactive tabs after 15 minutes. This is 
 
 ```sh
 scripts/m0                    # Build and launch the Rune-composited probe
-PLY_VIEW=native scripts/m0    # Compare native CEF child views
+ROAM_VIEW=native scripts/m0    # Compare native CEF child views
 scripts/check-m0              # Four automated launches, requires Python 3
 ```
 

@@ -1,15 +1,15 @@
 // Included by macos.m. The native field edits text. Chromium owns document
 // matching, selection, scrolling and highlights, including cross-frame matches.
-@interface PlyFind : NSView <NSSearchFieldDelegate>
+@interface RoamFind : NSView <NSSearchFieldDelegate>
 @property int pane, total, current;
 @property NSSearchField *field;
 @property NSTextField *matchLabel;
 @property NSButton *previous, *next, *done;
 @end
-static PlyFind *pageFind;
+static RoamFind *pageFind;
 static void dismissFind(void);
 
-@implementation PlyFind
+@implementation RoamFind
 - (NSButton *)button:(NSString *)symbol title:(NSString *)title code:(NSInteger)code {
     NSButton *button = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:symbol
                            accessibilityDescription:title] target:self action:@selector(action:)];
@@ -79,7 +79,7 @@ static void positionFind(void) {
     // very small splits use the canvas bounds to keep the controls reachable.
     NSRect area = canvas.frame;
     NSRect page = area;
-    for (PlyTile *tile in canvas.subviews) {
+    for (RoamTile *tile in canvas.subviews) {
         if (tile.pane != pageFind.pane || tile.concealed) continue;
         NSView *body = tile.subviews.firstObject;
         if (body && !body.hidden) page = [parent convertRect:body.bounds fromView:body];
@@ -99,14 +99,14 @@ static void positionFind(void) {
 static void setFindPane(int pane) {
     int previous = findPane;
     findPane = pane;
-    for (PlyTile *tile in canvas.subviews)
+    for (RoamTile *tile in canvas.subviews)
         if (tile.webWindow && (tile.pane == previous || tile.pane == pane)) syncDock(tile);
 }
 
-void ply_find_show(int pane) {
+void roam_find_show(int pane) {
     if (pageFind && pageFind.pane != pane) dismissFind();
     if (!pageFind) {
-        pageFind = [[PlyFind alloc] initWithFrame:NSMakeRect(0,0,410,44)];
+        pageFind = [[RoamFind alloc] initWithFrame:NSMakeRect(0,0,410,44)];
         pageFind.pane = pane;
         setFindPane(pane);
         [root() addSubview:pageFind];
@@ -117,11 +117,11 @@ void ply_find_show(int pane) {
     [pageFind.field selectText:nil];
 }
 
-const char *ply_find_query(int pane) {
+const char *roam_find_query(int pane) {
     return pageFind && pageFind.pane == pane ? pageFind.field.stringValue.UTF8String : NULL;
 }
 
-void ply_find_hide(int pane) {
+void roam_find_hide(int pane) {
     if (pageFind && pageFind.pane == pane) {
         [pageFind removeFromSuperview];
         pageFind = nil;
@@ -129,7 +129,7 @@ void ply_find_hide(int pane) {
     }
 }
 
-void ply_find_result(int pane, int current, int total) {
+void roam_find_result(int pane, int current, int total) {
     if (!pageFind || pageFind.pane != pane || !pageFind.field.stringValue.length) return;
     if (total >= 0) pageFind.total = total;
     if (current >= 0) pageFind.current = current;
@@ -146,14 +146,14 @@ void ply_find_result(int pane, int current, int total) {
 static void dismissFind(void) {
     if (!pageFind) return;
     emit(144, pageFind.pane, 0);
-    ply_find_hide(pageFind.pane);
+    roam_find_hide(pageFind.pane);
 }
 
 // The loopback fixture uses the same native field and CEF callback as a live search.
-int ply_find_probe(int pane, int step) {
+int roam_find_probe(int pane, int step) {
     if (step == 6) {
         if (pageFind) return -1;
-        for (PlyTile *tile in canvas.subviews) {
+        for (RoamTile *tile in canvas.subviews) {
             if (tile.pane != pane) continue;
             NSView *body = tile.webWindow ? tile.dockedWindow.contentView : tile;
             id focus = body.window.firstResponder;
@@ -164,7 +164,7 @@ int ply_find_probe(int pane, int step) {
     if (!pageFind || pageFind.pane != pane || !pageFind.field.currentEditor || pageFind.window.firstResponder != pageFind.field.currentEditor ||
         !NSContainsRect(canvas.frame, pageFind.frame)) return -1;
     if (step == 0 || step == -1) {
-        pageFind.field.stringValue = step == 0 ? @"Ply scrolling test 99" : @"no-such-ply-match";
+        pageFind.field.stringValue = step == 0 ? @"Roam scrolling test 99" : @"no-such-roam-match";
         pageFind.total = pageFind.current = 0;
         pageFind.matchLabel.stringValue = @"";
         return 0;

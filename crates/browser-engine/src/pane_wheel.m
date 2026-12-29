@@ -1,6 +1,6 @@
 // Each sector is a native button. Keep its frame tight for VoiceOver and
 // use the same path for drawing, pointer tracking and keyboard focus.
-@interface PlyPaneButton : NSButton
+@interface RoamPaneButton : NSButton
 @property NSBezierPath *sector;
 @property NSPoint contentCenter;
 @property NSTrackingArea *tracking;
@@ -9,7 +9,7 @@
 @property(nonatomic) CGFloat progress;
 @end
 
-@implementation PlyPaneButton
+@implementation RoamPaneButton
 - (BOOL)isFlipped { return YES; }
 
 - (void)placeAt:(NSPoint)center radius:(CGFloat)radius {
@@ -110,7 +110,7 @@
     [icon drawInRect:NSMakeRect(p.x-w/2, p.y-h/2-(self.compact ? 0 : 10), w, h)
             fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1 respectFlipped:YES hints:nil];
     if (self.compact) return;
-    NSDictionary *attrs = @{NSFontAttributeName:plyFont(13, NSFontWeightMedium),
+    NSDictionary *attrs = @{NSFontAttributeName:roamFont(13, NSFontWeightMedium),
                             NSForegroundColorAttributeName:NSColor.labelColor};
     CGFloat width = [self.title sizeWithAttributes:attrs].width;
     [self.title drawAtPoint:NSMakePoint(round(p.x-width/2), round(p.y+5)) withAttributes:attrs];

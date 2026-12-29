@@ -6,7 +6,7 @@ fn main() {
         .join("ghostty/GhosttyKit.xcframework/macos-arm64_x86_64")
         .canonicalize()
         .expect("Run scripts/ghostty first");
-    let archive = kit.join("libplyghostty.a");
+    let archive = kit.join("libroamghostty.a");
     println!("cargo:rerun-if-changed={}", archive.display());
     println!("cargo:rerun-if-changed=src/terminal.m");
     println!("cargo:rerun-if-changed=src/terminal_settings.m");
@@ -31,7 +31,7 @@ fn main() {
     println!("cargo:rustc-link-lib=c++");
     println!("cargo:rustc-link-lib=z");
     println!("cargo:rustc-link-search=native={}", kit.display());
-    println!("cargo:rustc-link-lib=static=plyghostty");
+    println!("cargo:rustc-link-lib=static=roamghostty");
     for file in [
         "agent",
         "agent_history",
@@ -90,5 +90,5 @@ fn main() {
         .include(kit.join("Headers"))
         .file("src/macos.m")
         .flag("-fobjc-arc")
-        .compile("ply_host");
+        .compile("roam_host");
 }

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Offline JSONL Codex app-server fixture. State is confined to PLY_FIXTURE_DIR."""
+"""Offline JSONL Codex app-server fixture. State is confined to ROAM_FIXTURE_DIR."""
 import copy
 import json
 import os
@@ -12,13 +12,13 @@ if "--version" in sys.argv[1:]:
     print("codex-cli 0.0.0-fixture")
     sys.exit(0)
 
-root_value = os.environ.get("PLY_FIXTURE_DIR")
+root_value = os.environ.get("ROAM_FIXTURE_DIR")
 if not root_value:
-    sys.exit("PLY_FIXTURE_DIR must name an existing temporary directory")
+    sys.exit("ROAM_FIXTURE_DIR must name an existing temporary directory")
 root = Path(root_value).resolve()
 temporary_roots = [Path(tempfile.gettempdir()).resolve(), Path("/tmp").resolve()]
 if not root.is_dir() or not any(root != base and root.is_relative_to(base) for base in temporary_roots):
-    sys.exit("PLY_FIXTURE_DIR must be an existing directory inside a temporary directory")
+    sys.exit("ROAM_FIXTURE_DIR must be an existing directory inside a temporary directory")
 
 
 def open_local(name, flags):

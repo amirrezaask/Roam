@@ -1,39 +1,39 @@
 // Native, conversation-scoped approval controls. Included by macos.m on the main thread.
 // A request is only answered by an explicit button action. The caller revalidates the ID.
 
-static NSString *plyApprovalString(id value) {
+static NSString *roamApprovalString(id value) {
     return [value isKindOfClass:NSString.class] ? value : nil;
 }
-static NSDictionary *plyApprovalDict(id value) {
+static NSDictionary *roamApprovalDict(id value) {
     return [value isKindOfClass:NSDictionary.class] ? value : @{};
 }
-static NSArray *plyApprovalArray(id value) {
+static NSArray *roamApprovalArray(id value) {
     return [value isKindOfClass:NSArray.class] ? value : @[];
 }
-static NSString *plyApprovalJSON(id value) {
+static NSString *roamApprovalJSON(id value) {
     if (!value || ![NSJSONSerialization isValidJSONObject:value]) return [value description] ?: @"";
     NSData *data = [NSJSONSerialization dataWithJSONObject:value
         options:NSJSONWritingPrettyPrinted | NSJSONWritingSortedKeys error:nil];
     return data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : @"";
 }
-static NSString *plyApprovalID(id value) {
+static NSString *roamApprovalID(id value) {
     return [NSString stringWithFormat:@"%@:%@", [value isKindOfClass:NSString.class] ? @"s" : @"n", value];
 }
-static NSString *plyApprovalField(NSString *kind, NSString *name) {
+static NSString *roamApprovalField(NSString *kind, NSString *name) {
     return [NSString stringWithFormat:@"%@: %@", kind, name];
 }
 
-@interface PlyApprovalDocument : NSView
+@interface RoamApprovalDocument : NSView
 @end
-@implementation PlyApprovalDocument
+@implementation RoamApprovalDocument
 - (BOOL)isFlipped { return YES; }
 @end
 
 // The reply uses an AppKit field editor inside a surface shared with the actions.
-@interface PlyApprovalReplySurface : NSView
+@interface RoamApprovalReplySurface : NSView
 @property(nonatomic) BOOL editing;
 @end
-@implementation PlyApprovalReplySurface
+@implementation RoamApprovalReplySurface
 - (BOOL)isFlipped { return YES; }
 - (void)setEditing:(BOOL)editing {
     _editing = editing;
@@ -49,11 +49,11 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
 }
 @end
 
-@interface PlyApprovalAction : PlyAgentButton
+@interface RoamApprovalAction : RoamAgentButton
 @property(nonatomic) BOOL pill;
 @property(nonatomic) BOOL primary;
 @end
-@implementation PlyApprovalAction
+@implementation RoamApprovalAction
 - (void)drawRect:(NSRect)dirty {
     if (!self.pill) { [super drawRect:dirty]; return; }
     NSRect rect = NSInsetRect(self.bounds, 1, 1);
@@ -75,7 +75,7 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
         path.lineWidth = 1;
         [path stroke];
     }
-    NSFont *font = self.font ?: plyFont(14, NSFontWeightMedium);
+    NSFont *font = self.font ?: roamFont(14, NSFontWeightMedium);
     NSDictionary *attributes = @{ NSFontAttributeName:font, NSForegroundColorAttributeName:ink };
     NSSize size = [self.title sizeWithAttributes:attributes];
     [self.title drawAtPoint:NSMakePoint(NSMidX(rect) - size.width / 2, NSMidY(rect) - size.height / 2)
@@ -83,7 +83,7 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
 }
 @end
 
-@interface PlyAgentApproval : NSView <NSTextFieldDelegate>
+@interface RoamAgentApproval : NSView <NSTextFieldDelegate>
 @property(copy) void (^submit)(NSDictionary *event);
 @property(copy) void (^relayout)(void);
 + (BOOL)exerciseQuestionControls;
@@ -91,7 +91,7 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
 - (CGFloat)preferredHeight;
 @end
 
-@implementation PlyAgentApproval {
+@implementation RoamAgentApproval {
     NSString *_key;
     NSArray *_requests;
     NSUInteger _index;
@@ -100,12 +100,12 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
     NSMutableDictionary *_fields;
     NSDictionary *_request;
     NSScrollView *_scroll;
-    PlyApprovalDocument *_document;
+    RoamApprovalDocument *_document;
     NSTextField *_title;
     NSImageView *_icon;
     NSImageView *_pencil;
     NSButton *_close, *_dictate;
-    PlyApprovalReplySurface *_replySurface;
+    RoamApprovalReplySurface *_replySurface;
     NSTextField *_replyField, *_dictationField;
     NSView *_initialQuestionFocus;
     NSSegmentedControl *_pages;
@@ -120,7 +120,7 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
     NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, 640, 480)
         styleMask:NSWindowStyleMaskBorderless backing:NSBackingStoreBuffered defer:NO];
     window.releasedWhenClosed = NO;
-    PlyAgentApproval *view = [[self alloc] initWithFrame:NSMakeRect(0, 0, 640, 400)];
+    RoamAgentApproval *view = [[self alloc] initWithFrame:NSMakeRect(0, 0, 640, 400)];
     window.contentView = view;
     NSMutableArray *events = [NSMutableArray array];
     view.submit = ^(NSDictionary *event) { [events addObject:event]; };
@@ -188,21 +188,21 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
         _fields = [NSMutableDictionary dictionary];
         _requests = @[];
         _title = [NSTextField labelWithString:@""];
-        _title.font = plyFont(14, NSFontWeightMedium);
+        _title.font = roamFont(14, NSFontWeightMedium);
         _title.textColor = NSColor.secondaryLabelColor;
         [self addSubview:_title];
         _icon = [NSImageView new];
         _icon.imageScaling = NSImageScaleProportionallyDown;
         [_icon setAccessibilityElement:NO];
         [self addSubview:_icon];
-        _close = [PlyAgentButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"xmark"
+        _close = [RoamAgentButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"xmark"
             accessibilityDescription:nil] target:self action:@selector(deny:)];
         _close.bordered = NO;
         _close.contentTintColor = NSColor.secondaryLabelColor;
         _close.keyEquivalent = @"";
         [_close setAccessibilityLabel:@"Skip question"];
         [self addSubview:_close];
-        _replySurface = [PlyApprovalReplySurface new];
+        _replySurface = [RoamApprovalReplySurface new];
         [self addSubview:_replySurface];
         _pencil = [NSImageView new];
         _pencil.image = [NSImage imageWithSystemSymbolName:@"pencil" accessibilityDescription:nil];
@@ -210,7 +210,7 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
         _pencil.imageScaling = NSImageScaleProportionallyDown;
         [_pencil setAccessibilityElement:NO];
         [_replySurface addSubview:_pencil];
-        _dictate = [PlyAgentButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"mic"
+        _dictate = [RoamAgentButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"mic"
             accessibilityDescription:nil] target:self action:@selector(dictate:)];
         _dictate.bordered = NO;
         _dictate.contentTintColor = NSColor.labelColor;
@@ -230,14 +230,14 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
         _scroll.hasVerticalScroller = YES;
         _scroll.autohidesScrollers = YES;
         _scroll.borderType = NSNoBorder;
-        _document = [[PlyApprovalDocument alloc] initWithFrame:NSZeroRect];
+        _document = [[RoamApprovalDocument alloc] initWithFrame:NSZeroRect];
         _scroll.documentView = _document;
         [self addSubview:_scroll];
-        _deny = [PlyApprovalAction new];
+        _deny = [RoamApprovalAction new];
         _deny.title = @"Decline";
         _deny.target = self;
         _deny.action = @selector(deny:);
-        _allow = [PlyApprovalAction new];
+        _allow = [RoamApprovalAction new];
         _allow.title = @"Allow once";
         _allow.target = self;
         _allow.action = @selector(allow:);
@@ -260,16 +260,16 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
     if (!_request || !_key) return nil;
     NSMutableDictionary *conversation = _drafts[_key];
     if (!conversation) _drafts[_key] = conversation = [NSMutableDictionary dictionary];
-    NSString *identifier = plyApprovalID(_request[@"id"]);
+    NSString *identifier = roamApprovalID(_request[@"id"]);
     NSMutableDictionary *draft = conversation[identifier];
     if (!draft) conversation[identifier] = draft = [NSMutableDictionary dictionary];
     return draft;
 }
 - (void)apply:(NSDictionary *)model {
-    NSString *key = plyApprovalString(model[@"key"]);
-    NSArray *requests = key.length ? plyApprovalArray(model[@"requests"]) : @[];
+    NSString *key = roamApprovalString(model[@"key"]);
+    NSArray *requests = key.length ? roamApprovalArray(model[@"requests"]) : @[];
     if ((_key == key || [_key isEqual:key]) && [_requests isEqual:requests]) return;
-    NSString *previous = _request ? plyApprovalID(_request[@"id"]) : nil;
+    NSString *previous = _request ? roamApprovalID(_request[@"id"]) : nil;
     BOOL same = [_key isEqual:key];
     NSString *focusedField = nil;
     NSRange selection = NSMakeRange(NSNotFound, 0);
@@ -296,10 +296,10 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
     _index = 0;
     NSMutableSet *active = [NSMutableSet set];
     for (NSUInteger i = 0; i < _requests.count; i++) {
-        NSDictionary *request = plyApprovalDict(_requests[i]);
+        NSDictionary *request = roamApprovalDict(_requests[i]);
         id identifier = request[@"id"];
         if ([identifier isKindOfClass:NSString.class] || [identifier isKindOfClass:NSNumber.class]) {
-            NSString *identity = plyApprovalID(identifier);
+            NSString *identity = roamApprovalID(identifier);
             [active addObject:identity];
             if (same && [identity isEqual:previous]) _index = i;
         }
@@ -309,10 +309,10 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
         for (NSString *identifier in [_drafts[_key] allKeys])
             if (![active containsObject:identifier]) [_drafts[_key] removeObjectForKey:identifier];
     }
-    _request = _requests.count ? plyApprovalDict(_requests[_index]) : nil;
+    _request = _requests.count ? roamApprovalDict(_requests[_index]) : nil;
     self.hidden = !_request;
     [self rebuild];
-    if (same && _request && [plyApprovalID(_request[@"id"]) isEqual:previous]) {
+    if (same && _request && [roamApprovalID(_request[@"id"]) isEqual:previous]) {
         [_scroll.contentView scrollToPoint:NSMakePoint(0, MIN(oldY, MAX(0, _document.bounds.size.height - _bodyHeight)))];
         [_scroll reflectScrolledClipView:_scroll.contentView];
         id field = focusedField ? _fields[focusedField][@"view"] : nil;
@@ -334,7 +334,7 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
     if (sender.selectedSegment == 0 && _index > 0) _index--;
     else if (sender.selectedSegment == 1 && _index + 1 < _requests.count) _index++;
     else return;
-    _request = plyApprovalDict(_requests[_index]);
+    _request = roamApprovalDict(_requests[_index]);
     [self rebuild];
     if (_initialQuestionFocus && [_request[@"method"] isEqual:@"item/tool/requestUserInput"] && self.window)
         [self.window makeFirstResponder:_initialQuestionFocus];
@@ -343,8 +343,8 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
 - (void)addText:(NSString *)text code:(BOOL)code muted:(BOOL)muted {
     if (!text.length) return;
     NSTextField *label = [NSTextField wrappingLabelWithString:text];
-    label.font = code ? [NSFont monospacedSystemFontOfSize:plyChatCodeFont weight:NSFontWeightRegular]
-                      : plyFont(muted ? 13 : plyChatFont, NSFontWeightRegular);
+    label.font = code ? [NSFont monospacedSystemFontOfSize:roamChatCodeFont weight:NSFontWeightRegular]
+                      : roamFont(muted ? 13 : roamChatFont, NSFontWeightRegular);
     label.textColor = muted ? NSColor.secondaryLabelColor : NSColor.labelColor;
     label.selectable = YES;
     label.lineBreakMode = NSLineBreakByWordWrapping;
@@ -358,9 +358,9 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
 }
 - (void)addEntry:(NSString *)name secret:(BOOL)secret placeholder:(NSString *)placeholder {
     NSTextField *field = secret ? [NSSecureTextField new] : [NSTextField new];
-    field.font = plyFont(plyChatFont, NSFontWeightRegular);
+    field.font = roamFont(roamChatFont, NSFontWeightRegular);
     field.placeholderString = placeholder ?: @"Enter answer";
-    field.stringValue = plyApprovalString([self draft][name]) ?: @"";
+    field.stringValue = roamApprovalString([self draft][name]) ?: @"";
     field.delegate = self;
     [field setAccessibilityLabel:placeholder ?: @"Answer"];
     if (!_initialQuestionFocus) _initialQuestionFocus = field;
@@ -402,7 +402,7 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
             [self draft][name] = values[index];
             rebuild = wasOther != isOther;
             focusOther = isOther;
-            if (isOther && [name hasPrefix:@"question: "]) otherName = plyApprovalField(@"other", [name substringFromIndex:@"question: ".length]);
+            if (isOther && [name hasPrefix:@"question: "]) otherName = roamApprovalField(@"other", [name substringFromIndex:@"question: ".length]);
         }
         break;
     }
@@ -477,10 +477,10 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
     _replySurface.hidden = YES;
     _close.hidden = YES;
     _inlineReply = NO;
-    ((PlyApprovalAction *)_deny).pill = NO;
-    ((PlyApprovalAction *)_allow).pill = NO;
-    _deny.font = plyFont(13, NSFontWeightRegular);
-    _allow.font = plyFont(13, NSFontWeightRegular);
+    ((RoamApprovalAction *)_deny).pill = NO;
+    ((RoamApprovalAction *)_allow).pill = NO;
+    _deny.font = roamFont(13, NSFontWeightRegular);
+    _allow.font = roamFont(13, NSFontWeightRegular);
     for (NSButton *button in @[_deny, _allow]) {
         if (button.superview != self) {
             [button removeFromSuperview];
@@ -491,8 +491,8 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
     [_rows removeAllObjects];
     [_fields removeAllObjects];
     if (!_request) { _bodyHeight = 0; _rebuilding = NO; return; }
-    NSDictionary *params = plyApprovalDict(_request[@"params"]);
-    NSString *method = plyApprovalString(_request[@"method"]);
+    NSDictionary *params = roamApprovalDict(_request[@"params"]);
+    NSString *method = roamApprovalString(_request[@"method"]);
     NSString *title = @"Request needs attention";
     BOOL command = [method isEqual:@"item/commandExecution/requestApproval"];
     BOOL file = [method isEqual:@"item/fileChange/requestApproval"];
@@ -518,76 +518,76 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
     _secondary.hidden = !(command || file || permission);
     _secondary.title = permission ? @"Allow for turn" : @"Allow for session";
     if (permission) _allow.hidden = YES; else _allow.hidden = NO;
-    NSString *reason = plyApprovalString(params[@"reason"]);
+    NSString *reason = roamApprovalString(params[@"reason"]);
     [self addText:reason code:NO muted:NO];
     if (command) {
-        [self addText:plyApprovalString(params[@"command"]) ?: @"Command details unavailable." code:YES muted:NO];
-        NSString *cwd = plyApprovalString(params[@"cwd"]);
+        [self addText:roamApprovalString(params[@"command"]) ?: @"Command details unavailable." code:YES muted:NO];
+        NSString *cwd = roamApprovalString(params[@"cwd"]);
         if (cwd.length) [self addText:[@"Directory: " stringByAppendingString:cwd] code:NO muted:YES];
-        NSDictionary *network = plyApprovalDict(params[@"networkApprovalContext"]);
-        if (network.count) [self addText:plyApprovalJSON(network) code:YES muted:YES];
+        NSDictionary *network = roamApprovalDict(params[@"networkApprovalContext"]);
+        if (network.count) [self addText:roamApprovalJSON(network) code:YES muted:YES];
     } else if (file) {
-        NSString *root = plyApprovalString(params[@"grantRoot"]);
+        NSString *root = roamApprovalString(params[@"grantRoot"]);
         if (root.length) [self addText:[@"Requested write root: " stringByAppendingString:root] code:NO muted:YES];
         id changes = params[@"changes"];
         if ([changes isKindOfClass:NSArray.class] && [changes count]) {
             for (id raw in changes) {
-                NSDictionary *change = plyApprovalDict(raw);
-                NSString *path = plyApprovalString(change[@"path"]);
-                NSDictionary *kind = plyApprovalDict(change[@"kind"]);
-                if (path.length) [self addText:[NSString stringWithFormat:@"%@  ·  %@", plyApprovalString(kind[@"type"]) ?: @"Change", path] code:NO muted:YES];
-                NSString *move = plyApprovalString(kind[@"move_path"]);
+                NSDictionary *change = roamApprovalDict(raw);
+                NSString *path = roamApprovalString(change[@"path"]);
+                NSDictionary *kind = roamApprovalDict(change[@"kind"]);
+                if (path.length) [self addText:[NSString stringWithFormat:@"%@  ·  %@", roamApprovalString(kind[@"type"]) ?: @"Change", path] code:NO muted:YES];
+                NSString *move = roamApprovalString(kind[@"move_path"]);
                 if (move.length) [self addText:[@"Move to: " stringByAppendingString:move] code:NO muted:YES];
-                [self addText:plyApprovalString(change[@"diff"]) ?: plyApprovalJSON(change) code:YES muted:NO];
+                [self addText:roamApprovalString(change[@"diff"]) ?: roamApprovalJSON(change) code:YES muted:NO];
             }
-        } else if (changes && changes != NSNull.null) [self addText:plyApprovalJSON(changes) code:YES muted:NO];
+        } else if (changes && changes != NSNull.null) [self addText:roamApprovalJSON(changes) code:YES muted:NO];
         else {
             [self addText:[NSString stringWithFormat:@"File change item: %@", params[@"itemId"] ?: @"Unknown"] code:NO muted:YES];
             if (!root.length) [self addText:@"Waiting for file details before approval." code:NO muted:YES];
         }
     } else if (permission) {
-        NSString *cwd = plyApprovalString(params[@"cwd"]);
+        NSString *cwd = roamApprovalString(params[@"cwd"]);
         if (cwd.length) [self addText:[@"Directory: " stringByAppendingString:cwd] code:NO muted:YES];
-        [self addText:plyApprovalJSON(plyApprovalDict(params[@"permissions"])) code:YES muted:NO];
+        [self addText:roamApprovalJSON(roamApprovalDict(params[@"permissions"])) code:YES muted:NO];
         _deny.title = @"Deny";
         _secondary.title = @"Grant for turn";
     } else if (question) {
-        NSArray *questions = plyApprovalArray(params[@"questions"]);
-        NSDictionary *single = questions.count == 1 ? plyApprovalDict(questions.firstObject) : @{};
-        _inlineReply = plyApprovalString(single[@"id"]).length > 0 && !plyApprovalArray(single[@"options"]).count;
+        NSArray *questions = roamApprovalArray(params[@"questions"]);
+        NSDictionary *single = questions.count == 1 ? roamApprovalDict(questions.firstObject) : @{};
+        _inlineReply = roamApprovalString(single[@"id"]).length > 0 && !roamApprovalArray(single[@"options"]).count;
         if (_inlineReply) {
             _replySurface.hidden = NO;
-            ((PlyApprovalAction *)_deny).pill = YES;
-            ((PlyApprovalAction *)_allow).pill = YES;
-            ((PlyApprovalAction *)_allow).primary = YES;
-            _deny.font = _allow.font = plyFont(14, NSFontWeightMedium);
+            ((RoamApprovalAction *)_deny).pill = YES;
+            ((RoamApprovalAction *)_allow).pill = YES;
+            ((RoamApprovalAction *)_allow).primary = YES;
+            _deny.font = _allow.font = roamFont(14, NSFontWeightMedium);
             for (NSButton *button in @[_deny, _allow]) {
                 [button removeFromSuperview];
                 [_replySurface addSubview:button];
             }
         }
         for (NSDictionary *raw in questions) {
-            NSDictionary *q = plyApprovalDict(raw);
-            NSString *name = plyApprovalString(q[@"id"]);
+            NSDictionary *q = roamApprovalDict(raw);
+            NSString *name = roamApprovalString(q[@"id"]);
             if (!name.length) continue;
-            NSString *field = plyApprovalField(@"question", name);
-            [self addText:plyApprovalString(q[@"header"]) code:NO muted:YES];
-            [self addText:plyApprovalString(q[@"question"]) code:NO muted:NO];
-            NSArray *options = plyApprovalArray(q[@"options"]);
+            NSString *field = roamApprovalField(@"question", name);
+            [self addText:roamApprovalString(q[@"header"]) code:NO muted:YES];
+            [self addText:roamApprovalString(q[@"question"]) code:NO muted:NO];
+            NSArray *options = roamApprovalArray(q[@"options"]);
             if (options.count) {
                 NSMutableArray *labels = [NSMutableArray array], *values = [NSMutableArray array];
                 for (id option in options) {
-                    NSDictionary *o = plyApprovalDict(option);
-                    NSString *label = plyApprovalString(o[@"label"]);
+                    NSDictionary *o = roamApprovalDict(option);
+                    NSString *label = roamApprovalString(o[@"label"]);
                     if (!label) continue;
                     [labels addObject:label]; [values addObject:label];
-                    NSString *description = plyApprovalString(o[@"description"]);
+                    NSString *description = roamApprovalString(o[@"description"]);
                     if (description.length) [self addText:[NSString stringWithFormat:@"%@ — %@", label, description] code:NO muted:YES];
                 }
                 if ([q[@"isOther"] boolValue]) { [labels addObject:@"Other…"]; [values addObject:NSNull.null]; }
                 [self addChoice:field labels:labels values:values];
                 if ([self draft][field] == NSNull.null)
-                    [self addEntry:plyApprovalField(@"other", name) secret:[q[@"isSecret"] boolValue] placeholder:@"Other answer"];
+                    [self addEntry:roamApprovalField(@"other", name) secret:[q[@"isSecret"] boolValue] placeholder:@"Other answer"];
             } else [self addEntry:field secret:[q[@"isSecret"] boolValue] placeholder:_inlineReply ? @"Reply…" : @"Answer"];
         }
         _dictate.hidden = _dictationField == nil;
@@ -597,51 +597,51 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
             [dictateParent addSubview:_dictate];
         }
     } else if (mcp) {
-        [self addText:[NSString stringWithFormat:@"Server: %@", plyApprovalString(params[@"serverName"]) ?: @"Unknown"] code:NO muted:YES];
-        [self addText:plyApprovalString(params[@"message"]) code:NO muted:NO];
+        [self addText:[NSString stringWithFormat:@"Server: %@", roamApprovalString(params[@"serverName"]) ?: @"Unknown"] code:NO muted:YES];
+        [self addText:roamApprovalString(params[@"message"]) code:NO muted:NO];
         if ([params[@"mode"] isEqual:@"url"]) {
-            [self addText:plyApprovalString(params[@"url"]) code:YES muted:NO];
+            [self addText:roamApprovalString(params[@"url"]) code:YES muted:NO];
             _allow.title = @"Continue";
             _secondary.hidden = NO;
             _secondary.title = @"Open URL";
         } else {
-            NSDictionary *schema = plyApprovalDict(params[@"requestedSchema"]);
-            NSDictionary *properties = plyApprovalDict(schema[@"properties"]);
+            NSDictionary *schema = roamApprovalDict(params[@"requestedSchema"]);
+            NSDictionary *properties = roamApprovalDict(schema[@"properties"]);
             if (![params[@"mode"] isEqual:@"form"]) properties = @{};
             if (properties.count) {
                 for (NSString *name in [[properties allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
-                    NSDictionary *field = plyApprovalDict(properties[name]);
-                    NSString *label = plyApprovalString(field[@"title"]) ?: name;
-                    BOOL required = [plyApprovalArray(schema[@"required"]) containsObject:name];
+                    NSDictionary *field = roamApprovalDict(properties[name]);
+                    NSString *label = roamApprovalString(field[@"title"]) ?: name;
+                    BOOL required = [roamApprovalArray(schema[@"required"]) containsObject:name];
                     [self addText:[label stringByAppendingString:required ? @" *" : @""] code:NO muted:NO];
-                    [self addText:plyApprovalString(field[@"description"]) code:NO muted:YES];
-                    NSArray *enums = plyApprovalArray(field[@"enum"]);
-                    NSArray *oneOf = plyApprovalArray(field[@"oneOf"]);
+                    [self addText:roamApprovalString(field[@"description"]) code:NO muted:YES];
+                    NSArray *enums = roamApprovalArray(field[@"enum"]);
+                    NSArray *oneOf = roamApprovalArray(field[@"oneOf"]);
                     if (enums.count || oneOf.count || [field[@"type"] isEqual:@"boolean"]) {
                         NSMutableArray *labels = [NSMutableArray array], *values = [NSMutableArray array];
                         if ([field[@"type"] isEqual:@"boolean"]) { [labels addObjectsFromArray:@[@"Yes", @"No"]]; [values addObjectsFromArray:@[@"true", @"false"]]; }
                         else if (oneOf.count) {
                             for (id item in oneOf) {
-                                NSDictionary *option = plyApprovalDict(item);
-                                NSString *value = plyApprovalString(option[@"const"]);
-                                if (value) { [values addObject:value]; [labels addObject:plyApprovalString(option[@"title"]) ?: value]; }
+                                NSDictionary *option = roamApprovalDict(item);
+                                NSString *value = roamApprovalString(option[@"const"]);
+                                if (value) { [values addObject:value]; [labels addObject:roamApprovalString(option[@"title"]) ?: value]; }
                             }
                         } else {
-                            NSArray *names = plyApprovalArray(field[@"enumNames"]);
+                            NSArray *names = roamApprovalArray(field[@"enumNames"]);
                             for (NSUInteger i = 0; i < enums.count; i++) {
-                                NSString *value = plyApprovalString(enums[i]);
-                                if (value) { [values addObject:value]; [labels addObject:i < names.count ? (plyApprovalString(names[i]) ?: value) : value]; }
+                                NSString *value = roamApprovalString(enums[i]);
+                                if (value) { [values addObject:value]; [labels addObject:i < names.count ? (roamApprovalString(names[i]) ?: value) : value]; }
                             }
                         }
-                        [self addChoice:plyApprovalField(@"field", name) labels:labels values:values];
+                        [self addChoice:roamApprovalField(@"field", name) labels:labels values:values];
                     } else if ([field[@"type"] isEqual:@"array"]) {
                         // JSON entry supports both titled and untitled multi-select schemas.
-                        [self addText:plyApprovalJSON(field[@"items"]) code:YES muted:YES];
-                        [self addEntry:plyApprovalField(@"field", name) secret:NO placeholder:@"JSON array"];
-                    } else [self addEntry:plyApprovalField(@"field", name) secret:NO placeholder:label];
+                        [self addText:roamApprovalJSON(field[@"items"]) code:YES muted:YES];
+                        [self addEntry:roamApprovalField(@"field", name) secret:NO placeholder:@"JSON array"];
+                    } else [self addEntry:roamApprovalField(@"field", name) secret:NO placeholder:label];
                 }
             } else {
-                [self addText:plyApprovalJSON(schema) code:YES muted:YES];
+                [self addText:roamApprovalJSON(schema) code:YES muted:YES];
                 [self addEntry:@"__json__" secret:NO placeholder:@"JSON object"];
             }
         }
@@ -663,9 +663,9 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
 
 // Validate form values before enabling submission. An empty value is omitted for optional fields.
 - (id)formValue:(NSString *)name schema:(NSDictionary *)schema valid:(BOOL *)valid {
-    NSString *text = plyApprovalString([self draft][plyApprovalField(@"field", name)]);
+    NSString *text = roamApprovalString([self draft][roamApprovalField(@"field", name)]);
     if (!text.length) return nil;
-    NSString *type = plyApprovalString(schema[@"type"]);
+    NSString *type = roamApprovalString(schema[@"type"]);
     if ([type isEqual:@"boolean"]) {
         if ([text isEqual:@"true"]) return @YES;
         if ([text isEqual:@"false"]) return @NO;
@@ -675,12 +675,12 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
                                                    options:NSJSONReadingFragmentsAllowed error:nil];
         if ([type isEqual:@"array"]) {
             if (![value isKindOfClass:NSArray.class]) { *valid = NO; return nil; }
-            NSDictionary *items = plyApprovalDict(schema[@"items"]);
-            NSArray *allowed = plyApprovalArray(items[@"enum"]);
+            NSDictionary *items = roamApprovalDict(schema[@"items"]);
+            NSArray *allowed = roamApprovalArray(items[@"enum"]);
             if (!allowed.count) {
                 NSMutableArray *titles = [NSMutableArray array];
-                for (id option in plyApprovalArray(items[@"anyOf"])) {
-                    id entry = plyApprovalDict(option)[@"const"];
+                for (id option in roamApprovalArray(items[@"anyOf"])) {
+                    id entry = roamApprovalDict(option)[@"const"];
                     if (entry) [titles addObject:entry];
                 }
                 allowed = titles;
@@ -705,18 +705,18 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
     return nil;
 }
 - (NSDictionary *)responseValid:(BOOL *)valid {
-    NSDictionary *params = plyApprovalDict(_request[@"params"]);
-    NSString *method = plyApprovalString(_request[@"method"]);
+    NSDictionary *params = roamApprovalDict(_request[@"params"]);
+    NSString *method = roamApprovalString(_request[@"method"]);
     if (!_request || [[self draft][@"__sent__"] boolValue]) { *valid = NO; return nil; }
     if ([method isEqual:@"item/tool/requestUserInput"]) {
         NSMutableDictionary *answers = [NSMutableDictionary dictionary];
-        NSArray *questions = plyApprovalArray(params[@"questions"]);
+        NSArray *questions = roamApprovalArray(params[@"questions"]);
         if (!questions.count) *valid = NO;
         for (id raw in questions) {
-            NSDictionary *q = plyApprovalDict(raw);
-            NSString *name = plyApprovalString(q[@"id"]);
-            id value = name ? [self draft][plyApprovalField(@"question", name)] : nil;
-            NSString *answer = value == NSNull.null ? plyApprovalString([self draft][plyApprovalField(@"other", name)]) : plyApprovalString(value);
+            NSDictionary *q = roamApprovalDict(raw);
+            NSString *name = roamApprovalString(q[@"id"]);
+            id value = name ? [self draft][roamApprovalField(@"question", name)] : nil;
+            NSString *answer = value == NSNull.null ? roamApprovalString([self draft][roamApprovalField(@"other", name)]) : roamApprovalString(value);
             if (!name.length || !answer.length) { *valid = NO; continue; }
             answers[name] = @{ @"answers":@[answer] };
         }
@@ -727,19 +727,19 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
             *valid = [[self draft][@"__opened__"] boolValue];
             return @{ @"action":@"accept", @"content":NSNull.null, @"_meta":NSNull.null };
         }
-        NSDictionary *schema = plyApprovalDict(params[@"requestedSchema"]);
-        NSDictionary *properties = plyApprovalDict(schema[@"properties"]);
+        NSDictionary *schema = roamApprovalDict(params[@"requestedSchema"]);
+        NSDictionary *properties = roamApprovalDict(schema[@"properties"]);
         if (![params[@"mode"] isEqual:@"form"]) properties = @{};
         NSMutableDictionary *content = [NSMutableDictionary dictionary];
         if (!properties.count) {
-            NSString *text = plyApprovalString([self draft][@"__json__"]);
+            NSString *text = roamApprovalString([self draft][@"__json__"]);
             id value = text ? [NSJSONSerialization JSONObjectWithData:[text dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil] : nil;
             if (![value isKindOfClass:NSDictionary.class]) *valid = NO;
             else content = [value mutableCopy];
         } else {
-            NSArray *required = plyApprovalArray(schema[@"required"]);
+            NSArray *required = roamApprovalArray(schema[@"required"]);
             for (NSString *name in properties) {
-                id value = [self formValue:name schema:plyApprovalDict(properties[name]) valid:valid];
+                id value = [self formValue:name schema:roamApprovalDict(properties[name]) valid:valid];
                 if (value) content[name] = value;
                 else if ([required containsObject:name]) *valid = NO;
             }
@@ -751,7 +751,7 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
 }
 - (void)updateButtons {
     if (!_request) return;
-    NSString *method = plyApprovalString(_request[@"method"]);
+    NSString *method = roamApprovalString(_request[@"method"]);
     BOOL input = [method isEqual:@"item/tool/requestUserInput"] || [method isEqual:@"mcpServer/elicitation/request"];
     BOOL valid = YES;
     if (input) [self responseValid:&valid];
@@ -759,20 +759,20 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
     _allow.enabled = valid && !sent;
     _deny.enabled = !sent;
     _secondary.enabled = !sent;
-    NSDictionary *params = plyApprovalDict(_request[@"params"]);
+    NSDictionary *params = roamApprovalDict(_request[@"params"]);
     if ([method isEqual:@"item/fileChange/requestApproval"] &&
-        ![plyApprovalArray(params[@"changes"]) count] && !plyApprovalString(params[@"grantRoot"]).length) {
+        ![roamApprovalArray(params[@"changes"]) count] && !roamApprovalString(params[@"grantRoot"]).length) {
         _allow.enabled = NO;
         _secondary.enabled = NO;
         _deny.title = @"Decline";
     }
     if ([method isEqual:@"item/commandExecution/requestApproval"] &&
-        !plyApprovalString(params[@"command"]).length && !plyApprovalDict(params[@"networkApprovalContext"]).count) {
+        !roamApprovalString(params[@"command"]).length && !roamApprovalDict(params[@"networkApprovalContext"]).count) {
         _allow.enabled = NO;
         _secondary.enabled = NO;
     }
-    if ([method isEqual:@"mcpServer/elicitation/request"] && [plyApprovalDict(_request[@"params"])[@"mode"] isEqual:@"url"]) {
-        NSURL *url = [NSURL URLWithString:plyApprovalString(plyApprovalDict(_request[@"params"])[@"url"]) ?: @""];
+    if ([method isEqual:@"mcpServer/elicitation/request"] && [roamApprovalDict(_request[@"params"])[@"mode"] isEqual:@"url"]) {
+        NSURL *url = [NSURL URLWithString:roamApprovalString(roamApprovalDict(_request[@"params"])[@"url"]) ?: @""];
         _secondary.enabled = !sent && [@[@"https", @"http"] containsObject:url.scheme.lowercaseString] && url.host.length > 0;
     }
 }
@@ -786,7 +786,7 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
     self.submit(event);
 }
 - (void)deny:(id)sender {
-    NSString *method = plyApprovalString(_request[@"method"]);
+    NSString *method = roamApprovalString(_request[@"method"]);
     if ([method isEqual:@"item/commandExecution/requestApproval"] || [method isEqual:@"item/fileChange/requestApproval"])
         [self sendResult:@{ @"decision":@"decline" } reject:NO];
     else if ([method isEqual:@"item/permissions/requestApproval"])
@@ -798,7 +798,7 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
     else [self sendResult:nil reject:YES];
 }
 - (void)allow:(id)sender {
-    NSString *method = plyApprovalString(_request[@"method"]);
+    NSString *method = roamApprovalString(_request[@"method"]);
     if ([method isEqual:@"item/commandExecution/requestApproval"] || [method isEqual:@"item/fileChange/requestApproval"])
         [self sendResult:@{ @"decision":@"accept" } reject:NO];
     else {
@@ -808,17 +808,17 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
     }
 }
 - (void)session:(id)sender {
-    NSString *method = plyApprovalString(_request[@"method"]);
+    NSString *method = roamApprovalString(_request[@"method"]);
     if ([method isEqual:@"item/commandExecution/requestApproval"] || [method isEqual:@"item/fileChange/requestApproval"])
         [self sendResult:@{ @"decision":@"acceptForSession" } reject:NO];
     else if ([method isEqual:@"item/permissions/requestApproval"]) {
-        NSDictionary *permissions = plyApprovalDict(plyApprovalDict(_request[@"params"])[@"permissions"]);
+        NSDictionary *permissions = roamApprovalDict(roamApprovalDict(_request[@"params"])[@"permissions"]);
         NSMutableDictionary *granted = [NSMutableDictionary dictionary];
         for (NSString *key in @[@"network", @"fileSystem"])
             if ([permissions[key] isKindOfClass:NSDictionary.class]) granted[key] = permissions[key];
         [self sendResult:@{ @"permissions":granted, @"scope":@"turn" } reject:NO];
     } else if ([method isEqual:@"mcpServer/elicitation/request"]) {
-        NSString *address = plyApprovalString(plyApprovalDict(_request[@"params"])[@"url"]);
+        NSString *address = roamApprovalString(roamApprovalDict(_request[@"params"])[@"url"]);
         NSURL *url = address ? [NSURL URLWithString:address] : nil;
         if (url.host.length && [@[@"https", @"http"] containsObject:url.scheme.lowercaseString] &&
             [NSWorkspace.sharedWorkspace openURL:url]) {
@@ -863,7 +863,7 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
 }
 - (CGFloat)preferredHeight {
     if (!_request) return 0;
-    CGFloat width = plyChatColumn(self.bounds.size.width);
+    CGFloat width = roamChatColumn(self.bounds.size.width);
     CGFloat contentWidth = MAX(1, width - 44);
     CGFloat body = MIN(200, [self measureBody:MAX(1, contentWidth - 14) place:NO]);
     CGFloat actions = _inlineReply ? (width < 360 ? 88 : 54) : [self placeButtonsAt:0 width:contentWidth place:NO];
@@ -871,8 +871,8 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
 }
 - (void)layoutContents {
     if (!_request) return;
-    CGFloat width = plyChatColumn(self.bounds.size.width);
-    CGFloat left = plyChatGutter(self.bounds.size.width);
+    CGFloat width = roamChatColumn(self.bounds.size.width);
+    CGFloat left = roamChatGutter(self.bounds.size.width);
     CGFloat contentWidth = MAX(1, width - 44);
     CGFloat pageWidth = _pages.hidden ? 0 : 64;
     CGFloat closeWidth = _close.hidden ? 0 : 30;
@@ -917,9 +917,9 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
         [self setNeedsLayout:YES];
         [self setNeedsDisplay:YES];
         // Defer the host's layout until the current resize has completed.
-        __weak PlyAgentApproval *weakSelf = self;
+        __weak RoamAgentApproval *weakSelf = self;
         dispatch_async(dispatch_get_main_queue(), ^{
-            PlyAgentApproval *view = weakSelf;
+            RoamAgentApproval *view = weakSelf;
             if (view.relayout) view.relayout();
         });
     }
@@ -927,7 +927,7 @@ static NSString *plyApprovalField(NSString *kind, NSString *name) {
 - (void)drawRect:(NSRect)dirtyRect {
     [super drawRect:dirtyRect];
     if (!_request) return;
-    NSRect rect = NSInsetRect(self.bounds, plyChatGutter(NSWidth(self.bounds))+.5, 3.5);
+    NSRect rect = NSInsetRect(self.bounds, roamChatGutter(NSWidth(self.bounds))+.5, 3.5);
     if (rect.size.width <= 0 || rect.size.height <= 0) return;
     NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect:rect xRadius:22 yRadius:22];
     [NSColor.textBackgroundColor setFill];

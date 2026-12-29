@@ -164,14 +164,14 @@ struct Command {
     action: i32,
 }
 unsafe extern "C" {
-    fn ply_download_prompt(id: u64, name: *const u8, len: usize);
-    fn ply_download_result(result: *mut PromptResult) -> bool;
-    fn ply_download_command(command: *mut Command) -> bool;
-    fn ply_download_sync(bytes: *const u8, len: usize);
-    fn ply_download_progress(bytes: *const u8, len: usize);
-    fn ply_download_view_state() -> i32;
-    fn ply_download_show(manager: bool);
-    fn ply_download_reveal(bytes: *const u8, len: usize);
+    fn roam_download_prompt(id: u64, name: *const u8, len: usize);
+    fn roam_download_result(result: *mut PromptResult) -> bool;
+    fn roam_download_command(command: *mut Command) -> bool;
+    fn roam_download_sync(bytes: *const u8, len: usize);
+    fn roam_download_progress(bytes: *const u8, len: usize);
+    fn roam_download_view_state() -> i32;
+    fn roam_download_show(manager: bool);
+    fn roam_download_reveal(bytes: *const u8, len: usize);
 }
 
 wrap_download_handler! {
@@ -206,7 +206,7 @@ wrap_download_handler! {
                 id
             });
             // SAFETY: AppKit copies the suggested filename synchronously on the UI thread.
-            unsafe { ply_download_prompt(id, name.as_ptr(), name.len()) };
+            unsafe { roam_download_prompt(id, name.as_ptr(), name.len()) };
             1
         }
         fn on_download_updated(
@@ -275,7 +275,7 @@ pub(super) fn pump() {
             path: std::ptr::null(),
         };
         // SAFETY: AppKit fills the result and keeps its path alive until the next dequeue.
-        if !unsafe { ply_download_result(&mut result) } {
+        if !unsafe { roam_download_result(&mut result) } {
             break;
         }
         let path = if result.path.is_null() {
@@ -304,13 +304,13 @@ pub(super) fn pump() {
         {
             callback.cont(Some(&CefString::from(path.as_str())), 0);
             // SAFETY: present the native popover on the main thread.
-            unsafe { ply_download_show(false) };
+            unsafe { roam_download_show(false) };
         }
     }
     loop {
         let mut command = Command { id: 0, action: 0 };
         // SAFETY: AppKit writes the next command to this initialized structure.
-        if !unsafe { ply_download_command(&mut command) } {
+        if !unsafe { roam_download_command(&mut command) } {
             break;
         }
         let (cancel, reveal) = STATE.with(|state| {
@@ -330,7 +330,7 @@ pub(super) fn pump() {
         }
         if let Some(path) = reveal {
             // SAFETY: AppKit copies this live path during the call.
-            unsafe { ply_download_reveal(path.as_ptr(), path.len()) };
+            unsafe { roam_download_reveal(path.as_ptr(), path.len()) };
         }
     }
     sync();
@@ -338,7 +338,7 @@ pub(super) fn pump() {
 
 fn sync() {
     // SAFETY: AppKit reports visibility and whether a newly shown view needs a snapshot.
-    let view = unsafe { ply_download_view_state() };
+    let view = unsafe { roam_download_view_state() };
     if view & 1 == 0 {
         return;
     }
@@ -350,11 +350,11 @@ fn sync() {
     match data {
         // SAFETY: AppKit parses and copies this JSON synchronously.
         Some(SyncData::Snapshot(bytes)) => unsafe {
-            ply_download_sync(bytes.as_ptr(), bytes.len())
+            roam_download_sync(bytes.as_ptr(), bytes.len())
         },
         // SAFETY: AppKit applies these progress updates synchronously.
         Some(SyncData::Progress(bytes)) => unsafe {
-            ply_download_progress(bytes.as_ptr(), bytes.len())
+            roam_download_progress(bytes.as_ptr(), bytes.len())
         },
         None => {}
     }
@@ -363,7 +363,7 @@ fn sync() {
 impl Engine {
     pub fn downloads(&self, manager: bool) {
         // SAFETY: native UI is owned by AppKit on this thread.
-        unsafe { ply_download_show(manager) };
+        unsafe { roam_download_show(manager) };
         sync();
     }
 
@@ -488,7 +488,7 @@ mod tests {
 
     #[test]
     fn persist_only_normal_finished_downloads() {
-        let dir = std::env::temp_dir().join(format!("ply-download-check-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("roam-download-check-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
         let normal = Some(dir.clone());
         let mut state = State::default();

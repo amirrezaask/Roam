@@ -3,23 +3,23 @@ fn main() {
         .nth(1)
         .is_some_and(|arg| arg == "--version")
     {
-        println!("Ply {}", env!("CARGO_PKG_VERSION"));
+        println!("Roam {}", env!("CARGO_PKG_VERSION"));
         return;
     }
     if !std::env::current_exe()
         .unwrap()
-        .ends_with("Ply.app/Contents/MacOS/Ply")
+        .ends_with("Roam.app/Contents/MacOS/Roam")
     {
-        eprintln!("Run scripts/ply to bundle Ply with Chromium and its sandbox helpers.");
+        eprintln!("Run scripts/roam to bundle Roam with Chromium and its sandbox helpers.");
         return;
     }
-    if std::env::var_os("PLY_M0").is_none() {
+    if std::env::var_os("ROAM_M0").is_none() {
         browser::run();
         return;
     }
     let started = Instant::now();
-    let metrics = std::env::var_os("PLY_METRICS").is_some();
-    let offscreen = std::env::var("PLY_VIEW").as_deref() != Ok("native");
+    let metrics = std::env::var_os("ROAM_METRICS").is_some();
+    let offscreen = std::env::var("ROAM_VIEW").as_deref() != Ok("native");
     let engine = Engine::start(offscreen);
     rune::orderly_exit();
     let runtime = engine.runtime();
@@ -33,7 +33,7 @@ fn main() {
         last_pointer: None,
         selected: 0,
         ready: false,
-        auto: std::env::var_os("PLY_SMOKE").is_some(),
+        auto: std::env::var_os("ROAM_SMOKE").is_some(),
         step: 0,
         input: None,
         verified: false,
@@ -42,7 +42,7 @@ fn main() {
         min_size: Some((600., 360.)),
         poll: Some(poll),
         on_key: Some(key),
-        ..AppSpec::new("Ply", (1080., 680.), || unreachable!(), view)
+        ..AppSpec::new("Roam", (1080., 680.), || unreachable!(), view)
     }
     .with_state(s)
     .on_frame_presented(move |_| {
@@ -103,7 +103,7 @@ fn poll(s: &mut Probe, _: f64, tx: &mut Tx) -> bool {
     tx.wake_after(Duration::from_millis(8));
     s.engine.pump();
     if let Some(sent) = s.input
-        && s.engine.title(0) == "edit Ply 水"
+        && s.engine.title(0) == "edit Roam 水"
     {
         eprintln!("input_ack_us {}", sent.elapsed().as_micros());
         s.input = None;
@@ -145,11 +145,11 @@ fn poll(s: &mut Probe, _: f64, tx: &mut Tx) -> bool {
                 0 => s.engine.click(0, 50, 42),
                 1 => {
                     s.input = Some(Instant::now());
-                    s.engine.commit(0, "Ply 水");
+                    s.engine.commit(0, "Roam 水");
                 }
                 2 => s.engine.scroll(1, -180),
                 3 => {
-                    s.verified = s.engine.title(0) == "edit Ply 水"
+                    s.verified = s.engine.title(0) == "edit Roam 水"
                         && s.engine.title(1).starts_with("scroll ");
                     tx.resize_window_instant((920., 580.));
                     s.mode = Mode::Overview;
@@ -167,7 +167,7 @@ fn poll(s: &mut Probe, _: f64, tx: &mut Tx) -> bool {
                         s.verified,
                         s.images[0].size()
                     );
-                    if let Ok(id) = std::env::var("PLY_EXTENSION_ID") {
+                    if let Ok(id) = std::env::var("ROAM_EXTENSION_ID") {
                         s.engine.probe_extension(&id);
                     } else {
                         tx.quit();

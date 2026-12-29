@@ -237,7 +237,7 @@ impl Shared {
     fn fail(&self, events: &EventSender, message: impl Into<String>) {
         if !self.stopped.load(Ordering::Acquire) && !self.failed.swap(true, Ordering::AcqRel) {
             let _ =
-                events.send(json!({"method": "ply/error", "params": {"message": message.into()}}));
+                events.send(json!({"method": "roam/error", "params": {"message": message.into()}}));
         }
     }
 }
@@ -261,7 +261,7 @@ impl Server {
         let worker_executable = executable.clone();
         let worker_events = events.clone();
         if let Err(error) = thread::Builder::new()
-            .name("ply-codex-server".into())
+            .name("roam-codex-server".into())
             .spawn(move || supervise(&worker_executable, &worker_shared, commands, &worker_events))
         {
             shared.fail(
@@ -294,8 +294,8 @@ impl Server {
         match run.incoming.try_recv() {
             Ok(event) => {
                 match event.get("method").and_then(Value::as_str) {
-                    Some("ply/ready") => run.ready = true,
-                    Some("ply/error") => self.stop(),
+                    Some("roam/ready") => run.ready = true,
+                    Some("roam/error") => self.stop(),
                     _ => {}
                 }
                 Some(event)
@@ -304,7 +304,7 @@ impl Server {
             Err(TryRecvError::Disconnected) => {
                 self.stop();
                 Some(
-                    json!({"method": "ply/error", "params": {"message": "Codex connection closed"}}),
+                    json!({"method": "roam/error", "params": {"message": "Codex connection closed"}}),
                 )
             }
         }
@@ -400,7 +400,7 @@ fn supervise(
     }
     let mut child = match Command::new(path)
         .args(["app-server", "--stdio"])
-        // A parent Codex session must not claim threads created by Ply.
+        // A parent Codex session must not claim threads created by Roam.
         .env_remove("CODEX_INTERNAL_ORIGINATOR_OVERRIDE")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -429,7 +429,7 @@ fn supervise(
     let reader_shared = Arc::clone(shared);
     let reader_events = events.clone();
     let reader = thread::Builder::new()
-        .name("ply-codex-reader".into())
+        .name("roam-codex-reader".into())
         .spawn(move || read_server(input, output, commands, &reader_shared, &reader_events));
     if let Err(error) = reader {
         shared.fail(events, format!("Could not read Codex output: {error}"));
@@ -511,7 +511,7 @@ fn read_server(
         "id": 0,
         "method": "initialize",
         "params": {
-            "clientInfo": {"name": "ply", "title": "Ply", "version": env!("CARGO_PKG_VERSION")},
+            "clientInfo": {"name": "roam", "title": "Roam", "version": env!("CARGO_PKG_VERSION")},
             "capabilities": {"experimentalApi": true}
         }
     });
@@ -565,7 +565,7 @@ fn read_server(
     let writer_shared = Arc::clone(shared);
     let writer_events = events.clone();
     let writer = thread::Builder::new()
-        .name("ply-codex-writer".into())
+        .name("roam-codex-writer".into())
         .spawn(move || {
             while let Ok(message) = commands.recv() {
                 if writer_shared.failed.load(Ordering::Acquire) {
@@ -588,7 +588,7 @@ fn read_server(
         return;
     }
     shared.initialized.store(true, Ordering::Release);
-    if !events.send(json!({"method": "ply/ready", "params": result})) {
+    if !events.send(json!({"method": "roam/ready", "params": result})) {
         return;
     }
     for (event, bytes) in early_events {
@@ -623,7 +623,7 @@ mod tests {
     impl Fixture {
         fn new(body: &str) -> Self {
             let directory = env::temp_dir().join(format!(
-                "ply-codex-test-{}-{}",
+                "roam-codex-test-{}-{}",
                 std::process::id(),
                 NEXT_DIRECTORY.fetch_add(1, Ordering::Relaxed)
             ));
@@ -654,7 +654,7 @@ mod tests {
                 }
                 assert_ne!(
                     event.get("method").and_then(Value::as_str),
-                    Some("ply/error"),
+                    Some("roam/error"),
                     "{event}"
                 );
             }
@@ -740,7 +740,7 @@ done
         let mut server = Server::default();
         server.start(&fixture.executable());
         assert_eq!(
-            wait_for(&mut server, Some("ply/ready"))["params"]["userAgent"],
+            wait_for(&mut server, Some("roam/ready"))["params"]["userAgent"],
             "fake"
         );
         wait_for(&mut server, Some("test/initialized"));
@@ -763,8 +763,8 @@ while IFS= read -r line; do :; done"#,
         );
         let mut server = Server::default();
         server.start(&fixture.executable());
-        let error = wait_for(&mut server, Some("ply/error"));
-        assert_eq!(error["method"], "ply/error");
+        let error = wait_for(&mut server, Some("roam/error"));
+        assert_eq!(error["method"], "roam/error");
         assert!(
             error["params"]["message"]
                 .as_str()
@@ -773,8 +773,8 @@ while IFS= read -r line; do :; done"#,
         );
         server.start("relative/codex");
         assert_eq!(
-            wait_for(&mut server, Some("ply/error"))["method"],
-            "ply/error"
+            wait_for(&mut server, Some("roam/error"))["method"],
+            "roam/error"
         );
     }
 
@@ -783,11 +783,11 @@ while IFS= read -r line; do :; done"#,
         let fixture = Fixture::new(FAKE_SERVER);
         let mut server = Server::default();
         server.start(&fixture.executable());
-        wait_for(&mut server, Some("ply/ready"));
+        wait_for(&mut server, Some("roam/ready"));
         server.send(json!({"id": 1, "method": "test/request"}));
         server.stop();
         server.start(&fixture.executable());
-        wait_for(&mut server, Some("ply/ready"));
+        wait_for(&mut server, Some("roam/ready"));
         wait_for(&mut server, Some("test/initialized"));
         assert!(server.poll().is_none());
         server.send(json!({"id": 1, "method": "test/request"}));

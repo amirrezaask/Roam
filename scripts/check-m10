@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-export PLY_CONFIG_DIR="$work/config" PLY_DATA_DIR="$work/data" PLY_TEST_ZDOTDIR="$work" PLY_CHECK_M10=1
-echo 'HISTFILE=/dev/null; PROMPT="ply> "' >"$work/.zshrc"
+export ROAM_CONFIG_DIR="$work/config" ROAM_DATA_DIR="$work/data" ROAM_TEST_ZDOTDIR="$work" ROAM_CHECK_M10=1
+echo 'HISTFILE=/dev/null; PROMPT="roam> "' >"$work/.zshrc"
 echo "for i in {1..160}; do echo row-\$i; done" >>"$work/.zshrc"
 scripts/check-m2

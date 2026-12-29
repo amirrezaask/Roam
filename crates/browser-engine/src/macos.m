@@ -12,13 +12,13 @@ static BOOL paneZoom, multiplePanes, canDetach;
 static int activePane;
 static void paneItem(NSMenu *menu, int pane, int code, NSString *title, NSString *icon);
 static void appendPaneActions(NSMenu *menu, int pane);
-@interface PlyApplication : NSApplication
+@interface RoamApplication : NSApplication
 @property(nonatomic, getter=isHandlingSendEvent) BOOL handlingSendEvent;
 @end
 
 static NSMutableArray<NSData *> *externalLinks;
 
-size_t ply_next_url(unsigned char *bytes, size_t capacity) {
+size_t roam_next_url(unsigned char *bytes, size_t capacity) {
     NSData *data = externalLinks.firstObject;
     if (!data) return 0;
     [externalLinks removeObjectAtIndex:0];
@@ -28,7 +28,7 @@ size_t ply_next_url(unsigned char *bytes, size_t capacity) {
 }
 
 static BOOL pumping;
-@implementation PlyApplication
+@implementation RoamApplication
 - (void)openWebLink:(NSAppleEventDescriptor *)event reply:(NSAppleEventDescriptor *)reply {
     NSString *url = [event paramDescriptorForKeyword:keyDirectObject].stringValue;
     if (!url.length || url.length > 8192 || externalLinks.count >= 64) return;
@@ -67,9 +67,9 @@ static BOOL pumping;
 }
 @end
 
-void ply_end_pump(void) { pumping = NO; }
-bool ply_begin_pump(void) {
-    if (pumping || [(PlyApplication *)NSApp isHandlingSendEvent] ||
+void roam_end_pump(void) { pumping = NO; }
+bool roam_begin_pump(void) {
+    if (pumping || [(RoamApplication *)NSApp isHandlingSendEvent] ||
         [NSRunLoop.currentRunLoop.currentMode isEqual:NSEventTrackingRunLoopMode])
         return false;
     // Let AppKit dispatch pending input outside Rune's mutable poll. CEF's
@@ -82,9 +82,28 @@ bool ply_begin_pump(void) {
     pumping = YES;
     return true;
 }
-void ply_bootstrap(bool regular) {
-    [PlyApplication sharedApplication];
+// Import only app-owned preferences once. Never resurrect a cleared setting.
+static void migratePreferences(void) {
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    if ([defaults boolForKey:@"RoamPreferencesImported"]) return;
+    NSString *bundle = NSBundle.mainBundle.bundleIdentifier;
+    NSString *old = [bundle isEqualToString:@"org.roam.browser"] ? @"org.ply.browser" : @"local.ply.probe";
+    NSDictionary *agent = [defaults persistentDomainForName:old];
+    for (NSString *key in @[@"AgentExecutable", @"AgentNotifications", @"SteerOnReturn"]) {
+        id value = agent[[@"Ply" stringByAppendingString:key]];
+        NSString *name = [@"Roam" stringByAppendingString:key];
+        if (value && ![defaults objectForKey:name]) [defaults setObject:value forKey:name];
+    }
+    NSDictionary *terminal = [defaults persistentDomainForName:@"io.ply.terminal.preferences"];
+    if (terminal.count && ![defaults persistentDomainForName:@"io.roam.terminal.preferences"].count)
+        [defaults setPersistentDomain:terminal forName:@"io.roam.terminal.preferences"];
+    [defaults setBool:YES forKey:@"RoamPreferencesImported"];
+}
+
+void roam_bootstrap(bool regular) {
+    [RoamApplication sharedApplication];
     if (!regular) return;
+    if (!getenv("ROAM_DATA_DIR") && !getenv("ROAM_CHECK_URL")) migratePreferences();
     installWebBanners();
     externalLinks = [NSMutableArray array];
     [NSAppleEventManager.sharedAppleEventManager setEventHandler:NSApp
@@ -94,16 +113,16 @@ void ply_bootstrap(bool regular) {
 
 static NSView *root(void) {
     for (NSWindow *window in NSApp.windows) {
-        if ([window.title isEqualToString:@"Ply"])
+        if ([window.title isEqualToString:@"Roam"])
             return window.contentView;
     }
     return nil;
 }
 
-void *ply_parent(void) { return (__bridge void *)root(); }
-double ply_scale(void) { return root().window.backingScaleFactor; }
+void *roam_parent(void) { return (__bridge void *)root(); }
+double roam_scale(void) { return root().window.backingScaleFactor; }
 
-void ply_place(void *handle, int x, int y, int w, int h, bool hidden) {
+void roam_place(void *handle, int x, int y, int w, int h, bool hidden) {
     NSView *view = (__bridge NSView *)handle;
     NSView *parent = view.superview;
     view.wantsLayer = YES;
@@ -114,7 +133,7 @@ void ply_place(void *handle, int x, int y, int w, int h, bool hidden) {
         view.frame = frame;
     view.hidden = hidden;
 }
-void ply_insert(const unsigned char *bytes, size_t length) {
+void roam_insert(const unsigned char *bytes, size_t length) {
     NSString *text = [[NSString alloc] initWithBytes:bytes
                                               length:length
                                             encoding:NSUTF8StringEncoding];
@@ -122,30 +141,30 @@ void ply_insert(const unsigned char *bytes, size_t length) {
     if ([target respondsToSelector:@selector(insertText:replacementRange:)])
         [target insertText:text replacementRange:NSMakeRange(NSNotFound, 0)];
 }
-void ply_detach(void *handle) {
+void roam_detach(void *handle) {
     @autoreleasepool {
         NSView *view = (__bridge NSView *)handle;
         [view removeFromSuperview];
     }
 }
 
-long ply_number(void) { return root().window.windowNumber; }
+long roam_number(void) { return root().window.windowNumber; }
 // Chromium receives native scroll, trackpad, IME and accessibility events directly.
 // Intercept shell shortcuts only in our own window, including when a page has focus.
 typedef struct {
     int code;
     float x, y;
-} PlyEvent;
+} RoamEvent;
 static NSMutableArray<NSValue *> *commands;
 static void emit(int code, float x, float y) {
-    PlyEvent e = {code, x, y};
-    [commands addObject:[NSValue valueWithBytes:&e objCType:@encode(PlyEvent)]];
+    RoamEvent e = {code, x, y};
+    [commands addObject:[NSValue valueWithBytes:&e objCType:@encode(RoamEvent)]];
 }
-int ply_command(PlyEvent *output) {
+int roam_command(RoamEvent *output) {
     NSValue *first = commands.firstObject;
     if (!first)
         return 0;
-    [first getValue:output size:sizeof(PlyEvent)];
+    [first getValue:output size:sizeof(RoamEvent)];
     [commands removeObjectAtIndex:0];
     return 1;
 }
@@ -155,12 +174,12 @@ static BOOL darkUI = YES;
 
 // Only invalidate the control that changed. Tracking never becomes first responder
 // or intercepts clicks intended for Chromium or the pane drag handler.
-@interface PlyHover : NSObject
+@interface RoamHover : NSObject
 @property(weak) NSView *view;
 @property NSTrackingArea *area;
 @property BOOL inside;
 @end
-@implementation PlyHover
+@implementation RoamHover
 - (instancetype)initWithView:(NSView *)view rect:(NSRect)rect {
     if (!(self = [super init]))
         return nil;
@@ -194,11 +213,11 @@ static CFTimeInterval duration;
 
 // The wrapper can change windows without removing CEF's own view from its parent.
 // Removing the CEF view itself would initiate browser shutdown.
-@interface PlyTile : NSView <NSWindowDelegate>
+@interface RoamTile : NSView <NSWindowDelegate>
 @property NSUInteger hideEpoch;
 @property NSString *domain;
 @property NSImage *icon;
-@property NSArray<PlyPaneButton *> *blankActions;
+@property NSArray<RoamPaneButton *> *blankActions;
 @property BOOL selected, blank, grid, header;
 @property BOOL dragging, leaving, placed, concealed;
 @property NSWindow *floating;
@@ -207,14 +226,14 @@ static CFTimeInterval duration;
 @property int pane;
 @property int hint;
 @property CALayer *target;
-@property NSArray<PlyHover *> *controls;
+@property NSArray<RoamHover *> *controls;
 @end
-static void syncDock(PlyTile *tile);
+static void syncDock(RoamTile *tile);
 static NSColor *accent;
 static NSString *addressHint;
 static CGFloat textSize = 13;
 static NSColor *tileColor(void) { return [NSColor colorWithWhite:darkUI ? 0.145 : 0.95 alpha:1]; }
-static NSColor *tileBorder(PlyTile *tile) {
+static NSColor *tileBorder(RoamTile *tile) {
     if (tile.hint) return NSColor.systemOrangeColor;
     if (tile.selected) return accent ?: NSColor.controlAccentColor;
     return [NSColor colorWithWhite:darkUI ? 1 : 0 alpha:darkUI ? 0.17 : 0.14];
@@ -225,13 +244,13 @@ static NSImage *symbol(NSString *name) {
         configurationWithPaletteColors:@[ [NSColor colorWithWhite:darkUI ? 0.87 : 0.22 alpha:1] ]];
     return [image imageWithSymbolConfiguration:config];
 }
-@implementation PlyTile
+@implementation RoamTile
 - (void)updateTrackingAreas {
     [super updateTrackingAreas];
     BOOL show = self.header && !self.grid && !self.floating;
     if (show && self.controls.count && NSMaxX(self.controls.firstObject.area.rect) == self.bounds.size.width)
         return;
-    for (PlyHover *hover in self.controls)
+    for (RoamHover *hover in self.controls)
         [self removeTrackingArea:hover.area];
     self.controls = nil;
     if (!show)
@@ -240,7 +259,7 @@ static NSImage *symbol(NSString *name) {
     for (int i = 0; i < 3; i++) {
         // Match the right-edge distances in Workspace's header hit test.
         NSRect rect = NSMakeRect(self.bounds.size.width - 30 - 28 * i, 0, i ? 28 : 30, 31);
-        [areas addObject:[[PlyHover alloc] initWithView:self rect:rect]];
+        [areas addObject:[[RoamHover alloc] initWithView:self rect:rect]];
     }
     self.controls = areas;
     [self setNeedsDisplayInRect:NSMakeRect(self.bounds.size.width - 86, 0, 86, 31)];
@@ -281,7 +300,7 @@ static NSImage *symbol(NSString *name) {
     CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
     NSColor *primary = [NSColor colorWithWhite:darkUI ? 0.94 : 0.1 alpha:1];
     if (self.header && h > 28) {
-        BOOL agent=[self.subviews.firstObject isKindOfClass:NSClassFromString(@"PlyAgent")];
+        BOOL agent=[self.subviews.firstObject isKindOfClass:NSClassFromString(@"RoamAgent")];
         NSImage *icon = self.icon ?: symbol(agent ? @"sparkles" : @"globe");
         [icon drawInRect:NSMakeRect(11, 8, 15, 15)
                   fromRect:NSZeroRect
@@ -293,7 +312,7 @@ static NSImage *symbol(NSString *name) {
         style.lineBreakMode = NSLineBreakByTruncatingTail;
         [self.domain drawInRect:NSMakeRect(34, 8, MAX(1, w - (agent ? 155 : 133)), 17)
                  withAttributes:@{
-                     NSFontAttributeName : plyFont(textSize - 1, NSFontWeightMedium),
+                     NSFontAttributeName : roamFont(textSize - 1, NSFontWeightMedium),
                      NSForegroundColorAttributeName : primary,
                      NSParagraphStyleAttributeName : style
                  }];
@@ -327,10 +346,10 @@ static NSImage *symbol(NSString *name) {
     }
     if (!self.blankActions) {
         NSMutableArray *buttons = [NSMutableArray array];
-        const char *test = getenv("PLY_TEST_PANES");
+        const char *test = getenv("ROAM_TEST_PANES");
         for (NSNumber *tag in @[@1, @138, @72, @71]) {
             if (tag.intValue == 71 && (!test || strcmp(test, "1"))) continue;
-            PlyPaneButton *button = [PlyPaneButton buttonWithTitle:@"" target:self action:@selector(openBlankPane:)];
+            RoamPaneButton *button = [RoamPaneButton buttonWithTitle:@"" target:self action:@selector(openBlankPane:)];
             button.tag = tag.intValue;
             button.bezelStyle = NSBezelStyleRounded;
             [self addSubview:button];
@@ -348,7 +367,7 @@ static NSImage *symbol(NSString *name) {
     BOOL vertical = wheel || height >= count * 38;
     CGFloat slot = vertical ? width : width / count;
     for (NSInteger i = 0; i < count; i++) {
-        PlyPaneButton *button = self.blankActions[i];
+        RoamPaneButton *button = self.blankActions[i];
         button.hidden = NO;
         button.title = button.accessibilityLabel = self.floating ? @"Return to Workspace" : titles[i];
         button.toolTip = !i && !self.floating ? (addressHint ?: button.title) : button.title;
@@ -374,9 +393,9 @@ static NSImage *symbol(NSString *name) {
 }
 @end
 
-@interface PlyCanvas : NSView
+@interface RoamCanvas : NSView
 @end
-@implementation PlyCanvas
+@implementation RoamCanvas
 - (NSView *)hitTest:(NSPoint)point {
     // Let Rune own start-page controls in the space without a native child.
     NSView *hit = [super hitTest:point];
@@ -389,14 +408,14 @@ static NSImage *symbol(NSString *name) {
 static NSView *canvas;
 static CGFloat canvasShift;
 
-bool ply_reduce_motion(void) {
+bool roam_reduce_motion(void) {
     return NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
 }
 
 // Animate only the presentation. AppKit and Chromium receive the final bounds once.
 // An interrupted move starts at the currently displayed rectangle.
 static void animate(CALayer *layer, NSString *key, id from, id to, double seconds) {
-    NSString *name = [@"ply." stringByAppendingString:key];
+    NSString *name = [@"roam." stringByAppendingString:key];
     if (!from || !seconds || [from isEqual:to]) {
         [layer removeAnimationForKey:name];
         return;
@@ -412,7 +431,7 @@ static void animate(CALayer *layer, NSString *key, id from, id to, double second
 static void moveFrom(CALayer *layer, CGRect old, double seconds) {
     CGRect end = layer.frame;
     if (CGRectIsEmpty(old) || CGRectIsEmpty(end) || !seconds) {
-        [layer removeAnimationForKey:@"ply.transform"];
+        [layer removeAnimationForKey:@"roam.transform"];
         return;
     }
     CGPoint anchor = layer.anchorPoint;
@@ -439,32 +458,32 @@ static void lift(CALayer *layer, CGFloat x, CGFloat y) {
     a.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
     a.fillMode = kCAFillModeForwards;
     a.removedOnCompletion = NO;
-    [layer addAnimation:a forKey:@"ply.lift"];
+    [layer addAnimation:a forKey:@"roam.lift"];
 }
 
-float ply_presentation_width(void *handle) {
+float roam_presentation_width(void *handle) {
     CALayer *layer = ((__bridge NSView *)handle).superview.layer;
     return (layer.presentationLayer ?: layer).frame.size.width;
 }
 
-static void fade(PlyTile *tile, CGFloat alpha, double seconds) {
+static void fade(RoamTile *tile, CGFloat alpha, double seconds) {
     CGFloat old =
         tile.layer.presentationLayer ? tile.layer.presentationLayer.opacity : tile.alphaValue;
     tile.alphaValue = alpha;
     animate(tile.layer, @"opacity", @(old), @(alpha), seconds);
 }
 
-void ply_depart(void *handle) {
-    PlyTile *tile = (PlyTile *)((__bridge NSView *)handle).superview;
+void roam_depart(void *handle) {
+    RoamTile *tile = (RoamTile *)((__bridge NSView *)handle).superview;
     tile.leaving = YES;
     tile.layer.zPosition = 30;
     fade(tile, 0, duration * 0.56);
     animate(tile.layer, @"transform.scale", @1, @0.93, duration * 0.56);
 }
 
-@interface PlyRailGrip : NSView
+@interface RoamRailGrip : NSView
 @end
-@implementation PlyRailGrip
+@implementation RoamRailGrip
 - (void)resetCursorRects {
     [self addCursorRect:self.bounds cursor:NSCursor.resizeLeftRightCursor];
 }
@@ -473,7 +492,7 @@ void ply_depart(void *handle) {
 
 static CGFloat railWidth, chromeHeight = 52;
 static BOOL railRight, railHover, nearEdge;
-void ply_canvas(float width, float top, bool right, bool hover, float seconds) {
+void roam_canvas(float width, float top, bool right, bool hover, float seconds) {
     railWidth = width;
     chromeHeight = top;
     railRight = right;
@@ -486,9 +505,9 @@ void ply_canvas(float width, float top, bool right, bool hover, float seconds) {
     frame.size.height -= top;
     if (parent.isFlipped)
         frame.origin.y = top;
-    static PlyRailGrip *grip;
+    static RoamRailGrip *grip;
     if (!grip && width > 0) {
-        grip = [PlyRailGrip new];
+        grip = [RoamRailGrip new];
         grip.toolTip = @"Drag to resize sidebar. Double-click to reset.";
         [parent addSubview:grip];
     }
@@ -497,16 +516,16 @@ void ply_canvas(float width, float top, bool right, bool hover, float seconds) {
     if (!NSEqualRects(frame, canvas.frame))
         canvas.frame = frame;
 }
-void *ply_tile(int pane) {
+void *roam_tile(int pane) {
     if (!canvas) {
-        canvas = [[PlyCanvas alloc] initWithFrame:root().bounds];
+        canvas = [[RoamCanvas alloc] initWithFrame:root().bounds];
         canvas.wantsLayer = YES;
         canvas.layer.masksToBounds = YES;
         canvas.layer.zPosition = 10;
         [root() addSubview:canvas];
-        ply_canvas(railWidth, chromeHeight, railRight, railHover, duration);
+        roam_canvas(railWidth, chromeHeight, railRight, railHover, duration);
     }
-    PlyTile *tile = [[PlyTile alloc] initWithFrame:NSMakeRect(0, 0, 1, 1)];
+    RoamTile *tile = [[RoamTile alloc] initWithFrame:NSMakeRect(0, 0, 1, 1)];
     tile.pane = pane;
     // The docked layout sets the child frame with its final header insets.
     // AppKit autoresizing here would send Chromium a second, transient viewport.
@@ -527,9 +546,9 @@ void *ply_tile(int pane) {
     [canvas addSubview:tile];
     return (__bridge void *)tile;
 }
-void ply_label(void *handle, const unsigned char *bytes, size_t n, const unsigned char *png,
+void roam_label(void *handle, const unsigned char *bytes, size_t n, const unsigned char *png,
                size_t len) {
-    PlyTile *tile = (PlyTile *)((__bridge NSView *)handle).superview;
+    RoamTile *tile = (RoamTile *)((__bridge NSView *)handle).superview;
     tile.domain = [[NSString alloc] initWithBytes:bytes length:n encoding:NSUTF8StringEncoding];
     // A site may replace its favicon without changing the title or pane ID.
     if (len || tile.icon) lastToolbar = nil;
@@ -537,8 +556,8 @@ void ply_label(void *handle, const unsigned char *bytes, size_t n, const unsigne
     if (tile.icon) tile.icon.size = NSMakeSize(16, 16);
     tile.needsDisplay = YES;
 }
-void ply_float(void *handle, bool floating) {
-    PlyTile *tile = (PlyTile *)((__bridge NSView *)handle).superview;
+void roam_float(void *handle, bool floating) {
+    RoamTile *tile = (RoamTile *)((__bridge NSView *)handle).superview;
     if (floating && !tile.floating) {
         NSWindow *win = [[NSWindow alloc]
             initWithContentRect:NSMakeRect(0, 0, 820, 620)
@@ -547,7 +566,7 @@ void ply_float(void *handle, bool floating) {
                         backing:NSBackingStoreBuffered
                           defer:NO];
         win.releasedWhenClosed = NO;
-        win.title = tile.domain ?: @"Ply pane";
+        win.title = tile.domain ?: @"Roam pane";
         win.delegate = tile;
         win.initialFirstResponder = tile;
         tile.floating = win;
@@ -597,12 +616,12 @@ void ply_float(void *handle, bool floating) {
 }
 #include "terminal.m"
 static NSMenu *headerMenu(int, BOOL, BOOL, BOOL);
-static BOOL plyCheckButtonClick(NSButton *button, CGFloat y);
+static BOOL roamCheckButtonClick(NSButton *button, CGFloat y);
 #include "agent.m"
-void ply_remove(void *handle) {
-    ply_terminal_dispose(handle);
+void roam_remove(void *handle) {
+    roam_terminal_dispose(handle);
     @autoreleasepool {
-        ply_float(handle, false);
+        roam_float(handle, false);
         NSView *child = (__bridge NSView *)handle;
         NSView *tile = child.superview;
         [child removeFromSuperview];
@@ -615,7 +634,7 @@ void ply_remove(void *handle) {
 static BOOL editingAddress;
 static BOOL addressCoversPage;
 static int findPane = -1;
-static void syncDock(PlyTile *tile) {
+static void syncDock(RoamTile *tile) {
     NSWindow *tools = tile.dockedWindow;
     if (!tools)
         return;
@@ -642,7 +661,7 @@ static void syncDock(PlyTile *tile) {
     if (!tools.visible)
         [tools orderFront:nil];
 }
-void *ply_dock(void *handle, int pane, bool web) {
+void *roam_dock(void *handle, int pane, bool web) {
     NSView *child = (__bridge NSView *)handle;
     NSWindow *window = child.window;
     [window orderOut:nil];
@@ -650,29 +669,29 @@ void *ply_dock(void *handle, int pane, bool web) {
     window.hasShadow = NO;
     window.movable = NO;
     window.minSize = NSMakeSize(1, 1);
-    PlyTile *tile = (__bridge PlyTile *)ply_tile(pane);
+    RoamTile *tile = (__bridge RoamTile *)roam_tile(pane);
     tile.dockedWindow = window;
     tile.webWindow = web;
     NSView *body = [NSView new];
     [tile addSubview:body];
     return (__bridge void *)body;
 }
-bool ply_dock_visible(void *handle) {
+bool roam_dock_visible(void *handle) {
     NSView *body = (__bridge NSView *)handle;
-    PlyTile *tile = (PlyTile *)body.superview;
+    RoamTile *tile = (RoamTile *)body.superview;
     return tile.dockedWindow.visible;
 }
-void ply_undock(void *handle) {
+void roam_undock(void *handle) {
     NSView *body = (__bridge NSView *)handle;
-    PlyTile *tile = (PlyTile *)body.superview;
+    RoamTile *tile = (RoamTile *)body.superview;
     [tile.dockedWindow.parentWindow removeChildWindow:tile.dockedWindow];
     [tile.dockedWindow orderOut:nil];
     tile.dockedWindow = nil;
-    ply_remove(handle);
+    roam_remove(handle);
 }
-void ply_layout(void *handle, const float *r, int flags, int radius, int hint) {
+void roam_layout(void *handle, const float *r, int flags, int radius, int hint) {
     NSView *child = (__bridge NSView *)handle;
-    PlyTile *tile = (PlyTile *)child.superview;
+    RoamTile *tile = (RoamTile *)child.superview;
     if (tile.floating) {
         syncDock(tile);
         return;
@@ -693,21 +712,21 @@ void ply_layout(void *handle, const float *r, int flags, int radius, int hint) {
             }
         }
         if (!tile.concealed) {
-            if ([child isKindOfClass:PlyTerminal.class]) ghostty_surface_set_occlusion(((PlyTerminal *)child).surface,false);
+            if ([child isKindOfClass:RoamTerminal.class]) ghostty_surface_set_occlusion(((RoamTerminal *)child).surface,false);
             tile.concealed = YES;
             syncDock(tile);
             tile.dragging = NO;
-            [tile.layer removeAnimationForKey:@"ply.lift"];
+            [tile.layer removeAnimationForKey:@"roam.lift"];
             tile.layer.zPosition = 1;
             fade(tile, 0, duration * 0.52);
             // Ignore stale completions if the user switches away, back and away again.
             NSUInteger epoch = ++tile.hideEpoch;
-            __weak PlyTile *weakTile = tile;
+            __weak RoamTile *weakTile = tile;
             if (duration && tile.placed) {
                 dispatch_after(
                     dispatch_time(DISPATCH_TIME_NOW, (int64_t)(duration * 0.55 * NSEC_PER_SEC)),
                     dispatch_get_main_queue(), ^{
-                      PlyTile *view = weakTile;
+                      RoamTile *view = weakTile;
                       if (view.concealed && view.hideEpoch == epoch)
                           view.hidden = YES;
                     });
@@ -717,7 +736,7 @@ void ply_layout(void *handle, const float *r, int flags, int radius, int hint) {
         return;
     }
     BOOL arriving = tile.concealed || !tile.placed;
-    if (arriving && [child isKindOfClass:PlyTerminal.class]) ghostty_surface_set_occlusion(((PlyTerminal *)child).surface,true);
+    if (arriving && [child isKindOfClass:RoamTerminal.class]) ghostty_surface_set_occlusion(((RoamTerminal *)child).surface,true);
     tile.placed = YES;
     tile.concealed = NO;
     BOOL wasHidden = tile.hidden;
@@ -743,14 +762,14 @@ void ply_layout(void *handle, const float *r, int flags, int radius, int hint) {
     if (changed)
         tile.frame = frame;
     if (released)
-        [layer removeAnimationForKey:@"ply.lift"];
+        [layer removeAnimationForKey:@"roam.lift"];
     if (dragging && !tile.dragging && duration) {
         CGFloat gripY = layer.superlayer.geometryFlipped ? r[5] : h - r[5];
         lift(layer, r[4], gripY);
     }
     if (direct) {
         if (changed || !tile.dragging)
-            [layer removeAnimationForKey:@"ply.transform"];
+            [layer removeAnimationForKey:@"roam.transform"];
     } else if (arriving) {
         // Tab switches keep text at native scale. Reserve zoom for split layout changes.
         if (header) {
@@ -758,7 +777,7 @@ void ply_layout(void *handle, const float *r, int flags, int radius, int hint) {
             moveFrom(layer, CGRectInset(dest, dest.size.width * 0.035, dest.size.height * 0.035),
                      duration);
         } else {
-            [layer removeAnimationForKey:@"ply.transform"];
+            [layer removeAnimationForKey:@"roam.transform"];
         }
     } else if (changed || canvasShift || released) {
         moveFrom(layer, old, duration);
@@ -830,31 +849,31 @@ void ply_layout(void *handle, const float *r, int flags, int radius, int hint) {
         if (child.hidden && !blank && !arriving)
             animate(child.layer, @"opacity", @0, @1, duration * 0.75);
         child.hidden = blank;
-        if (selected && arriving && ([child isKindOfClass:PlyAgent.class] || [child isKindOfClass:PlyMetalTest.class] || [child isKindOfClass:PlyTerminal.class]))
-            ply_surface_focus(handle);
+        if (selected && arriving && ([child isKindOfClass:RoamAgent.class] || [child isKindOfClass:RoamMetalTest.class] || [child isKindOfClass:RoamTerminal.class]))
+            roam_surface_focus(handle);
         CGFloat inset = header ? 2 : 0;
         NSRect body = NSMakeRect(inset, header ? 31 : 0, MAX(1, w - 2 * inset),
                                  MAX(1, h - (header ? 33 : 0)));
-        if ([child isKindOfClass:PlyAgent.class] && trackingChanged) child.needsLayout=YES;
+        if ([child isKindOfClass:RoamAgent.class] && trackingChanged) child.needsLayout=YES;
         if (!NSEqualRects(body, child.frame))
             child.frame = body;
     }
     syncDock(tile);
 }
-void ply_focus_shell(void) {
+void roam_focus_shell(void) {
     NSView *shell = root();
     [shell.window makeFirstResponder:shell];
 }
 // A sibling above the native CEF tiles keeps the editor visible over live pages.
 #include "find.m"
 static NSButton *location;
-void ply_address_hide(void);
+void roam_address_hide(void);
 
 // Hover is transient. Only the keyboard selection changes the address preview.
-@interface PlyAddressRow : NSButton
+@interface RoamAddressRow : NSButton
 @property BOOL hovered, chosen;
 @end
-@implementation PlyAddressRow
+@implementation RoamAddressRow
 - (BOOL)acceptsFirstMouse:(NSEvent *)event { return YES; }
 - (instancetype)initWithFrame:(NSRect)frame {
     if (!(self = [super initWithFrame:frame])) return nil;
@@ -881,7 +900,7 @@ void ply_address_hide(void);
 - (void)mouseExited:(NSEvent *)event { self.hovered = NO; [self updateTint]; }
 @end
 
-@interface PlyAddress : NSView <NSTextFieldDelegate>
+@interface RoamAddress : NSView <NSTextFieldDelegate>
 @property(nonatomic, strong) NSView *panel;
 @property(nonatomic, strong) NSTextField *field;
 @property(nonatomic, strong) NSTextField *error;
@@ -896,10 +915,10 @@ void ply_address_hide(void);
 - (void)highlight;
 
 @end
-static __weak PlyAddress *address;
+static __weak RoamAddress *address;
 static void showDirect(NSString *value);
 
-@implementation PlyAddress
+@implementation RoamAddress
 - (BOOL)isFlipped {
     return YES;
 }
@@ -919,7 +938,7 @@ static void showDirect(NSString *value);
         self.panel.hidden = !extra && self.error.hidden;
         if (addressCoversPage != !self.panel.hidden) {
             addressCoversPage = !self.panel.hidden;
-            for (PlyTile *tile in canvas.subviews)
+            for (RoamTile *tile in canvas.subviews)
                 if (tile.webWindow) syncDock(tile);
         }
         self.panel.frame = NSMakeRect(x, 51, w, h);
@@ -1017,7 +1036,7 @@ static void showDirect(NSString *value);
     return NO;
 }
 - (void)highlight {
-    for (PlyAddressRow *button in self.results.subviews) {
+    for (RoamAddressRow *button in self.results.subviews) {
         button.chosen = button.tag == self.chosen;
         [button updateTint];
     }
@@ -1046,11 +1065,11 @@ static NSImageView *addressSymbol(NSString *name) {
     return v;
 }
 
-void ply_address_show(const uint8_t *bytes, size_t n, bool anchored) {
+void roam_address_show(const uint8_t *bytes, size_t n, bool anchored) {
     dismissFind();
-    ply_address_hide();
+    roam_address_hide();
     NSView *parent = root();
-    PlyAddress *overlay = [[PlyAddress alloc] initWithFrame:parent.bounds];
+    RoamAddress *overlay = [[RoamAddress alloc] initWithFrame:parent.bounds];
     overlay.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     overlay.appearance =
         [NSAppearance appearanceNamed:darkUI ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
@@ -1089,7 +1108,7 @@ void ply_address_show(const uint8_t *bytes, size_t n, bool anchored) {
     field.drawsBackground = NO;
     field.focusRingType = NSFocusRingTypeNone;
     field.usesSingleLineMode = YES;
-    field.font = plyFont(anchored ? 13 : 18, NSFontWeightRegular);
+    field.font = roamFont(anchored ? 13 : 18, NSFontWeightRegular);
     field.placeholderString = anchored ? @"Search or enter website name" : @"Search Google or enter an address";
     field.accessibilityLabel = @"Address or search";
     field.stringValue = [[NSString alloc] initWithBytes:bytes
@@ -1118,7 +1137,7 @@ void ply_address_show(const uint8_t *bytes, size_t n, bool anchored) {
     address = overlay;
     addressCoversPage = !anchored;
     editingAddress = YES;
-    for (PlyTile *tile in canvas.subviews)
+    for (RoamTile *tile in canvas.subviews)
         syncDock(tile);
     [parent addSubview:overlay];
     overlay.needsLayout = YES;
@@ -1132,7 +1151,7 @@ void ply_address_show(const uint8_t *bytes, size_t n, bool anchored) {
     animate(overlay.layer, @"opacity", @0, @1, duration * 0.55);
 }
 static void showRows(NSArray<NSString *> *labels) {
-    PlyAddress *a = address;
+    RoamAddress *a = address;
     if (!a)
         return;
     a.destinations = nil;
@@ -1142,7 +1161,7 @@ static void showRows(NSArray<NSString *> *labels) {
     for (NSString *title in labels) {
         if (32 * (count + 1) > a.bounds.size.height - 104)
             break;
-        PlyAddressRow *btn = [[PlyAddressRow alloc] initWithFrame:NSZeroRect];
+        RoamAddressRow *btn = [[RoamAddressRow alloc] initWithFrame:NSZeroRect];
         btn.title = [@"   " stringByAppendingString:title];
         btn.target = a;
         btn.action = @selector(choose:);
@@ -1167,15 +1186,15 @@ static void showDirect(NSString *value) {
     showRows(query.length ? @[[query stringByReplacingOccurrencesOfString:@"\n" withString:@" "]] : @[]);
     styleSuggestion(address.results.subviews.firstObject);
 }
-void ply_results(const uint8_t *bytes, size_t n) {
+void roam_results(const uint8_t *bytes, size_t n) {
     NSString *list = [[NSString alloc] initWithBytes:bytes length:n encoding:NSUTF8StringEncoding];
     NSText *editor = address.field.currentEditor;
     if (n && editor.selectedRange.length == 1 && address.field.stringValue.length == 1)
         editor.selectedRange = NSMakeRange(1, 0);
     showRows(n ? [list componentsSeparatedByString:@"\n"] : @[]);
 }
-void ply_suggestions(const uint8_t *bytes, size_t n) {
-    PlyAddress *a = address;
+void roam_suggestions(const uint8_t *bytes, size_t n) {
+    RoamAddress *a = address;
     if (!a || a.destinations || !a.error.hidden) return;
     NSDictionary *model = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:bytes length:n]
                                                           options:0 error:nil];
@@ -1203,10 +1222,10 @@ void ply_suggestions(const uint8_t *bytes, size_t n) {
                      stringByAppendingString:@"…"];
         NSMutableAttributedString *label = [[NSMutableAttributedString alloc]
             initWithString:[NSString stringWithFormat:@"   %@   ", title]
-                attributes:@{NSFontAttributeName:plyFont(13, NSFontWeightMedium),
+                attributes:@{NSFontAttributeName:roamFont(13, NSFontWeightMedium),
                              NSForegroundColorAttributeName:NSColor.labelColor}];
         [label appendAttributedString:[[NSAttributedString alloc] initWithString:row[1]
-            attributes:@{NSFontAttributeName:plyFont(12, NSFontWeightRegular),
+            attributes:@{NSFontAttributeName:roamFont(12, NSFontWeightRegular),
                          NSForegroundColorAttributeName:NSColor.secondaryLabelColor}]];
         button.attributedTitle = label;
         button.toolTip = row[1];
@@ -1220,13 +1239,13 @@ void ply_suggestions(const uint8_t *bytes, size_t n) {
         [a highlight];
     }
 }
-void ply_prompt(const uint8_t *bytes, size_t n) {
+void roam_prompt(const uint8_t *bytes, size_t n) {
     address.field.placeholderString = [[NSString alloc] initWithBytes:bytes
                                                                length:n
                                                              encoding:NSUTF8StringEncoding];
     address.field.accessibilityLabel = address.field.placeholderString;
 }
-void ply_menu(const uint8_t *bytes, size_t n) {
+void roam_menu(const uint8_t *bytes, size_t n) {
     NSString *list = [[NSString alloc] initWithBytes:bytes length:n encoding:NSUTF8StringEncoding];
     NSMenu *menu = [NSMenu new];
     menu.autoenablesItems = NO;
@@ -1243,7 +1262,7 @@ void ply_menu(const uint8_t *bytes, size_t n) {
     // Start tracking outside Rune's poll and the main dispatch queue.
     [NSApp performSelector:@selector(showSidebarMenu:) withObject:menu afterDelay:0];
 }
-void ply_address_hide(void) {
+void roam_address_hide(void) {
     if (!address)
         return;
     location.alphaValue = 1;
@@ -1251,21 +1270,21 @@ void ply_address_hide(void) {
     [address removeFromSuperview];
     address = nil;
     editingAddress = NO;
-    for (PlyTile *tile in canvas.subviews)
+    for (RoamTile *tile in canvas.subviews)
         syncDock(tile);
 }
-void ply_address_error(const uint8_t *bytes, size_t n) {
+void roam_address_error(const uint8_t *bytes, size_t n) {
     address.error.stringValue = [[NSString alloc] initWithBytes:bytes
                                                          length:n
                                                        encoding:NSUTF8StringEncoding];
     address.error.hidden = NO;
     address.needsLayout = YES;
 }
-const char *ply_address_text(void) { return address.field.stringValue.UTF8String; }
+const char *roam_address_text(void) { return address.field.stringValue.UTF8String; }
 
 static int linkModifier;
 static double linkTime;
-int ply_link_modifier(void) {
+int roam_link_modifier(void) {
     return NSProcessInfo.processInfo.systemUptime - linkTime < 0.6 ? linkModifier : 0;
 }
 #include "settings.m"
@@ -1277,12 +1296,12 @@ int ply_link_modifier(void) {
 // Leave marked text to the input method before interpreting any shortcut.
 static BOOL agentEditorShortcut(NSEvent *event) {
     if (event.type != NSEventTypeKeyDown ||
-        ![event.window.firstResponder isKindOfClass:PlyComposerTextView.class]) return NO;
-    PlyComposerTextView *editor = (PlyComposerTextView *)event.window.firstResponder;
+        ![event.window.firstResponder isKindOfClass:RoamComposerTextView.class]) return NO;
+    RoamComposerTextView *editor = (RoamComposerTextView *)event.window.firstResponder;
     if (editor.hasMarkedText) return NO;
-    PlyAgent *agent = nil;
+    RoamAgent *agent = nil;
     for (NSView *view = editor.superview; view; view = view.superview)
-        if ([view isKindOfClass:PlyAgent.class]) { agent = (PlyAgent *)view; break; }
+        if ([view isKindOfClass:RoamAgent.class]) { agent = (RoamAgent *)view; break; }
     if (!agent) return NO;
     NSEventModifierFlags mods = event.modifierFlags & (NSEventModifierFlagCommand |
         NSEventModifierFlagShift | NSEventModifierFlagControl | NSEventModifierFlagOption);
@@ -1309,11 +1328,11 @@ static BOOL agentEditorShortcut(NSEvent *event) {
 
 // Run only in the isolated Agent integration fixture. Exercise the same routing
 // used by the local event monitor without sending a message to the harness.
-bool ply_check_agent_keys(int pane) {
-    if (!getenv("PLY_CHECK_M11") || !getenv("PLY_CHECK_URL") || !getenv("PLY_FIXTURE_DIR")) return false;
-    PlyAgent *agent = [agentViews objectForKey:@(pane)];
+bool roam_check_agent_keys(int pane) {
+    if (!getenv("ROAM_CHECK_M11") || !getenv("ROAM_CHECK_URL") || !getenv("ROAM_FIXTURE_DIR")) return false;
+    RoamAgent *agent = [agentViews objectForKey:@(pane)];
     if (!agent || agent.window != root().window) return false;
-    PlyAgentComposer *composer = agent.composer;
+    RoamAgentComposer *composer = agent.composer;
     NSTextView *editor = composer.editor;
     NSResponder *previous = agent.window.firstResponder;
     NSString *draft = [editor.string copy];
@@ -1344,7 +1363,7 @@ bool ply_check_agent_keys(int pane) {
         ok = !agentEditorShortcut(key(36, @"\r", shift)) && !agentEditorShortcut(key(36, @"\r", cmd)) &&
             agentEditorShortcut(key(36, @"\r", cmd | shift)) && commands.count == count + 1;
         if (commands.count == count + 1) {
-            PlyEvent event;
+            RoamEvent event;
             [commands.lastObject getValue:&event size:sizeof(event)];
             [commands removeLastObject];
             ok = ok && event.code == 132 && event.x == pane && event.y == 16;
@@ -1362,7 +1381,7 @@ bool ply_check_agent_keys(int pane) {
     return ok;
 }
 
-void ply_monitor(bool persistent) {
+void roam_monitor(bool persistent) {
     if (commands) return;
     NSMenu *menu = NSApp.mainMenu.itemArray.firstObject.submenu;
     if (menu) {
@@ -1395,11 +1414,11 @@ void ply_monitor(bool persistent) {
     NSEventMask mask = NSEventMaskFlagsChanged | NSEventMaskMouseMoved | NSEventMaskScrollWheel |
                        NSEventMaskRightMouseDown | NSEventMaskKeyDown | NSEventMaskLeftMouseDown |
                        NSEventMaskLeftMouseDragged | NSEventMaskLeftMouseUp;
-    __block __weak PlyTabClose *pressedClose;
+    __block __weak RoamTabClose *pressedClose;
     NSEvent * (^handler)(NSEvent *) = ^NSEvent *(NSEvent *event) {
       NSView *view = shell;
-      if (event.type == NSEventTypeKeyDown && [event.window.firstResponder isKindOfClass:PlyTerminal.class]) {
-          PlyTerminal *t = (PlyTerminal *)event.window.firstResponder;
+      if (event.type == NSEventTypeKeyDown && [event.window.firstResponder isKindOfClass:RoamTerminal.class]) {
+          RoamTerminal *t = (RoamTerminal *)event.window.firstResponder;
           if (t.hasMarkedText) return event;
           if (t.passthrough) {
               if (event.keyCode==53 && (terminalMods(event)&3)==3) [t togglePass];
@@ -1430,16 +1449,16 @@ void ply_monitor(bool persistent) {
               emit(95, 0, 0);
           return event;
       }
-      if (event.type == NSEventTypeKeyDown && [event.window.delegate isKindOfClass:PlyTile.class]) {
+      if (event.type == NSEventTypeKeyDown && [event.window.delegate isKindOfClass:RoamTile.class]) {
           NSNumber *zoom = shortcuts[@"browser"][chord(event)];
           if (zoom.intValue >= 77 && zoom.intValue <= 79) {
-              emit(132, ((PlyTile *)event.window.delegate).pane, zoom.intValue);
+              emit(132, ((RoamTile *)event.window.delegate).pane, zoom.intValue);
               return nil;
           }
       }
       BOOL inspector = event.window.parentWindow != nil;
       if (event.window.parentWindow == view.window && event.window.parentWindow) {
-          for (PlyTile *tile in canvas.subviews) {
+          for (RoamTile *tile in canvas.subviews) {
               if (tile.dockedWindow != event.window) continue;
               inspector = !tile.webWindow;
               if (event.type == NSEventTypeLeftMouseDown) emit(91, tile.pane, 0);
@@ -1453,7 +1472,7 @@ void ply_monitor(bool persistent) {
           event.modifierFlags & (NSEventModifierFlagCommand | NSEventModifierFlagShift |
                                  NSEventModifierFlagControl | NSEventModifierFlagOption);
       if (event.type == NSEventTypeKeyDown && [chord(event) isEqual:@"⌘,"]) {
-          ply_open_settings();
+          roam_open_settings();
           return nil;
       }
       if (pageFind && event.window == pageFind.window) {
@@ -1468,7 +1487,7 @@ void ply_monitor(bool persistent) {
       }
       if (pressedClose && (event.type == NSEventTypeLeftMouseDragged ||
                            event.type == NSEventTypeLeftMouseUp)) {
-          PlyTabClose *button = pressedClose;
+          RoamTabClose *button = pressedClose;
           BOOL inside = button.window == event.window && NSPointInRect(
               [button convertPoint:event.locationInWindow fromView:nil], button.bounds);
           [button highlight:inside && event.type == NSEventTypeLeftMouseDragged];
@@ -1485,7 +1504,7 @@ void ply_monitor(bool persistent) {
       }
       if (event.type == NSEventTypeLeftMouseDown && !(mods & NSEventModifierFlagControl) &&
           (!address || address.anchored) && event.window == view.window) {
-          PlyTabClose *button = closeAtPoint(event.locationInWindow);
+          RoamTabClose *button = closeAtPoint(event.locationInWindow);
           if (button && (button.horizontal || !button.selectedTab)) {
               // NSWindow may have cached the row before the tracking-area enter.
               // Capture by identity so dragging out or removing the tab cancels.
@@ -1499,7 +1518,7 @@ void ply_monitor(bool persistent) {
           NSPoint point = [address.superview convertPoint:event.locationInWindow fromView:nil];
           if ([address hitTest:point]) return event;
           // Dismiss without swallowing the original click on a tab, tool or page.
-          ply_address_hide();
+          roam_address_hide();
           emit(6, 0, 0);
       }
       if (address) {
@@ -1568,18 +1587,18 @@ void ply_monitor(bool persistent) {
                   NSView *hit = [view hitTest:[view.superview convertPoint:event.locationInWindow fromView:nil]];
                   // Chromium supplies its own link, edit and selection menu.
                   // A blank workspace or a tile header has no content responder.
-                  if ([hit isKindOfClass:PlyTile.class] || hit == canvas || hit == view) {
-                      PlyTile *tile = [hit isKindOfClass:PlyTile.class] ? (PlyTile *)hit : nil;
+                  if ([hit isKindOfClass:RoamTile.class] || hit == canvas || hit == view) {
+                      RoamTile *tile = [hit isKindOfClass:RoamTile.class] ? (RoamTile *)hit : nil;
                       NSView *body = tile.subviews.firstObject;
-                      BOOL terminal = [body isKindOfClass:PlyTerminal.class];
-                      BOOL agent = [body isKindOfClass:PlyAgent.class];
-                      BOOL web = !agent && (!tile.dockedWindow || tile.webWindow) && !terminal && ![body isKindOfClass:PlyMetalTest.class];
+                      BOOL terminal = [body isKindOfClass:RoamTerminal.class];
+                      BOOL agent = [body isKindOfClass:RoamAgent.class];
+                      BOOL web = !agent && (!tile.dockedWindow || tile.webWindow) && !terminal && ![body isKindOfClass:RoamMetalTest.class];
                       NSMenu *menu = headerMenu(tile ? tile.pane : activePane, web, terminal, agent);
                       [NSMenu popUpContextMenu:menu withEvent:event forView:view];
                       return nil;
                   }
-                  if ([hit isKindOfClass:PlyTerminal.class] && event.type == NSEventTypeLeftMouseDown) {
-                      [(PlyTerminal *)hit rightMouseDown:event];
+                  if ([hit isKindOfClass:RoamTerminal.class] && event.type == NSEventTypeLeftMouseDown) {
+                      [(RoamTerminal *)hit rightMouseDown:event];
                       return nil;
                   }
                   return event;
@@ -1591,7 +1610,7 @@ void ply_monitor(bool persistent) {
               if (!restoreGlass.hidden && restoreGlass &&
                   NSPointInRect(p, restoreGlass.frame)) return event;
               if ([[view hitTest:[view.superview convertPoint:event.locationInWindow fromView:nil]]
-                              isKindOfClass:PlyTabClose.class])
+                              isKindOfClass:RoamTabClose.class])
                   return event;
               linkModifier = mods & NSEventModifierFlagOption    ? 2
                              : mods & NSEventModifierFlagCommand ? 1
@@ -1599,7 +1618,7 @@ void ply_monitor(bool persistent) {
               linkTime = event.timestamp;
               if (y < 52 && p.x < 80) return event;
               if (y < chromeHeight)
-                  ply_focus_shell();
+                  roam_focus_shell();
               else
                   emit(event.clickCount == 2 ? 82 : 81, p.x, y);
           } else
@@ -1608,11 +1627,11 @@ void ply_monitor(bool persistent) {
       }
       // Route pane commands before the composer interprets Return as send/steer.
       if (agentEditorShortcut(event)) return nil;
-      if ([event.window.firstResponder isKindOfClass:PlyComposerTextView.class] &&
-          [(PlyComposerTextView *)event.window.firstResponder hasMarkedText]) return event;
+      if ([event.window.firstResponder isKindOfClass:RoamComposerTextView.class] &&
+          [(RoamComposerTextView *)event.window.firstResponder hasMarkedText]) return event;
       if (event.keyCode == 53) {
           emit(31, 0, 0);
-          for (PlyTile *tile in canvas.subviews)
+          for (RoamTile *tile in canvas.subviews)
               if (tile.dragging)
                   return nil;
       }
@@ -1626,12 +1645,12 @@ void ply_monitor(bool persistent) {
                   : ([letter isEqual:@"z"] ? @"redo:" : nil);
               if (edit)
                   for (NSView *ancestor = text; ancestor; ancestor = ancestor.superview)
-                      if ([ancestor isKindOfClass:PlyAgent.class]) {
+                      if ([ancestor isKindOfClass:RoamAgent.class]) {
                           [NSApp sendAction:NSSelectorFromString(edit) to:nil from:nil];
                           return nil;
                       }
           }
-          if ([(NSView *)text isKindOfClass:PlyComposerTextView.class] &&
+          if ([(NSView *)text isKindOfClass:RoamComposerTextView.class] &&
               (event.keyCode==36 || event.keyCode==76 || event.keyCode==48 ||
                !(mods & (NSEventModifierFlagCommand|NSEventModifierFlagControl)))) return event;
       }
@@ -1658,7 +1677,7 @@ void ply_monitor(bool persistent) {
           return event;
 
       if (code.intValue >= 139 && code.intValue <= 143 && location.hidden &&
-          !(code.intValue == 139 && [event.window.firstResponder isKindOfClass:PlyTerminal.class]))
+          !(code.intValue == 139 && [event.window.firstResponder isKindOfClass:RoamTerminal.class]))
           return event;
       emit(code.intValue, 0, 0);
       return nil;
@@ -1666,7 +1685,7 @@ void ply_monitor(bool persistent) {
     [NSEvent addLocalMonitorForEventsMatchingMask:mask handler:handler];
 }
 
-void ply_check_close(void) {
+void roam_check_close(void) {
     [[root().window standardWindowButton:NSWindowCloseButton] performClick:nil];
 }
 
@@ -1678,7 +1697,7 @@ void ply_check_close(void) {
 
 // Shared by the isolated integration checks. Exercise AppKit tracking so
 // the tests also catch a misplaced hit or a lost mouse-up.
-static BOOL plyCheckButtonClick(NSButton *button, CGFloat y) {
+static BOOL roamCheckButtonClick(NSButton *button, CGFloat y) {
     NSWindow *window=button.window;
     NSView *root=window.contentView;
     NSPoint location=[button convertPoint:NSMakePoint(NSMidX(button.bounds),y) toView:nil];
@@ -1704,10 +1723,10 @@ static BOOL plyCheckButtonClick(NSButton *button, CGFloat y) {
 
 static BOOL checkAction(NSButton *button, int code, int key) {
     NSUInteger count = commands.count;
-    if (!plyCheckButtonClick(button, NSMidY(button.bounds))) return NO;
+    if (!roamCheckButtonClick(button, NSMidY(button.bounds))) return NO;
     NSUInteger actions = 0;
     while (commands.count > count) {
-        PlyEvent event;
+        RoamEvent event;
         [commands.lastObject getValue:&event size:sizeof(event)];
         [commands removeLastObject];
         if (event.code == 84) continue;  // A mouse-up outside the tracking loop.
@@ -1727,7 +1746,7 @@ static BOOL checkClose(NSWindow *window) {
 }
 // Render the live control twice. A point inside the disc changes while the
 // corner stays clear. This also catches AppKit painting a bezel over our fill.
-static NSBitmapImageRep *paintControl(PlyHover *hover, BOOL inside) {
+static NSBitmapImageRep *paintControl(RoamHover *hover, BOOL inside) {
     NSView *view = hover.view;
     NSRect rect = hover.area.rect;
     NSBitmapImageRep *bitmap = [view bitmapImageRepForCachingDisplayInRect:rect];
@@ -1738,7 +1757,7 @@ static NSBitmapImageRep *paintControl(PlyHover *hover, BOOL inside) {
     [view cacheDisplayInRect:rect toBitmapImageRep:bitmap];
     return bitmap;
 }
-static BOOL checkHover(PlyHover *hover) {
+static BOOL checkHover(RoamHover *hover) {
     if (!hover || ![hover.view.trackingAreas containsObject:hover.area])
         return NO;
     BOOL saved = hover.inside;
@@ -1750,24 +1769,24 @@ static BOOL checkHover(PlyHover *hover) {
     return ![[idle colorAtX:x y:y] isEqual:[over colorAtX:x y:y]] &&
             [[idle colorAtX:1 y:1] isEqual:[over colorAtX:1 y:1]];
 }
-bool ply_click_blank(int pane, int action) {
+bool roam_click_blank(int pane, int action) {
     [root() layoutSubtreeIfNeeded];
-    for (PlyTile *tile in canvas.subviews) {
-        if (![tile isKindOfClass:PlyTile.class] || tile.pane != pane) continue;
+    for (RoamTile *tile in canvas.subviews) {
+        if (![tile isKindOfClass:RoamTile.class] || tile.pane != pane) continue;
         // The integration fixture adds Metal below the wheel. Check the three
         // normal targets too, including the overlap of their rectangular frames.
-        for (PlyPaneButton *button in tile.blankActions) {
+        for (RoamPaneButton *button in tile.blankActions) {
             if (button.hidden || !button.sector) continue;
             NSPoint point = [button convertPoint:button.contentCenter toView:tile.superview];
             if ([tile hitTest:point] != button) return false;
         }
         for (NSButton *button in tile.blankActions)
             if (button.tag == action && !button.hidden)
-                return plyCheckButtonClick(button, NSMidY(button.bounds));
+                return roamCheckButtonClick(button, NSMidY(button.bounds));
     }
     return false;
 }
-bool ply_check_address(void) {
+bool roam_check_address(void) {
     if (tools[@28]) return false;
     NSView *shell = root();
     [shell layoutSubtreeIfNeeded];
@@ -1808,8 +1827,8 @@ bool ply_check_address(void) {
     return hit == address.field || [hit isDescendantOf:address.field] || hit == address.field.currentEditor;
 }
 
-bool ply_check_suggestions(void) {
-    PlyAddress *a = address;
+bool roam_check_suggestions(void) {
+    RoamAddress *a = address;
     NSTextView *editor = (NSTextView *)a.field.currentEditor;
     if (!a.anchored || !editor) return false;
     const char fixture[] = "{\"query\":\"nav\",\"rows\":[[\"Navigation check\",\"https://example.test/one\"]]}";
@@ -1824,10 +1843,10 @@ bool ply_check_suggestions(void) {
     showDirect(a.typed);
     [a layoutSubtreeIfNeeded];
     if (a.panel.hidden || a.results.subviews.count != 1) return false;
-    ply_suggestions((const uint8_t *)fixture, sizeof(fixture) - 1);
+    roam_suggestions((const uint8_t *)fixture, sizeof(fixture) - 1);
     [a layoutSubtreeIfNeeded];
     if (a.results.subviews.count != 2 || !NSContainsRect(a.bounds, a.panel.frame)) return false;
-    PlyAddressRow *match = a.results.subviews.lastObject;
+    RoamAddressRow *match = a.results.subviews.lastObject;
     if (![a control:a.field textView:editor doCommandBySelector:@selector(moveDown:)] ||
         ![a.field.stringValue isEqual:url] || !match.chosen || !match.accessibilitySelected ||
         ![match.accessibilityLabel isEqual:@"Browsing history"]) return false;
@@ -1838,11 +1857,11 @@ bool ply_check_suggestions(void) {
     if (![a control:a.field textView:editor doCommandBySelector:@selector(insertTab:)] ||
         ![a.field.stringValue isEqual:url] || a.results.subviews.count) return false;
     // A reply already in flight must not overwrite an accepted completion.
-    ply_suggestions((const uint8_t *)fixture, sizeof(fixture) - 1);
+    roam_suggestions((const uint8_t *)fixture, sizeof(fixture) - 1);
     return a.results.subviews.count == 0 && [a.field.stringValue isEqual:url];
 }
 
-bool ply_check_browser_menus(void) {
+bool roam_check_browser_menus(void) {
     NSMenu *bar = NSApp.mainMenu;
     for (NSString *name in @[@"File", @"Edit", @"View", @"History", @"Bookmarks", @"Window"])
         if (![bar itemWithTitle:name].submenu) return false;
@@ -1862,7 +1881,7 @@ bool ply_check_browser_menus(void) {
     NSUInteger count = commands.count;
     [file performActionForItemAtIndex:[file indexOfItem:open]];
     if (commands.count != count + 1) return false;
-    PlyEvent event;
+    RoamEvent event;
     [commands.lastObject getValue:&event size:sizeof(event)];
     [commands removeLastObject];
     return event.code == 1;
@@ -1870,7 +1889,7 @@ bool ply_check_browser_menus(void) {
 
 // Render eight unevenly divided tabs and sample the track away from text.
 static BOOL checkCrowdedStrip(void) {
-    PlyTabs *strip = [[PlyTabs alloc] initWithFrame:NSMakeRect(0, 0, 1181, 32)];
+    RoamTabs *strip = [[RoamTabs alloc] initWithFrame:NSMakeRect(0, 0, 1181, 32)];
     strip.segmentCount = 8;
     NSMutableArray *tabs = [NSMutableArray array];
     CGFloat edge = 0;
@@ -1901,7 +1920,7 @@ static BOOL checkCrowdedStrip(void) {
            [track isEqual:sample(5, 0)] && ![track isEqual:sample(4, 6)];
 }
 
-bool ply_check_tab_close(void) {
+bool roam_check_tab_close(void) {
     if (!tabStrip.hidden && !checkCrowdedStrip()) {
         NSLog(@"Crowded tab strip rendering failed");
         return false;
@@ -1913,7 +1932,7 @@ bool ply_check_tab_close(void) {
     [root() layoutSubtreeIfNeeded];
     if (closers.count != 2 || !checkAction(location, 1, 0)) return false;
     NSUInteger selected = 0;
-    for (PlyTabClose *button in closers.allValues) {
+    for (RoamTabClose *button in closers.allValues) {
         selected += button.selectedTab;
         [button setRowHovered:NO];
         if (button.hidden != (button.horizontal || !button.selectedTab)) return false;
@@ -1928,7 +1947,7 @@ bool ply_check_tab_close(void) {
     }
     return selected == 1;
 }
-bool ply_check_restore(void) {
+bool roam_check_restore(void) {
     NSView *shell = root();
     [shell layoutSubtreeIfNeeded];
     NSButton *button = restoreGlass.contentView.subviews.firstObject;
@@ -1937,13 +1956,13 @@ bool ply_check_restore(void) {
                                   toView:shell.superview];
     return [shell hitTest:center] == button && [button.accessibilityLabel isEqual:@"Unzoom Pane (floating control)"];
 }
-bool ply_check_hover(void) {
-    PlyToolButton *download = (PlyToolButton *)tools[@61];
+bool roam_check_hover(void) {
+    RoamToolButton *download = (RoamToolButton *)tools[@61];
     if (!checkHover(download.hover))
         return false;
-    for (PlyTile *tile in canvas.subviews) {
+    for (RoamTile *tile in canvas.subviews) {
         if (tile.header && !tile.concealed && tile.controls.count == 3) {
-            for (PlyHover *hover in tile.controls)
+            for (RoamHover *hover in tile.controls)
                 if (!checkHover(hover))
                     return false;
             return true;
@@ -1951,19 +1970,19 @@ bool ply_check_hover(void) {
     }
     return false;
 }
-bool ply_check_aux_close(void) {
+bool roam_check_aux_close(void) {
     NSDictionary *flags = chromeSelection(NSControlStateValueOn, NSControlStateValueOff);
     if (flags[@"history"] != (__bridge id)kCFBooleanTrue ||
         flags[@"bookmarks"] != (__bridge id)kCFBooleanFalse)
         return false;
-    ply_open_settings();
+    roam_open_settings();
     if (!checkClose(prefs.window))
         return false;
-    ply_download_show(true);
+    roam_download_show(true);
     if (!checkClose(downloadWindow))
         return false;
     for (NSWindow *window in NSApp.windows) {
-        if ([window.delegate isKindOfClass:PlyTile.class]) {
+        if ([window.delegate isKindOfClass:RoamTile.class]) {
             NSButton *button = [window standardWindowButton:NSWindowCloseButton];
             if (!button.enabled)
                 return false;

@@ -2,11 +2,11 @@
 typedef struct {
     uint64_t id;
     const char *path;
-} PlyDownloadResult;
+} RoamDownloadResult;
 typedef struct {
     uint64_t id;
     int action;
-} PlyDownloadCommand;
+} RoamDownloadCommand;
 
 static NSMutableArray<NSDictionary *> *downloadPrompts, *downloadResults;
 static NSMutableArray<NSValue *> *downloadCommands;
@@ -54,13 +54,13 @@ static void downloadNextPrompt(void) {
                     });
                   }];
 }
-void ply_download_prompt(uint64_t identifier, const unsigned char *bytes, size_t len) {
+void roam_download_prompt(uint64_t identifier, const unsigned char *bytes, size_t len) {
     if (!downloadPrompts)
         downloadPrompts = [NSMutableArray array];
     [downloadPrompts addObject:@{@"id" : @(identifier), @"name" : downloadString(bytes, len)}];
     downloadNextPrompt();
 }
-bool ply_download_result(PlyDownloadResult *result) {
+bool roam_download_result(RoamDownloadResult *result) {
     NSDictionary *entry = downloadResults.firstObject;
     if (!entry)
         return false;
@@ -70,7 +70,7 @@ bool ply_download_result(PlyDownloadResult *result) {
     [downloadResults removeObjectAtIndex:0];
     return true;
 }
-bool ply_download_command(PlyDownloadCommand *command) {
+bool roam_download_command(RoamDownloadCommand *command) {
     NSValue *entry = downloadCommands.firstObject;
     if (!entry)
         return false;
@@ -81,28 +81,28 @@ bool ply_download_command(PlyDownloadCommand *command) {
 static void downloadEnqueue(uint64_t identifier, int action) {
     if (!downloadCommands)
         downloadCommands = [NSMutableArray array];
-    PlyDownloadCommand command = {identifier, action};
+    RoamDownloadCommand command = {identifier, action};
     [downloadCommands addObject:[NSValue valueWithBytes:&command
-                                               objCType:@encode(PlyDownloadCommand)]];
+                                               objCType:@encode(RoamDownloadCommand)]];
 }
-void ply_download_reveal(const unsigned char *bytes, size_t len) {
+void roam_download_reveal(const unsigned char *bytes, size_t len) {
     NSString *path = downloadString(bytes, len);
     if (path.length)
         [NSWorkspace.sharedWorkspace
             activateFileViewerSelectingURLs:@[ [NSURL fileURLWithPath:path] ]];
 }
 
-void ply_download_show(bool manager);
+void roam_download_show(bool manager);
 
-@interface PlyDownloadDocument : NSView
+@interface RoamDownloadDocument : NSView
 @end
-@implementation PlyDownloadDocument
+@implementation RoamDownloadDocument
 - (BOOL)isFlipped {
     return YES;
 }
 @end
 
-@interface PlyDownloadView : NSView
+@interface RoamDownloadView : NSView
 @property(nonatomic) BOOL manager;
 @property(nonatomic, strong) NSScrollView *scroll;
 @property(nonatomic, strong) NSTextField *heading;
@@ -113,14 +113,14 @@ void ply_download_show(bool manager);
 @end
 static NSPopover *downloadPopover;
 static NSWindow *downloadWindow;
-static PlyDownloadView *downloadPopoverView, *downloadManagerView;
+static RoamDownloadView *downloadPopoverView, *downloadManagerView;
 
 static NSTextField *downloadLabel(NSView *parent, NSRect frame, NSString *text, BOOL secondary) {
     NSTextField *label = [NSTextField labelWithString:text];
     label.frame = frame;
     label.lineBreakMode = NSLineBreakByTruncatingMiddle;
     if (secondary) {
-        label.font = plyFont(11, NSFontWeightRegular);
+        label.font = roamFont(11, NSFontWeightRegular);
         label.textColor = NSColor.secondaryLabelColor;
     }
     [parent addSubview:label];
@@ -137,7 +137,7 @@ static NSButton *downloadButton(NSView *parent, NSRect frame, NSString *title, i
     [parent addSubview:button];
     return button;
 }
-@implementation PlyDownloadView
+@implementation RoamDownloadView
 - (BOOL)isFlipped {
     return YES;
 }
@@ -152,7 +152,7 @@ static NSButton *downloadButton(NSView *parent, NSRect frame, NSString *title, i
     return self;
 }
 - (void)manage:(id)sender {
-    ply_download_show(true);
+    roam_download_show(true);
 }
 - (void)performDownload:(NSButton *)sender {
     downloadEnqueue((uint64_t)sender.tag, [sender.identifier isEqual:@"cancel"] ? 1 : 2);
@@ -187,13 +187,13 @@ static NSButton *downloadButton(NSView *parent, NSRect frame, NSString *title, i
             [child removeFromSuperview];
     }
     NSTextField *title = downloadLabel(self, NSMakeRect(18, 14, width - 36, 27), @"Downloads", NO);
-    title.font = plyFont(19, NSFontWeightSemibold);
+    title.font = roamFont(19, NSFontWeightSemibold);
     CGFloat footer = self.manager ? 12 : 43;
     self.scroll.frame = NSMakeRect(0, 49, width, height - 49 - footer);
     if (!self.manager)
         downloadButton(self, NSMakeRect(width - 147, height - 34, 132, 26), @"Show All Downloads",
                        self, @selector(manage:));
-    PlyDownloadDocument *doc = [[PlyDownloadDocument alloc] initWithFrame:NSZeroRect];
+    RoamDownloadDocument *doc = [[RoamDownloadDocument alloc] initWithFrame:NSZeroRect];
     CGFloat y = 0;
     for (NSDictionary *record in downloadRecords) {
         NSString *status = record[@"status"];
@@ -261,16 +261,16 @@ static NSButton *downloadButton(NSView *parent, NSRect frame, NSString *title, i
 }
 @end
 
-@interface PlyDownloadWindowDelegate : NSObject <NSWindowDelegate>
+@interface RoamDownloadWindowDelegate : NSObject <NSWindowDelegate>
 @end
-static PlyDownloadWindowDelegate *downloadWindowDelegate;
-@implementation PlyDownloadWindowDelegate
+static RoamDownloadWindowDelegate *downloadWindowDelegate;
+@implementation RoamDownloadWindowDelegate
 - (void)windowDidResize:(NSNotification *)note {
     [downloadManagerView render];
 }
 @end
 
-void ply_download_sync(const unsigned char *bytes, size_t len) {
+void roam_download_sync(const unsigned char *bytes, size_t len) {
     id parsed = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:bytes length:len]
                                                 options:0
                                                   error:nil];
@@ -294,7 +294,7 @@ void ply_download_sync(const unsigned char *bytes, size_t len) {
     if (downloadWindow.isVisible)
         [downloadManagerView render];
 }
-void ply_download_progress(const unsigned char *bytes, size_t len) {
+void roam_download_progress(const unsigned char *bytes, size_t len) {
     id parsed = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:bytes length:len]
                                                 options:0
                                                   error:nil];
@@ -312,11 +312,11 @@ void ply_download_progress(const unsigned char *bytes, size_t len) {
             [downloadManagerView updateProgress:record];
     }
 }
-int ply_download_view_state(void) {
+int roam_download_view_state(void) {
     return (downloadPopover.isShown || downloadWindow.isVisible ? 1 : 0) |
            (downloadNeedsSnapshot ? 2 : 0);
 }
-void ply_download_show(bool manager) {
+void roam_download_show(bool manager) {
     downloadNeedsSnapshot = YES;
     if (!downloadPopover.isShown && !downloadWindow.isVisible) {
         // A closed view may belong to a different private scope on reopening.
@@ -332,15 +332,15 @@ void ply_download_show(bool manager) {
                                     NSWindowStyleMaskResizable | NSWindowStyleMaskMiniaturizable
                             backing:NSBackingStoreBuffered
                               defer:NO];
-            downloadWindow.title = @"Ply Downloads";
+            downloadWindow.title = @"Roam Downloads";
             downloadWindow.releasedWhenClosed = NO;
             downloadWindow.minSize = NSMakeSize(360, 240);
             downloadManagerView =
-                [[PlyDownloadView alloc] initWithFrame:NSMakeRect(0, 0, 620, 480)];
+                [[RoamDownloadView alloc] initWithFrame:NSMakeRect(0, 0, 620, 480)];
             downloadManagerView.manager = YES;
             downloadManagerView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
             downloadWindow.contentView = downloadManagerView;
-            downloadWindowDelegate = [PlyDownloadWindowDelegate new];
+            downloadWindowDelegate = [RoamDownloadWindowDelegate new];
             downloadWindow.delegate = downloadWindowDelegate;
             [downloadWindow center];
         }
@@ -360,7 +360,7 @@ void ply_download_show(bool manager) {
         downloadPopover = [NSPopover new];
         downloadPopover.behavior = NSPopoverBehaviorTransient;
         NSViewController *controller = [NSViewController new];
-        downloadPopoverView = [[PlyDownloadView alloc] initWithFrame:NSMakeRect(0, 0, 370, 340)];
+        downloadPopoverView = [[RoamDownloadView alloc] initWithFrame:NSMakeRect(0, 0, 370, 340)];
         controller.view = downloadPopoverView;
         downloadPopover.contentViewController = controller;
         downloadPopover.contentSize = NSMakeSize(370, 340);

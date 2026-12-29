@@ -1,7 +1,7 @@
 // The sheet only submits intentions. The Rust worker owns Git and history.
 static NSWindow *gitSheet;
 static NSString *gitPending, *gitLast, *gitDraft;
-const char *ply_git_request(void) {
+const char *roam_git_request(void) {
     if (!gitPending)
         return NULL;
     gitLast = gitPending;
@@ -25,7 +25,7 @@ static void gitConfirm(NSString *action, NSString *title) {
                         gitSend(action);
                   }];
 }
-void ply_git_panel(const unsigned char *data, size_t len, bool open) {
+void roam_git_panel(const unsigned char *data, size_t len, bool open) {
     NSWindow *parent = root().window;
     BOOL fresh = !gitSheet;
     if (fresh && (!open || !parent || parent.attachedSheet))
@@ -43,12 +43,12 @@ void ply_git_panel(const unsigned char *data, size_t len, bool open) {
         gitSheet.appearance = parent.appearance;
         gitSheet.releasedWhenClosed = NO;
     }
-    NSView *body = [[PlySheet alloc] initWithFrame:gitSheet.contentView.bounds];
+    NSView *body = [[RoamSheet alloc] initWithFrame:gitSheet.contentView.bounds];
     gitSheet.contentView = body;
     BOOL busy = [model[@"busy"] boolValue], conflict = [model[@"conflict"] boolValue];
     NSString *remote = model[@"remote"];
     NSTextField *title = label(body, NSMakeRect(26, 20, 430, 28), @"Git Sync", NO);
-    title.font = plyFont(20, NSFontWeightSemibold);
+    title.font = roamFont(20, NSFontWeightSemibold);
     label(body, NSMakeRect(27, 52, 440, 20),
           @"Settings, shortcuts, bookmarks, saved groups and public filter presets", YES);
     if (!remote.length) {
@@ -59,11 +59,11 @@ void ply_git_panel(const unsigned char *data, size_t len, bool open) {
         field.bezelStyle = NSTextFieldRoundedBezel;
         [body addSubview:field];
         label(body, NSMakeRect(27, 165, 440, 20),
-              @"Use a trusted private repository. Ply uses a separate ply branch.", YES);
+              @"Use a trusted private repository. Roam uses a separate roam branch.", YES);
         label(body, NSMakeRect(27, 186, 440, 20),
               @"Changes commit locally. Publishing is off until you choose to push.", YES);
-        PlyButton *connect =
-            button(body, NSMakeRect(350, 218, 118, 32), @"Connect", ^(__unused PlyButton *b) {
+        RoamButton *connect =
+            button(body, NSMakeRect(350, 218, 118, 32), @"Connect", ^(__unused RoamButton *b) {
               gitDraft = field.stringValue;
               gitSend([@"connect " stringByAppendingString:gitDraft]);
             });
@@ -74,16 +74,16 @@ void ply_git_panel(const unsigned char *data, size_t len, bool open) {
         NSTextField *path = label(body, NSMakeRect(27, 85, 436, 21), remote, NO);
         path.toolTip = remote;
         path.lineBreakMode = NSLineBreakByTruncatingMiddle;
-        PlyButton *autoPush = button(body, NSMakeRect(25, 118, 200, 24), @"Push automatically",
-                                     ^(__unused PlyButton *b) {
+        RoamButton *autoPush = button(body, NSMakeRect(25, 118, 200, 24), @"Push automatically",
+                                     ^(__unused RoamButton *b) {
                                        gitSend(@"toggle");
                                      });
         [autoPush setButtonType:NSButtonTypeSwitch];
         autoPush.state = [model[@"auto"] boolValue];
-        button(body, NSMakeRect(248, 112, 112, 32), @"Sync Now", ^(__unused PlyButton *b) {
+        button(body, NSMakeRect(248, 112, 112, 32), @"Sync Now", ^(__unused RoamButton *b) {
           gitSend(@"pull");
         });
-        button(body, NSMakeRect(360, 112, 106, 32), @"Push", ^(__unused PlyButton *b) {
+        button(body, NSMakeRect(360, 112, 106, 32), @"Push", ^(__unused RoamButton *b) {
           gitSend(@"push");
         });
         NSArray *history = model[@"history"];
@@ -101,20 +101,20 @@ void ply_git_panel(const unsigned char *data, size_t len, bool open) {
         [body addSubview:versions];
         if (history.count > 1)
             [versions selectItemAtIndex:1];
-        button(body, NSMakeRect(352, 165, 114, 32), @"Restore…", ^(__unused PlyButton *b) {
+        button(body, NSMakeRect(352, 165, 114, 32), @"Restore…", ^(__unused RoamButton *b) {
           NSString *hash =
               [history[versions.indexOfSelectedItem] componentsSeparatedByString:@" "].firstObject;
           gitConfirm([@"restore " stringByAppendingString:hash], @"Restore this version?");
         }).enabled = history.count > 1;
         if (conflict) {
-            button(body, NSMakeRect(20, 217, 156, 32), @"Keep Local", ^(__unused PlyButton *b) {
+            button(body, NSMakeRect(20, 217, 156, 32), @"Keep Local", ^(__unused RoamButton *b) {
               gitSend(@"keep");
             });
-            button(body, NSMakeRect(182, 217, 156, 32), @"Use Remote…", ^(__unused PlyButton *b) {
+            button(body, NSMakeRect(182, 217, 156, 32), @"Use Remote…", ^(__unused RoamButton *b) {
               gitConfirm(@"remote", @"Use remote settings?");
             });
         }
-        button(body, NSMakeRect(20, 306, 124, 32), @"Disconnect", ^(__unused PlyButton *b) {
+        button(body, NSMakeRect(20, 306, 124, 32), @"Disconnect", ^(__unused RoamButton *b) {
           gitSend(@"disconnect");
         });
     }
@@ -127,7 +127,7 @@ void ply_git_panel(const unsigned char *data, size_t len, bool open) {
         for (NSView *v in body.subviews)
             if ([v isKindOfClass:NSControl.class] && ![v isKindOfClass:NSTextField.class])
                 ((NSControl *)v).enabled = NO;
-    button(body, NSMakeRect(360, 306, 106, 32), @"Done", ^(__unused PlyButton *b) {
+    button(body, NSMakeRect(360, 306, 106, 32), @"Done", ^(__unused RoamButton *b) {
       [gitSheet.sheetParent endSheet:gitSheet];
     }).keyEquivalent = @"\033";
     if (fresh) {

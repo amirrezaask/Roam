@@ -244,7 +244,7 @@ mod tests {
         fn new() -> Self {
             let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
             let dir = std::env::temp_dir()
-                .join(format!("ply-lists-test-{}-{sequence}", std::process::id()));
+                .join(format!("roam-lists-test-{}-{sequence}", std::process::id()));
             fs::create_dir_all(&dir).expect("create test directory");
             Self(dir)
         }

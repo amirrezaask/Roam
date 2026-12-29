@@ -1,7 +1,7 @@
 // Use the bundled family for app text. Leave code and terminal fonts independent.
 static NSString *interfaceFont = @"Anthropic Sans";
 
-static NSFont *plyFont(CGFloat size, NSFontWeight weight) {
+static NSFont *roamFont(CGFloat size, NSFontWeight weight) {
     if ([interfaceFont isEqual:@"Monospaced"])
         return [NSFont monospacedSystemFontOfSize:size weight:weight];
     if ([interfaceFont isEqual:@"Anthropic Sans"]) {

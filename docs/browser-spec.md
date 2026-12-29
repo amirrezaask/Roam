@@ -1,4 +1,4 @@
-# Ply · Product specification 1.0
+# Roam · Product specification 1.0
 
 Interview complete. This specification defines the first release and explicitly deferred work. See the [M0 integration results](m0.md) for what has been verified.
 
@@ -36,7 +36,7 @@ Aim for Rex-style keyboard-driven tiling, including multi-pane layouts, directio
 
 ## Terminal and Agent
 
-The [pane specification](pane-interview.md) defines the first-party integrations. Ply owns windows, controls and multiplexing. CEF renders web pages, Ghostty powers terminals and the official Codex app-server powers Agent conversations. Use tabs and flat groups without a project layer.
+The [pane specification](pane-interview.md) defines the first-party integrations. Roam owns windows, controls and multiplexing. CEF renders web pages, Ghostty powers terminals and the official Codex app-server powers Agent conversations. Use tabs and flat groups without a project layer.
 
 Keep shells and turns active across tab switches. Confirm quit before interrupting active turns. Preserve conversations independently of layouts. Never restore terminal sessions. Offer configurable notifications, activity indicators and a global activity popover.
 

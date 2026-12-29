@@ -313,7 +313,7 @@ impl Window {
         let result = std::env::current_exe().and_then(|exe| {
             Command::new(exe)
                 .arg("--open-group")
-                .envs(browser_engine::private_window().then_some(("PLY_PRIVATE", "1")))
+                .envs(browser_engine::private_window().then_some(("ROAM_PRIVATE", "1")))
                 .stdin(Stdio::piped())
                 .spawn()
         });
@@ -325,12 +325,12 @@ impl Window {
                     if let Some(pipe) = child.stdin.take()
                         && let Err(e) = serde_json::to_writer(pipe, &(group, links))
                     {
-                        eprintln!("Ply group: {e}")
+                        eprintln!("Roam group: {e}")
                     }
                     let _ = child.wait();
                 });
             }
-            Err(e) => eprintln!("Ply window: {e}"),
+            Err(e) => eprintln!("Roam window: {e}"),
         }
     }
     pub(in crate::browser::workspace) fn incoming(&mut self, tx: &mut Tx) {

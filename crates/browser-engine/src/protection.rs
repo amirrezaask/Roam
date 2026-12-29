@@ -84,9 +84,9 @@ pub(super) fn cosmetics(shared: &Shared, frame: &cef::Frame) {
 }
 
 unsafe extern "C" {
-    fn ply_shield(bytes: *const u8, len: usize, id: usize);
-    fn ply_shield_edit(id: *mut usize) -> *const std::ffi::c_char;
-    fn ply_shield_result(bytes: *const u8, len: usize);
+    fn roam_shield(bytes: *const u8, len: usize, id: usize);
+    fn roam_shield_edit(id: *mut usize) -> *const std::ffi::c_char;
+    fn roam_shield_result(bytes: *const u8, len: usize);
 }
 impl Engine {
     pub fn privacy(&self, id: usize) {
@@ -96,14 +96,14 @@ impl Engine {
                 p.shared.blocked.load(Ordering::Relaxed),
             );
             // SAFETY: AppKit copies the borrowed snapshot on the main thread.
-            unsafe { ply_shield(data.as_ptr(), data.len(), id) }
+            unsafe { roam_shield(data.as_ptr(), data.len(), id) }
         }
     }
     pub(super) fn privacy_tick(&self) {
         guard().tick();
         let mut id = 0;
         // SAFETY: the main-thread queue retains the NUL-terminated edit until next dequeue.
-        let data = unsafe { ply_shield_edit(&mut id) };
+        let data = unsafe { roam_shield_edit(&mut id) };
         if data.is_null() {
             return;
         }
@@ -120,6 +120,6 @@ impl Engine {
             Err(msg) => msg,
         };
         // SAFETY: AppKit copies the message immediately on this thread.
-        unsafe { ply_shield_result(error.as_ptr(), error.len()) }
+        unsafe { roam_shield_result(error.as_ptr(), error.len()) }
     }
 }

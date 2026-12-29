@@ -1,8 +1,8 @@
-# Ply Agent panes compared with Codex Desktop
+# Roam Agent panes compared with Codex Desktop
 
 Baseline 65ee140 · macOS · GPT-6 Luna Low (shown as Light) · Read only
 
-Two live turns in an isolated Ply profile, starting in a roughly 454-point split and then zooming. The first ran `printf hello` and generated Rust, bullets, code, a table and a link. The follow-up requested nested lists, tasks, emphasis, a quote and a long URL. References were the supplied Codex recording, composer, question, permission and activity screenshots. No live side-by-side Codex capture. Times below refer to the recording. The dedicated sidebar redesign is separate.
+Two live turns in an isolated Roam profile, starting in a roughly 454-point split and then zooming. The first ran `printf hello` and generated Rust, bullets, code, a table and a link. The follow-up requested nested lists, tasks, emphasis, a quote and a long URL. References were the supplied Codex recording, composer, question, permission and activity screenshots. No live side-by-side Codex capture. Times below refer to the recording. The dedicated sidebar redesign is separate.
 
 **Live** means observed in the running app. **Source** means implementation evidence. **Review** means a product or verification question. These findings are ordered by user impact within each section.
 
@@ -59,7 +59,7 @@ Luna returned both responses. The first command label removed the shell wrapper.
 
 Before sign-off, replay the same turns in light mode, at larger text sizes and on a physical keyboard. Test actual pointer dragging, IME composition, queue and steer during a long turn, cancellation, offline retry, attachment preview, approval sheets, VoiceOver, transcript search, 100-turn scroll performance and switching harnesses. No inference about untested Codex behavior or production frame rate is intended.
 
-Start with 01–05. Then validate permission state and tool grouping, followed by typography and motion. Reuse Ply pane controls and native menus where they preserve the interaction. Keep browser and terminal layout out of this change.
+Start with 01–05. Then validate permission state and tool grouping, followed by typography and motion. Reuse Roam pane controls and native menus where they preserve the interaction. Keep browser and terminal layout out of this change.
 
 ## Implementation and verification
 
@@ -94,13 +94,13 @@ The previous DMG and the first build of this pass both failed the terminal float
 
 ### Desktop comparison · 29 December 2026
 
-The installed desktop theme and type settings, desktop layout values and earlier recording notes guided this pass. The native comparison renders show Ply before and after the changes. Direct inspection of the running Codex window was unavailable, so exact visual and motion parity remains unverified.
+The installed desktop theme and type settings, desktop layout values and earlier recording notes guided this pass. The native comparison renders show Roam before and after the changes. Direct inspection of the running Codex window was unavailable, so exact visual and motion parity remains unverified.
 
 - The reading column uses a 768-point cap with up to 16 points of inset on each side. The composer, question card and transcript share the column. Default prose is 14 points with a 22-point line height. Code is 12 points. The dark pane uses #181818.
 - At 420 points the sample shell command fits on one line. The inline flag stays together at the wrap boundary. A compact composer is 48 points high. A two-line draft during a turn exposes Queue and Stop together. Short stacks can scroll through questions and input controls independently of the conversation.
 - A jump follows the current destination at display cadence. Manual scrolling, changing the thread or sending a prompt cancels it. Expanding work reveals the new rows without animating the entire history. Normal, Fast and Off follow the workspace motion setting. Reduce Motion takes precedence.
 - The 100-turn fixture appends 20 updates while reading earlier messages. It checks the reading position and selected text through completion, then tests an intermediate jump position and both destinations. Reusing measurements for unchanged rows brought one debug run from 5.303 ms median and 5.575 ms p95 to 0.968 ms median and 1.282 ms p95. This measures native model application with synthetic turns. It excludes transport, GPU composition and display presentation.
 
-To capture the four native states in both appearances at 420 and 1120 points, set `PLY_AGENT_RENDERS` to an existing absolute output directory and run `scripts/check-m11`. The output is 16 PNG files from the offline fixture. The fixture uses a standalone pane header. Split panes in the application use the shared workspace header. Use a live capture to judge transition timing, focus rings and pointer movement.
+To capture the four native states in both appearances at 420 and 1120 points, set `ROAM_AGENT_RENDERS` to an existing absolute output directory and run `scripts/check-m11`. The output is 16 PNG files from the offline fixture. The fixture uses a standalone pane header. Split panes in the application use the shared workspace header. Use a live capture to judge transition timing, focus rings and pointer movement.
 
 The live composer probe changes a focused draft to five lines and back. It checks the animation on the background layer and the first responder. Observed durations were 169 ms in Normal, 90 ms in Fast and zero in Off. The editor translates separately so text keeps its native scale. The Rust bridge now batches dirty sessions at 16–32 ms intervals based on the previous serialization and native update cost. A clean poll never starts a new delay. These intervals describe scheduling, not measured frame rates.

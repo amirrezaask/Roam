@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check split and newly navigated tabs via the normal Ply extension popover."""
+"""Check split and newly navigated tabs via the normal Roam extension popover."""
 
 import json
 import os
@@ -30,10 +30,10 @@ class Site(BaseHTTPRequestHandler):
 
 
 os.chdir(Path(__file__).resolve().parents[1])
-subprocess.run(["scripts/ply", "--build-only"], check=True)
+subprocess.run(["scripts/roam", "--build-only"], check=True)
 exe = (
     Path(os.environ.get("CARGO_TARGET_DIR", "target"))
-    / "debug/Ply.app/Contents/MacOS/Ply"
+    / "debug/Roam.app/Contents/MacOS/Roam"
 )
 with (
     tempfile.TemporaryDirectory() as temp,
@@ -88,8 +88,8 @@ with (
         await fetch('REPORT_TO', {method: 'POST', body: JSON.stringify(result)});
     })();""".replace("REPORT_TO", url)
     )
-    os.environ.pop("PLY_CHROMIUM_TABS", None)
-    os.environ.update(PLY_CHECK_M2="1", PLY_CHECK_URL=url, PLY_CHECK_TABS="1", PLY_TEST_PANES="1")
+    os.environ.pop("ROAM_CHROMIUM_TABS", None)
+    os.environ.update(ROAM_CHECK_M2="1", ROAM_CHECK_URL=url, ROAM_CHECK_TABS="1", ROAM_TEST_PANES="1")
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
         launch(exe, root, url, url, marker="Tab probe complete")

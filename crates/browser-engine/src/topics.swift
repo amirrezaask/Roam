@@ -24,7 +24,7 @@ private func organize(_ titles: String) async throws -> String {
     return result.content.jsonString
 }
 
-@_cdecl("ply_organize_tabs")
+@_cdecl("roam_organize_tabs")
 public func organizeTabs(_ titles: UnsafePointer<CChar>, _ token: UInt,
                          _ finish: @escaping @convention(c) (UInt, UnsafePointer<CChar>) -> Void) {
     let input = String(cString: titles)

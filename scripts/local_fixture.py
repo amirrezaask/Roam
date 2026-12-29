@@ -1,4 +1,4 @@
-"""Run a bundled Ply test in an isolated data directory with resource limits."""
+"""Run a bundled Roam test in an isolated data directory with resource limits."""
 import os
 import signal
 import subprocess
@@ -6,8 +6,8 @@ import tempfile
 import time
 
 
-def launch(exe, root, url, *args, marker="Ply local fixture"):
-    env = dict(os.environ, PLY_CHECK_M5_URL=url, PLY_DATA_DIR=str(root), PLY_CONFIG_DIR=str(root))
+def launch(exe, root, url, *args, marker="Roam local fixture"):
+    env = dict(os.environ, ROAM_CHECK_M5_URL=url, ROAM_DATA_DIR=str(root), ROAM_CONFIG_DIR=str(root))
     with tempfile.TemporaryFile(mode="w+") as log:
         proc = subprocess.Popen([exe, *args], env=env, stdout=log, stderr=log, start_new_session=True)
         started = time.monotonic()

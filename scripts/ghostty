@@ -5,7 +5,7 @@ dest="${CARGO_TARGET_DIR:-$PWD/target}/ghostty"
 mkdir -p "$dest"
 cd "$dest"
 rev=ef4f1570d62117ebc51e3b0f07ad4f34032267b6
-if [[ -f "$rev.ready" && -f GhosttyKit.xcframework/macos-arm64_x86_64/libplyghostty.a && -f src/src/shell-integration/zsh/.zshenv ]]; then exit 0; fi
+if [[ -f "$rev.ready" && -f GhosttyKit.xcframework/macos-arm64_x86_64/libroamghostty.a && -f src/src/shell-integration/zsh/.zshenv ]]; then exit 0; fi
 fetch() {
     if ! test -s "$1"; then
         curl --fail --location --retry 2 --max-time 600 --max-filesize 150000000 "$3" -o "$1.partial"
@@ -20,6 +20,6 @@ mkdir -p src
 tar xzf src.tar.gz -C src --strip-components=1 "ghostty-$rev/src/shell-integration" "ghostty-$rev/LICENSE"
 # Localize Zig private externs (notably memset) before linking them into a Rust host.
 kit=GhosttyKit.xcframework/macos-arm64_x86_64
-xcrun ld -r -arch arm64 -platform_version macos 26.0 "$(xcrun --show-sdk-version)" -all_load "$kit/ghostty-internal.a" -o "$kit/ply-ghostty.o"
-xcrun ar rcs "$kit/libplyghostty.a" "$kit/ply-ghostty.o"
+xcrun ld -r -arch arm64 -platform_version macos 26.0 "$(xcrun --show-sdk-version)" -all_load "$kit/ghostty-internal.a" -o "$kit/roam-ghostty.o"
+xcrun ar rcs "$kit/libroamghostty.a" "$kit/roam-ghostty.o"
 touch "$rev.ready"

@@ -1,25 +1,25 @@
 // Selectable, locally rendered assistant Markdown for the native timeline.
 #import <AppKit/AppKit.h>
 
-static NSString *const PlyRichCodeAttribute = @"PlyRichCode";
-static NSString *const PlyRichHeaderAttribute = @"PlyRichHeader";
-static NSString *const PlyRichInlineCodeAttribute = @"PlyRichInlineCode";
-static NSString *const PlyRichQuoteAttribute = @"PlyRichQuote";
-static NSString *const PlyRichTextDidChangeHeight = @"PlyRichTextDidChangeHeight";
+static NSString *const RoamRichCodeAttribute = @"RoamRichCode";
+static NSString *const RoamRichHeaderAttribute = @"RoamRichHeader";
+static NSString *const RoamRichInlineCodeAttribute = @"RoamRichInlineCode";
+static NSString *const RoamRichQuoteAttribute = @"RoamRichQuote";
+static NSString *const RoamRichTextDidChangeHeight = @"RoamRichTextDidChangeHeight";
 
-static NSFont *PlyRichFont(CGFloat size, NSFontWeight weight) {
-    return plyFont(size, weight);
+static NSFont *RoamRichFont(CGFloat size, NSFontWeight weight) {
+    return roamFont(size, weight);
 }
-static NSFont *PlyRichMono(CGFloat size, NSFontWeight weight) {
+static NSFont *RoamRichMono(CGFloat size, NSFontWeight weight) {
     return [NSFont monospacedSystemFontOfSize:size weight:weight];
 }
-static NSColor *PlyRichSurface(void) {
+static NSColor *RoamRichSurface(void) {
     return [NSColor.systemGrayColor colorWithAlphaComponent:0.12];
 }
-static NSRegularExpression *PlyRichRegex(NSString *pattern) {
+static NSRegularExpression *RoamRichRegex(NSString *pattern) {
     return [NSRegularExpression regularExpressionWithPattern:pattern options:0 error:nil];
 }
-static NSParagraphStyle *PlyRichParagraph(CGFloat spacing, CGFloat lineSpacing,
+static NSParagraphStyle *RoamRichParagraph(CGFloat spacing, CGFloat lineSpacing,
                                             CGFloat indent, CGFloat first, CGFloat tail) {
     NSMutableParagraphStyle *p = [NSMutableParagraphStyle new];
     p.paragraphSpacing = spacing;
@@ -30,15 +30,15 @@ static NSParagraphStyle *PlyRichParagraph(CGFloat spacing, CGFloat lineSpacing,
     p.lineBreakMode = NSLineBreakByWordWrapping;
     return p;
 }
-static void PlyRichAppend(NSMutableAttributedString *out, NSString *s, NSDictionary *attrs) {
+static void RoamRichAppend(NSMutableAttributedString *out, NSString *s, NSDictionary *attrs) {
     [out appendAttributedString:[[NSAttributedString alloc] initWithString:s attributes:attrs]];
 }
-static NSAttributedString *PlyRichInline(NSString *s, CGFloat size, NSFont *font) {
+static NSAttributedString *RoamRichInline(NSString *s, CGFloat size, NSFont *font) {
     // Foundation's Markdown parser can create image attachments. Keep only the alt text.
     static NSRegularExpression *images;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        images = PlyRichRegex(@"!\\[([^\\]]*)\\]\\([^\\n)]*\\)");
+        images = RoamRichRegex(@"!\\[([^\\]]*)\\]\\([^\\n)]*\\)");
     });
     s = [images stringByReplacingMatchesInString:s options:0 range:NSMakeRange(0, s.length)
                                     withTemplate:@"$1"];
@@ -63,8 +63,8 @@ static NSAttributedString *PlyRichInline(NSString *s, CGFloat size, NSFont *font
         NSRange range = [run[1] rangeValue];
         NSFont *f = font;
         if (flags & NSInlinePresentationIntentCode) {
-            f = PlyRichMono(size * .94, NSFontWeightRegular);
-            [result addAttribute:PlyRichInlineCodeAttribute value:@YES range:range];
+            f = RoamRichMono(size * .94, NSFontWeightRegular);
+            [result addAttribute:RoamRichInlineCodeAttribute value:@YES range:range];
         }
         if (flags & NSInlinePresentationIntentStronglyEmphasized)
             f = [NSFontManager.sharedFontManager convertFont:f toHaveTrait:NSBoldFontMask];
@@ -97,7 +97,7 @@ static NSAttributedString *PlyRichInline(NSString *s, CGFloat size, NSFont *font
     // Detect URLs in rendered prose only. Markdown links and inline code retain their own behavior.
     static NSRegularExpression *bareURLs;
     static dispatch_once_t urlsOnce;
-    dispatch_once(&urlsOnce, ^{ bareURLs = PlyRichRegex(@"(?i)\\bhttps?://[^\\s<>\\\"`]+"); });
+    dispatch_once(&urlsOnce, ^{ bareURLs = RoamRichRegex(@"(?i)\\bhttps?://[^\\s<>\\\"`]+"); });
     [bareURLs enumerateMatchesInString:result.string options:0 range:NSMakeRange(0, result.length)
         usingBlock:^(NSTextCheckingResult *match, __unused NSMatchingFlags flags, __unused BOOL *stop) {
         if (!match) return;
@@ -120,7 +120,7 @@ static NSAttributedString *PlyRichInline(NSString *s, CGFloat size, NSFont *font
         }
         if (!range.length) return;
         __block BOOL occupied = NO;
-        for (NSString *attribute in @[PlyRichInlineCodeAttribute, NSLinkAttributeName]) {
+        for (NSString *attribute in @[RoamRichInlineCodeAttribute, NSLinkAttributeName]) {
             [result enumerateAttribute:attribute inRange:range options:0
                 usingBlock:^(id value, __unused NSRange part, BOOL *stop) {
                 if (value) { occupied = YES; *stop = YES; }
@@ -142,11 +142,11 @@ static NSAttributedString *PlyRichInline(NSString *s, CGFloat size, NSFont *font
     }];
     return result;
 }
-static NSString *PlyRichTrim(NSString *s) {
+static NSString *RoamRichTrim(NSString *s) {
     return [s stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
 }
-static NSArray<NSString *> *PlyRichCells(NSString *line) {
-    NSString *s = PlyRichTrim(line);
+static NSArray<NSString *> *RoamRichCells(NSString *line) {
+    NSString *s = RoamRichTrim(line);
     if ([s hasPrefix:@"|"]) s = [s substringFromIndex:1];
     if ([s hasSuffix:@"|"] && ![s hasSuffix:@"\\|"]) s = [s substringToIndex:s.length - 1];
     NSMutableArray *cells = [NSMutableArray new];
@@ -157,23 +157,23 @@ static NSArray<NSString *> *PlyRichCells(NSString *line) {
         if (escaped) { [cell appendFormat:@"%C", c]; escaped = NO; continue; }
         if (c == '\\') { escaped = YES; continue; }
         if (c == '`') code = !code;
-        if (c == '|' && !code) { [cells addObject:PlyRichTrim(cell)]; [cell setString:@""]; }
+        if (c == '|' && !code) { [cells addObject:RoamRichTrim(cell)]; [cell setString:@""]; }
         else [cell appendFormat:@"%C", c];
     }
     if (escaped) [cell appendString:@"\\"];
-    [cells addObject:PlyRichTrim(cell)];
+    [cells addObject:RoamRichTrim(cell)];
     return cells;
 }
-static BOOL PlyRichTableRule(NSString *line) {
+static BOOL RoamRichTableRule(NSString *line) {
     if (![line containsString:@"|"]) return NO;
-    for (NSString *cell in PlyRichCells(line)) {
+    for (NSString *cell in RoamRichCells(line)) {
         NSString *s = [cell stringByReplacingOccurrencesOfString:@":" withString:@""];
         if (s.length < 3 || [s rangeOfCharacterFromSet:
             [[NSCharacterSet characterSetWithCharactersInString:@"-"] invertedSet]].location != NSNotFound) return NO;
     }
     return YES;
 }
-static BOOL PlyRichFence(NSString *trim, unichar *marker, NSUInteger *count) {
+static BOOL RoamRichFence(NSString *trim, unichar *marker, NSUInteger *count) {
     if (!trim.length) return NO;
     unichar c = [trim characterAtIndex:0];
     if (c != '`' && c != '~') return NO;
@@ -184,16 +184,16 @@ static BOOL PlyRichFence(NSString *trim, unichar *marker, NSUInteger *count) {
     if (count) *count = n;
     return YES;
 }
-static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOOL diff) {
-    CGFloat size = plyChatCodeFont * scale;
+static NSAttributedString *RoamRichHighlighted(NSString *code, CGFloat scale, BOOL diff) {
+    CGFloat size = roamChatCodeFont * scale;
     NSMutableAttributedString *out = [[NSMutableAttributedString alloc] initWithString:code attributes:@{
-        NSFontAttributeName:PlyRichMono(size, NSFontWeightRegular),
+        NSFontAttributeName:RoamRichMono(size, NSFontWeightRegular),
         NSForegroundColorAttributeName:NSColor.labelColor
     }];
     static NSRegularExpression *tokens;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        tokens = PlyRichRegex(@"(?m)(//[^\\n]*|#[^\\n]*|/\\*[\\s\\S]*?\\*/)|"
+        tokens = RoamRichRegex(@"(?m)(//[^\\n]*|#[^\\n]*|/\\*[\\s\\S]*?\\*/)|"
             @"(\"(?:\\\\.|[^\"\\\\])*\"|'(?:\\\\.|[^'\\\\])*'|`[^`]*`)|"
             @"(\\b(?:0x[0-9a-fA-F]+|[0-9]+(?:\\.[0-9]+)?)\\b)|"
             @"(\\b(?:let|var|const|fn|func|function|class|struct|enum|trait|impl|pub|use|mod|"
@@ -226,14 +226,14 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
 }
 
 // Draw the code surface underneath text while retaining native selection and wrapping.
-@interface PlyRichLayoutManager : NSLayoutManager
+@interface RoamRichLayoutManager : NSLayoutManager
 @end
-@implementation PlyRichLayoutManager
+@implementation RoamRichLayoutManager
 - (void)drawBackgroundForGlyphRange:(NSRange)glyphRange atPoint:(NSPoint)origin {
     NSTextStorage *storage = self.textStorage;
     if (storage.length) {
         NSRange chars = [self characterRangeForGlyphRange:glyphRange actualGlyphRange:NULL];
-        [storage enumerateAttribute:PlyRichInlineCodeAttribute inRange:chars options:0
+        [storage enumerateAttribute:RoamRichInlineCodeAttribute inRange:chars options:0
                         usingBlock:^(id value, NSRange range, __unused BOOL *stop) {
             if (!value) return;
             NSRange glyphs = [self glyphRangeForCharacterRange:range actualCharacterRange:NULL];
@@ -246,16 +246,16 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
                 if (!part.length || !container) break;
                 NSRect r = [self boundingRectForGlyphRange:part inTextContainer:container];
                 r = NSOffsetRect(NSInsetRect(r, -3, 1), origin.x, origin.y);
-                [PlyRichSurface() setFill];
+                [RoamRichSurface() setFill];
                 [[NSBezierPath bezierPathWithRoundedRect:r xRadius:4 yRadius:4] fill];
                 glyphs = NSMakeRange(NSMaxRange(part), NSMaxRange(glyphs) - NSMaxRange(part));
             }
         }];
-        [storage enumerateAttribute:PlyRichQuoteAttribute inRange:chars options:0
+        [storage enumerateAttribute:RoamRichQuoteAttribute inRange:chars options:0
                         usingBlock:^(NSArray *quote, NSRange range, __unused BOOL *stop) {
             if (!quote) return;
             NSRange full;
-            [storage attribute:PlyRichQuoteAttribute atIndex:range.location longestEffectiveRange:&full
+            [storage attribute:RoamRichQuoteAttribute atIndex:range.location longestEffectiveRange:&full
                        inRange:NSMakeRange(0, storage.length)];
             NSRange glyphs = [self glyphRangeForCharacterRange:full actualCharacterRange:NULL];
             if (!glyphs.length) return;
@@ -270,11 +270,11 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
                 [[NSBezierPath bezierPathWithRoundedRect:r xRadius:scale yRadius:scale] fill];
             }
         }];
-        [storage enumerateAttribute:PlyRichCodeAttribute inRange:chars options:0
+        [storage enumerateAttribute:RoamRichCodeAttribute inRange:chars options:0
                         usingBlock:^(id value, NSRange range, __unused BOOL *stop) {
             if (!value) return;
             NSRange full;
-            [storage attribute:PlyRichCodeAttribute atIndex:range.location longestEffectiveRange:&full
+            [storage attribute:RoamRichCodeAttribute atIndex:range.location longestEffectiveRange:&full
                        inRange:NSMakeRange(0, storage.length)];
             NSRange glyphs = [self glyphRangeForCharacterRange:full actualCharacterRange:NULL];
             if (!glyphs.length) return;
@@ -287,7 +287,7 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
             r.size.width = MAX(1, container.containerSize.width - 2);
             r.origin.y = origin.y + NSMinY(first) + 1;
             r.size.height = MAX(1, NSMaxY(last) - NSMinY(first) + 6);
-            [PlyRichSurface() setFill];
+            [RoamRichSurface() setFill];
             [[NSBezierPath bezierPathWithRoundedRect:r xRadius:9 yRadius:9] fill];
         }];
     }
@@ -296,9 +296,9 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
 @end
 
 // Let keyboard users traverse and activate the same links exposed to accessibility.
-@interface PlyRichTextView : NSTextView
+@interface RoamRichTextView : NSTextView
 @end
-@implementation PlyRichTextView
+@implementation RoamRichTextView
 - (BOOL)selectLinkFrom:(NSUInteger)position backwards:(BOOL)backwards {
     NSTextStorage *storage = self.textStorage;
     if (!storage.length) return NO;
@@ -352,15 +352,15 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
 }
 @end
 
-@interface PlyRichText : NSView <NSTextViewDelegate, NSLayoutManagerDelegate>
+@interface RoamRichText : NSView <NSTextViewDelegate, NSLayoutManagerDelegate>
 @property(copy) void (^openURL)(NSString *);
 - (void)updateText:(NSString *)text scale:(CGFloat)scale;
 - (CGFloat)heightForWidth:(CGFloat)width;
 @end
-@implementation PlyRichText {
+@implementation RoamRichText {
     NSTextView *_textView;
     NSTextStorage *_storage;
-    PlyRichLayoutManager *_manager;
+    RoamRichLayoutManager *_manager;
     NSTextContainer *_container;
     NSString *_source;
     CGFloat _scale, _lastWidth, _height;
@@ -379,14 +379,14 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
     _blocks = [NSMutableArray new];
     _buttons = [NSMutableArray new];
     _storage = [NSTextStorage new];
-    _manager = [PlyRichLayoutManager new];
+    _manager = [RoamRichLayoutManager new];
     _manager.delegate=self;
     _container = [[NSTextContainer alloc] initWithSize:NSMakeSize(1, CGFLOAT_MAX)];
     _container.lineFragmentPadding = 0;
     _container.widthTracksTextView = NO;
     [_storage addLayoutManager:_manager];
     [_manager addTextContainer:_container];
-    _textView = [[PlyRichTextView alloc] initWithFrame:NSZeroRect textContainer:_container];
+    _textView = [[RoamRichTextView alloc] initWithFrame:NSZeroRect textContainer:_container];
     _textView.delegate=self;
     _textView.editable = NO;
     _textView.selectable = YES;
@@ -405,7 +405,7 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
 - (BOOL)layoutManager:(NSLayoutManager *)manager shouldBreakLineByWordBeforeCharacterAtIndex:(NSUInteger)index {
     if (!index || index>=_storage.length) return YES;
     NSRange run;
-    if (![_storage attribute:PlyRichInlineCodeAttribute atIndex:index effectiveRange:&run] ||
+    if (![_storage attribute:RoamRichInlineCodeAttribute atIndex:index effectiveRange:&run] ||
         index==run.location) return YES;
     return [NSCharacterSet.whitespaceAndNewlineCharacterSet characterIsMember:[_storage.string characterAtIndex:index-1]];
 }
@@ -416,34 +416,34 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
     return YES;
 }
 - (void)appendProse:(NSString *)line to:(NSMutableAttributedString *)out {
-    CGFloat s = plyChatFont * _scale;
-    NSString *trim = PlyRichTrim(line);
+    CGFloat s = roamChatFont * _scale;
+    NSString *trim = RoamRichTrim(line);
     if (!trim.length) {
-        PlyRichAppend(out, @"\n", @{NSFontAttributeName:PlyRichFont(7 * _scale, NSFontWeightRegular),
-            NSParagraphStyleAttributeName:PlyRichParagraph(0, 0, 0, 0, 0)});
+        RoamRichAppend(out, @"\n", @{NSFontAttributeName:RoamRichFont(7 * _scale, NSFontWeightRegular),
+            NSParagraphStyleAttributeName:RoamRichParagraph(0, 0, 0, 0, 0)});
         return;
     }
     NSUInteger heading = 0;
     while (heading < MIN((NSUInteger)6, trim.length) && [trim characterAtIndex:heading] == '#') heading++;
-    NSFont *font = PlyRichFont(s, NSFontWeightRegular);
+    NSFont *font = RoamRichFont(s, NSFontWeightRegular);
     CGFloat indent = 0, first = 0, tail = 0, spacing = 2 * _scale;
     NSString *prefix = @"";
     NSUInteger quoteDepth = 0;
     if (heading && heading < trim.length && [trim characterAtIndex:heading] == ' ') {
-        trim = PlyRichTrim([trim substringFromIndex:heading + 1]);
-        font = PlyRichFont((heading == 1 ? 20 : heading == 2 ? 17 : 15) * _scale, NSFontWeightSemibold);
+        trim = RoamRichTrim([trim substringFromIndex:heading + 1]);
+        font = RoamRichFont((heading == 1 ? 20 : heading == 2 ? 17 : 15) * _scale, NSFontWeightSemibold);
         spacing = 5 * _scale;
     } else if ([trim hasPrefix:@">"]) {
         while ([trim hasPrefix:@">"] && quoteDepth < 6) {
             quoteDepth++;
-            trim = PlyRichTrim([trim substringFromIndex:1]);
+            trim = RoamRichTrim([trim substringFromIndex:1]);
         }
         indent = (10 + 14 * quoteDepth) * _scale;
         first = indent;
     } else {
         static NSRegularExpression *list;
         static dispatch_once_t once;
-        dispatch_once(&once, ^{ list = PlyRichRegex(@"^(?:([-*+])|([0-9]+[.)]))\\s+"); });
+        dispatch_once(&once, ^{ list = RoamRichRegex(@"^(?:([-*+])|([0-9]+[.)]))\\s+"); });
         NSTextCheckingResult *match = [list firstMatchInString:trim options:0 range:NSMakeRange(0, trim.length)];
         if (match) {
             NSUInteger leading = [line rangeOfString:trim].location;
@@ -458,26 +458,26 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
             first = depth; indent = depth + 20 * _scale;
         }
     }
-    NSMutableAttributedString *p = [PlyRichInline(trim, s, font) mutableCopy];
+    NSMutableAttributedString *p = [RoamRichInline(trim, s, font) mutableCopy];
     if (prefix.length) {
         NSAttributedString *lead = [[NSAttributedString alloc] initWithString:prefix attributes:@{
             NSFontAttributeName:font, NSForegroundColorAttributeName:NSColor.secondaryLabelColor}];
         [p insertAttributedString:lead atIndex:0];
     }
-    NSMutableParagraphStyle *style = [PlyRichParagraph(spacing, 0, indent, first, tail) mutableCopy];
-    style.minimumLineHeight = plyChatLine * _scale;
+    NSMutableParagraphStyle *style = [RoamRichParagraph(spacing, 0, indent, first, tail) mutableCopy];
+    style.minimumLineHeight = roamChatLine * _scale;
     NSArray *quote = quoteDepth ? @[@(quoteDepth), @(_scale)] : nil;
     if (p.length) {
         [p addAttribute:NSParagraphStyleAttributeName value:style range:NSMakeRange(0, p.length)];
-        if (quote) [p addAttribute:PlyRichQuoteAttribute value:quote range:NSMakeRange(0, p.length)];
+        if (quote) [p addAttribute:RoamRichQuoteAttribute value:quote range:NSMakeRange(0, p.length)];
     }
     [out appendAttributedString:p];
     NSMutableDictionary *end = [@{NSFontAttributeName:font, NSParagraphStyleAttributeName:style} mutableCopy];
-    if (quote) end[PlyRichQuoteAttribute] = quote;
-    PlyRichAppend(out, @"\n", end);
+    if (quote) end[RoamRichQuoteAttribute] = quote;
+    RoamRichAppend(out, @"\n", end);
 }
 - (void)appendTable:(NSArray<NSString *> *)lines to:(NSMutableAttributedString *)out {
-    NSMutableArray<NSString *> *header = [PlyRichCells(lines[0]) mutableCopy];
+    NSMutableArray<NSString *> *header = [RoamRichCells(lines[0]) mutableCopy];
     // A single strong span can cross the column separator. Native table
     // cells parse independently and the header already uses semibold.
     if (header.count > 1 && [header.firstObject hasPrefix:@"**"] &&
@@ -498,10 +498,10 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
     }
     for (NSUInteger row = 0; row < lines.count; row++) {
         if (row == 1) continue;
-        NSArray *cells = row ? PlyRichCells(lines[row]) : header;
+        NSArray *cells = row ? RoamRichCells(lines[row]) : header;
         for (NSUInteger col = 0; col < MIN(columns, cells.count); col++) {
-            NSFont *font = PlyRichFont(size, row ? NSFontWeightRegular : NSFontWeightSemibold);
-            NSAttributedString *cell = PlyRichInline(cells[col], size, font);
+            NSFont *font = RoamRichFont(size, row ? NSFontWeightRegular : NSFontWeightSemibold);
+            NSAttributedString *cell = RoamRichInline(cells[col], size, font);
             CGFloat longest = [minimum[col] doubleValue];
             for (NSString *word in [cell.string componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet]) {
                 CGFloat wordWidth = [word sizeWithAttributes:@{NSFontAttributeName:font}].width;
@@ -523,7 +523,7 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
             for (NSString *label in header) [self appendProse:label to:out];
         }
         for (NSUInteger row = 2; row < lines.count; row++) {
-            NSArray *cells = row ? PlyRichCells(lines[row]) : header;
+            NSArray *cells = row ? RoamRichCells(lines[row]) : header;
             for (NSUInteger col = 0; col < columns; col++) {
                 NSString *label = col < header.count ? header[col] : @"";
                 NSString *value = col < cells.count ? cells[col] : @"";
@@ -531,8 +531,8 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
                 NSString *field = label.length ? [NSString stringWithFormat:@"**%@**: %@", label, value] : value;
                 [self appendProse:field to:out];
             }
-            PlyRichAppend(out, @"\n", @{NSFontAttributeName:PlyRichFont(7 * _scale, NSFontWeightRegular),
-                NSParagraphStyleAttributeName:PlyRichParagraph(0, 0, 0, 0, 0)});
+            RoamRichAppend(out, @"\n", @{NSFontAttributeName:RoamRichFont(7 * _scale, NSFontWeightRegular),
+                NSParagraphStyleAttributeName:RoamRichParagraph(0, 0, 0, 0, 0)});
         }
         return;
     }
@@ -552,7 +552,7 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
     NSUInteger row = 0;
     for (NSUInteger i = 0; i < lines.count; i++) {
         if (i == 1) continue;
-        NSArray *cells = i ? PlyRichCells(lines[i]) : header;
+        NSArray *cells = i ? RoamRichCells(lines[i]) : header;
         for (NSUInteger col = 0; col < columns; col++) {
             NSTextTableBlock *block = [[NSTextTableBlock alloc] initWithTable:table startingRow:row
                 rowSpan:1 startingColumn:col columnSpan:1];
@@ -565,17 +565,17 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
             NSMutableParagraphStyle *style = [NSMutableParagraphStyle new];
             style.textBlocks = @[block];
             style.lineBreakMode = NSLineBreakByWordWrapping;
-            NSFont *font = PlyRichFont(size, row ? NSFontWeightRegular : NSFontWeightSemibold);
+            NSFont *font = RoamRichFont(size, row ? NSFontWeightRegular : NSFontWeightSemibold);
             NSString *cell = col < cells.count ? cells[col] : @"";
-            NSMutableAttributedString *p = [PlyRichInline(cell, size, font) mutableCopy];
+            NSMutableAttributedString *p = [RoamRichInline(cell, size, font) mutableCopy];
             if (p.length) [p addAttribute:NSParagraphStyleAttributeName value:style range:NSMakeRange(0, p.length)];
             [out appendAttributedString:p];
-            PlyRichAppend(out, @"\n", @{NSFontAttributeName:font, NSParagraphStyleAttributeName:style});
+            RoamRichAppend(out, @"\n", @{NSFontAttributeName:font, NSParagraphStyleAttributeName:style});
         }
         row++;
     }
-    PlyRichAppend(out, @"\n", @{NSFontAttributeName:PlyRichFont(6 * _scale, NSFontWeightRegular),
-        NSParagraphStyleAttributeName:PlyRichParagraph(0, 0, 0, 0, 0)});
+    RoamRichAppend(out, @"\n", @{NSFontAttributeName:RoamRichFont(6 * _scale, NSFontWeightRegular),
+        NSParagraphStyleAttributeName:RoamRichParagraph(0, 0, 0, 0, 0)});
 }
 - (void)appendCode:(NSString *)code language:(NSString *)language key:(NSUInteger)key
                 to:(NSMutableAttributedString *)out {
@@ -586,31 +586,31 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
     NSString *shown = canCollapse && !expanded ?
         [[lines subarrayWithRange:NSMakeRange(0, 12)] componentsJoinedByString:@"\n"] : code;
     NSString *label = language.length ? language : @"Code";
-    NSMutableParagraphStyle *headerStyle = [PlyRichParagraph(0, 0, 12 * _scale, 12 * _scale, 90 * _scale) mutableCopy];
+    NSMutableParagraphStyle *headerStyle = [RoamRichParagraph(0, 0, 12 * _scale, 12 * _scale, 90 * _scale) mutableCopy];
     headerStyle.minimumLineHeight = 30 * _scale;
     headerStyle.paragraphSpacing = 6 * _scale;
-    NSMutableDictionary *header = [@{NSFontAttributeName:PlyRichFont(12 * _scale, NSFontWeightMedium),
+    NSMutableDictionary *header = [@{NSFontAttributeName:RoamRichFont(12 * _scale, NSFontWeightMedium),
         NSForegroundColorAttributeName:NSColor.secondaryLabelColor,
-        NSParagraphStyleAttributeName:headerStyle, PlyRichCodeAttribute:@(key),
-        PlyRichHeaderAttribute:@(key)} mutableCopy];
-    PlyRichAppend(out, [label stringByAppendingString:@"\n"], header);
+        NSParagraphStyleAttributeName:headerStyle, RoamRichCodeAttribute:@(key),
+        RoamRichHeaderAttribute:@(key)} mutableCopy];
+    RoamRichAppend(out, [label stringByAppendingString:@"\n"], header);
     NSUInteger headerEnd = out.length;
     BOOL diff = [@[@"diff", @"patch"] containsObject:language.lowercaseString];
-    NSMutableAttributedString *body = [PlyRichHighlighted(shown, _scale, diff) mutableCopy];
+    NSMutableAttributedString *body = [RoamRichHighlighted(shown, _scale, diff) mutableCopy];
     if (body.length) {
         [body addAttribute:NSParagraphStyleAttributeName
-                     value:PlyRichParagraph(0, 2 * _scale, 12 * _scale, 12 * _scale, 12 * _scale)
+                     value:RoamRichParagraph(0, 2 * _scale, 12 * _scale, 12 * _scale, 12 * _scale)
                      range:NSMakeRange(0, body.length)];
-        [body addAttribute:PlyRichCodeAttribute value:@(key) range:NSMakeRange(0, body.length)];
+        [body addAttribute:RoamRichCodeAttribute value:@(key) range:NSMakeRange(0, body.length)];
     }
     [out appendAttributedString:body];
-    PlyRichAppend(out, @"\n", @{NSFontAttributeName:PlyRichMono(plyChatCodeFont * _scale, NSFontWeightRegular),
-        NSParagraphStyleAttributeName:PlyRichParagraph(0, 2 * _scale, 12 * _scale, 12 * _scale, 12 * _scale),
-        PlyRichCodeAttribute:@(key)});
+    RoamRichAppend(out, @"\n", @{NSFontAttributeName:RoamRichMono(roamChatCodeFont * _scale, NSFontWeightRegular),
+        NSParagraphStyleAttributeName:RoamRichParagraph(0, 2 * _scale, 12 * _scale, 12 * _scale, 12 * _scale),
+        RoamRichCodeAttribute:@(key)});
     [_blocks addObject:@{@"key":@(key), @"header":[NSValue valueWithRange:NSMakeRange(start, headerEnd - start)],
         @"code":code, @"collapse":@(canCollapse), @"expanded":@(expanded)}];
-    PlyRichAppend(out, @"\n", @{NSFontAttributeName:PlyRichFont(7 * _scale, NSFontWeightRegular),
-        NSParagraphStyleAttributeName:PlyRichParagraph(0, 0, 0, 0, 0)});
+    RoamRichAppend(out, @"\n", @{NSFontAttributeName:RoamRichFont(7 * _scale, NSFontWeightRegular),
+        NSParagraphStyleAttributeName:RoamRichParagraph(0, 0, 0, 0, 0)});
 }
 - (void)render {
     _lastWidth = -1;
@@ -620,24 +620,24 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
     NSArray<NSString *> *lines = [(_source ?: @"") componentsSeparatedByString:@"\n"];
     NSUInteger codeKey = 0;
     for (NSUInteger i = 0; i < lines.count; i++) {
-        NSString *line = lines[i], *trim = PlyRichTrim(line);
+        NSString *line = lines[i], *trim = RoamRichTrim(line);
         unichar marker = 0; NSUInteger count = 0;
-        if (PlyRichFence(trim, &marker, &count)) {
-            NSString *language = PlyRichTrim([trim substringFromIndex:count]);
+        if (RoamRichFence(trim, &marker, &count)) {
+            NSString *language = RoamRichTrim([trim substringFromIndex:count]);
             language = [language componentsSeparatedByCharactersInSet:NSCharacterSet.whitespaceCharacterSet].firstObject ?: @"";
             NSMutableArray *code = [NSMutableArray new];
             for (i++; i < lines.count; i++) {
-                NSString *candidate = PlyRichTrim(lines[i]);
+                NSString *candidate = RoamRichTrim(lines[i]);
                 unichar m = 0; NSUInteger n = 0;
-                if (PlyRichFence(candidate, &m, &n) && m == marker && n >= count &&
-                    !PlyRichTrim([candidate substringFromIndex:n]).length) break;
+                if (RoamRichFence(candidate, &m, &n) && m == marker && n >= count &&
+                    !RoamRichTrim([candidate substringFromIndex:n]).length) break;
                 [code addObject:lines[i]];
             }
             [self appendCode:[code componentsJoinedByString:@"\n"] language:language key:++codeKey to:out];
-        } else if (i + 1 < lines.count && [line containsString:@"|"] && PlyRichTableRule(lines[i + 1])) {
+        } else if (i + 1 < lines.count && [line containsString:@"|"] && RoamRichTableRule(lines[i + 1])) {
             _hasTables = YES;
             NSMutableArray *table = [NSMutableArray arrayWithObjects:line, lines[++i], nil];
-            while (i + 1 < lines.count && [lines[i + 1] containsString:@"|"] && PlyRichTrim(lines[i + 1]).length)
+            while (i + 1 < lines.count && [lines[i + 1] containsString:@"|"] && RoamRichTrim(lines[i + 1]).length)
                 [table addObject:lines[++i]];
             [self appendTable:table to:out];
         } else {
@@ -685,7 +685,7 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
             if (button) {
                 [previous removeObjectForKey:tag];
             } else {
-                button = [PlyAgentButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"doc.on.doc"
+                button = [RoamAgentButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"doc.on.doc"
                     accessibilityDescription:nil] target:self action:@selector(codeAction:)];
                 button.bordered = NO;
                 button.contentTintColor = NSColor.secondaryLabelColor;
@@ -719,7 +719,7 @@ static NSAttributedString *PlyRichHighlighted(NSString *code, CGFloat scale, BOO
         else [_expanded addObject:number];
         [self render];
         [self.superview setNeedsLayout:YES];
-        [NSNotificationCenter.defaultCenter postNotificationName:PlyRichTextDidChangeHeight object:self];
+        [NSNotificationCenter.defaultCenter postNotificationName:RoamRichTextDidChangeHeight object:self];
     } else {
         for (NSDictionary *block in _blocks) if ([block[@"key"] unsignedIntegerValue] == key) {
             NSPasteboard *pasteboard = NSPasteboard.generalPasteboard;

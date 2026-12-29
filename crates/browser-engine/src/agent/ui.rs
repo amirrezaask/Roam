@@ -9,23 +9,23 @@ fn render_interval(cost: Duration) -> Duration {
 }
 
 unsafe extern "C" {
-    fn ply_agent_create(pane: i32) -> *mut c_void;
-    fn ply_agent_model(p: *mut c_void, bytes: *const u8, n: usize);
-    fn ply_agent_visible(p: *mut c_void) -> bool;
-    fn ply_agent_event() -> *const c_char;
-    fn ply_agent_executable() -> *const c_char;
-    fn ply_agent_login(bytes: *const u8, n: usize);
-    fn ply_agent_notify(id: i32, bytes: *const u8, n: usize);
-    fn ply_agent_command(id: i32, code: i32);
+    fn roam_agent_create(pane: i32) -> *mut c_void;
+    fn roam_agent_model(p: *mut c_void, bytes: *const u8, n: usize);
+    fn roam_agent_visible(p: *mut c_void) -> bool;
+    fn roam_agent_event() -> *const c_char;
+    fn roam_agent_executable() -> *const c_char;
+    fn roam_agent_login(bytes: *const u8, n: usize);
+    fn roam_agent_notify(id: i32, bytes: *const u8, n: usize);
+    fn roam_agent_command(id: i32, code: i32);
 }
 pub(super) fn login(url: &str) {
     // SAFETY: URL bytes are borrowed synchronously on the main thread.
-    unsafe { ply_agent_login(url.as_ptr(), url.len()) }
+    unsafe { roam_agent_login(url.as_ptr(), url.len()) }
 }
 fn executable() -> String {
     // SAFETY: AppKit returns an autoreleased string valid through this copy.
     unsafe {
-        CStr::from_ptr(ply_agent_executable())
+        CStr::from_ptr(roam_agent_executable())
             .to_string_lossy()
             .into_owned()
     }
@@ -33,7 +33,7 @@ fn executable() -> String {
 fn next() -> Option<Value> {
     // SAFETY: the main-thread queue holds the current buffer until the next pop.
     unsafe {
-        let ptr = ply_agent_event();
+        let ptr = roam_agent_event();
         if ptr.is_null() {
             return None;
         }
@@ -44,7 +44,7 @@ fn next() -> Option<Value> {
 impl Hub {
     pub(super) fn notice(&self, id: usize, message: &str) {
         // SAFETY: the notification API copies the bytes before returning.
-        unsafe { ply_agent_notify(id as i32, message.as_ptr(), message.len()) }
+        unsafe { roam_agent_notify(id as i32, message.as_ptr(), message.len()) }
     }
     fn event(&mut self, mut e: Value) {
         let Some(id) = e["paneID"].as_u64().map(|n| n as usize) else {
@@ -205,7 +205,7 @@ impl Hub {
             if active && !s.busy() {
                 continue;
             }
-            rows.push(json!({"owner":id,"id":s.key,"name":if s.title.is_empty(){"New conversation"}else{&s.title},"preview":summary(&s.draft.text),"originator":"Ply","state":s.state(),"cwd":s.draft.cwd}));
+            rows.push(json!({"owner":id,"id":s.key,"name":if s.title.is_empty(){"New conversation"}else{&s.title},"preview":summary(&s.draft.text),"originator":"Roam","state":s.state(),"cwd":s.draft.cwd}));
         }
         if !active {
             for (key, draft) in self.store.drafts.iter().rev() {
@@ -216,7 +216,7 @@ impl Hub {
                         || !draft.queue.is_empty()
                         || !draft.uncertain.is_empty())
                 {
-                    rows.push(json!({"id":key,"name":"Saved draft","preview":summary(&draft.text),"originator":"Ply","cwd":draft.cwd}));
+                    rows.push(json!({"id":key,"name":"Saved draft","preview":summary(&draft.text),"originator":"Roam","cwd":draft.cwd}));
                 }
             }
             let mut ids: std::collections::BTreeSet<_> =
@@ -273,7 +273,7 @@ impl crate::Engine {
             return false;
         }
         // SAFETY: the tile retains its AppKit child until close_pane.
-        let Some(view) = std::ptr::NonNull::new(unsafe { ply_agent_create(id as i32) }) else {
+        let Some(view) = std::ptr::NonNull::new(unsafe { roam_agent_create(id as i32) }) else {
             return false;
         };
         let cwd = self
@@ -303,7 +303,7 @@ impl crate::Engine {
     }
     pub fn agent_command(&mut self, id: usize, code: i32) {
         // SAFETY: AppKit resolves the identifier against live views.
-        unsafe { ply_agent_command(id as i32, code) }
+        unsafe { roam_agent_command(id as i32, code) }
     }
     pub fn agent_busy(&self, id: usize) -> bool {
         self.agents.sessions.get(&id).is_some_and(Session::busy)
@@ -344,7 +344,7 @@ impl crate::Engine {
                     continue;
                 };
                 // SAFETY: the registered surface is retained and queried on the main thread.
-                let visible = unsafe { ply_agent_visible(view.as_ptr()) };
+                let visible = unsafe { roam_agent_visible(view.as_ptr()) };
                 let s = hub.sessions.get_mut(&id).unwrap();
                 if !visible {
                     if !s.dirty && s.deferred {
@@ -366,7 +366,7 @@ impl crate::Engine {
                         model["deferTranscript"] = json!(true);
                         let data = serde_json::to_vec(&model).unwrap_or_default();
                         // SAFETY: AppKit copies the borrowed JSON synchronously.
-                        unsafe { ply_agent_model(view.as_ptr(), data.as_ptr(), data.len()) };
+                        unsafe { roam_agent_model(view.as_ptr(), data.as_ptr(), data.len()) };
                     }
                 } else {
                     if !s.dirty && !s.deferred {
@@ -388,7 +388,7 @@ impl crate::Engine {
                     }
                     if let Ok(data) = serde_json::to_vec(&model) {
                         // SAFETY: the registered surface is retained and the bridge decodes synchronously.
-                        unsafe { ply_agent_model(view.as_ptr(), data.as_ptr(), data.len()) };
+                        unsafe { roam_agent_model(view.as_ptr(), data.as_ptr(), data.len()) };
                         let s = hub.sessions.get_mut(&id).unwrap();
                         s.delivery_version = version;
                         s.turns.delivered();
@@ -421,10 +421,10 @@ impl crate::Engine {
 impl crate::Engine {
     pub fn agent_probe(&self, id: usize, code: i32) -> bool {
         unsafe extern "C" {
-            fn ply_agent_probe(pane: i32, code: i32) -> bool;
+            fn roam_agent_probe(pane: i32, code: i32) -> bool;
         }
         // SAFETY: identifiers only. The native probe requires the isolated test environment.
-        unsafe { ply_agent_probe(id as i32, code) }
+        unsafe { roam_agent_probe(id as i32, code) }
     }
 }
 

@@ -3,7 +3,7 @@
 typedef struct {
     uint64_t id;
     bool allow;
-} PlyPermissionResult;
+} RoamPermissionResult;
 
 static NSAlert *permissionAlert;
 static uint64_t permissionId;
@@ -12,9 +12,9 @@ static NSMutableArray<NSValue *> *permissionResults;
 static uint64_t notificationRequest;
 
 static void permissionResult(uint64_t identifier, BOOL allowed) {
-    PlyPermissionResult result = {identifier, allowed};
+    RoamPermissionResult result = {identifier, allowed};
     if (!permissionResults) permissionResults = [NSMutableArray array];
-    [permissionResults addObject:[NSValue valueWithBytes:&result objCType:@encode(PlyPermissionResult)]];
+    [permissionResults addObject:[NSValue valueWithBytes:&result objCType:@encode(RoamPermissionResult)]];
 }
 
 static void authorizeNotifications(uint64_t identifier) {
@@ -27,8 +27,8 @@ static void authorizeNotifications(uint64_t identifier) {
                 permissionResult(identifier, granted && !error);
                 if ((!granted || error) && root().window && !root().window.attachedSheet) {
                     NSAlert *alert = [NSAlert new];
-                    alert.messageText = @"Ply can’t send notifications";
-                    alert.informativeText = @"Check System Settings → Notifications → Ply, then try again.";
+                    alert.messageText = @"Roam can’t send notifications";
+                    alert.informativeText = @"Check System Settings → Notifications → Roam, then try again.";
                     [alert addButtonWithTitle:@"OK"];
                     [alert beginSheetModalForWindow:root().window completionHandler:nil];
                 }
@@ -36,7 +36,7 @@ static void authorizeNotifications(uint64_t identifier) {
         }];
 }
 
-bool ply_permission_visible(void *handle, uint64_t pending) {
+bool roam_permission_visible(void *handle, uint64_t pending) {
     if (!handle || !NSThread.isMainThread)
         return false;
     NSView *view = (__bridge NSView *)handle;
@@ -49,10 +49,10 @@ bool ply_permission_visible(void *handle, uint64_t pending) {
            !view.isHiddenOrHasHiddenAncestor && !NSIsEmptyRect(view.visibleRect);
 }
 
-bool ply_permission_show(uint64_t identifier, void *handle, const unsigned char *originBytes,
+bool roam_permission_show(uint64_t identifier, void *handle, const unsigned char *originBytes,
                          size_t originLength, const unsigned char *descriptionBytes,
                          size_t descriptionLength, bool notifications) {
-    if (!ply_permission_visible(handle, 0) || permissionAlert || root().window.attachedSheet)
+    if (!roam_permission_visible(handle, 0) || permissionAlert || root().window.attachedSheet)
         return false;
     NSString *origin = [[NSString alloc] initWithBytes:originBytes
                                                 length:originLength
@@ -88,7 +88,7 @@ bool ply_permission_show(uint64_t identifier, void *handle, const unsigned char 
     return true;
 }
 
-bool ply_permission_result(PlyPermissionResult *result) {
+bool roam_permission_result(RoamPermissionResult *result) {
     NSValue *entry = permissionResults.firstObject;
     if (!entry)
         return false;
@@ -97,7 +97,7 @@ bool ply_permission_result(PlyPermissionResult *result) {
     return true;
 }
 
-void ply_permission_cancel(uint64_t identifier) {
+void roam_permission_cancel(uint64_t identifier) {
     if (notificationRequest == identifier) notificationRequest = 0;
     if (permissionAlert && permissionId == identifier) {
         NSWindow *sheet = permissionAlert.window;

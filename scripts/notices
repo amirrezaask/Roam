@@ -156,9 +156,9 @@ def shipped_packages(meta):
     packages = {p["id"]: p for p in meta["packages"]}
     nodes = {n["id"]: n for n in meta["resolve"]["nodes"]}
     roots = [p["id"] for p in packages.values()
-             if p["name"] == "ply" and p["id"] in meta["workspace_members"]]
+             if p["name"] == "roam" and p["id"] in meta["workspace_members"]]
     if len(roots) != 1:
-        raise ValueError("expected one workspace package named ply")
+        raise ValueError("expected one workspace package named roam")
     seen = set()
     pending = list(roots)
     while pending:
@@ -233,7 +233,7 @@ def collect(meta):
     # Supply the corresponding standard license texts alongside those notices.
     for name in ("MIT-SPDX.txt", "flatbuffers-Apache-2.0.txt", "BSD-3-Clause-SPDX.txt"):
         reference(f"Standard license {name}", supplement(name))
-    output = ["Ply third-party notices", f"Target: {PLATFORM}",
+    output = ["Roam third-party notices", f"Target: {PLATFORM}",
               "Rust runtime dependencies are selected from the locked Cargo graph. "
               "CEF license and Chromium credits are included separately.",
               "", "Release review"]
@@ -255,8 +255,8 @@ def main():
         cef_credits = args.sdk_dir / "CREDITS.html"
         read_text(cef_license)
         read_text(cef_credits)
-        ply_license = ROOT / "LICENSE"
-        read_text(ply_license)
+        roam_license = ROOT / "LICENSE"
+        read_text(roam_license)
         notices, reviews = collect(metadata())
         args.resources_dir.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=args.resources_dir) as temporary:
@@ -264,7 +264,7 @@ def main():
             (stage / "THIRD_PARTY_NOTICES.txt").write_text(notices, encoding="utf-8")
             shutil.copyfile(cef_license, stage / "CEF-LICENSE.txt")
             shutil.copyfile(cef_credits, stage / "CEF-CREDITS.html")
-            shutil.copyfile(ply_license, stage / "PLY-LICENSE.txt")
+            shutil.copyfile(roam_license, stage / "ROAM-LICENSE.txt")
             for path in stage.iterdir():
                 os.replace(path, args.resources_dir / path.name)
         for review in reviews:

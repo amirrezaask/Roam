@@ -1,4 +1,4 @@
-# Ply pane interview
+# Roam pane interview
 
 [Roadmap](implementation-plan.md) · [Interactive Agent study](agent-study.html)
 
@@ -7,15 +7,15 @@
 - Browser, Terminal and Agent share the same tiling, focus, motion, zoom, detach and contextual toolbar conventions. Keep tabs and flat tab groups. An Agent pane chooses its working directory in its own UI. No project layer.
 - Offer a native type picker on split, dedicated shortcuts and configurable defaults. Command-T still creates an empty browser tab.
 - Switching tabs leaves shells and agent runs alive. Quitting ends terminal processes. Preserve Agent conversations independently. Never recreate pane layouts or terminal sessions at launch. If turns are running, confirm quit before interrupting them. Cancelling quit leaves the workspace running.
-- Embed Ghostty's engine with Ply-owned UI and configuration. Implement Codex first through its official app-server. Keep the primary interface native with Rust, Rune and AppKit.
+- Embed Ghostty's engine with Roam-owned UI and configuration. Implement Codex first through its official app-server. Keep the primary interface native with Rust, Rune and AppKit.
 - Eventually support terminal links, explicit pane attachments, page inspection and screenshots, terminal interaction, and permission-controlled pane management. The initial agent has no implicit access to sibling panes.
 - Safari guides browser chrome, Rex guides motion and tiling, T3 Code guides the Agent composer and conversation. The HTML study simulates controls only. It never runs a command or sends a prompt.
 
 ## Evidence and proposed design
 
-The [desktop screenshot](https://t3.codes/_astro/app-desktop.BHuzLVLF_Z6r9qf.webp) separates a narrow conversation column from project and activity rails. The [compact conversation](https://t3.codes/_astro/phone-thread.DHi54SHW_sIVls.webp) and [review](https://t3.codes/_astro/phone-review.DVcH2VSu_Z2tO3lY.webp) are useful references for split widths. Keep the center column. Ply already owns navigation. Defer a dedicated Diff pane. Inline review remains a proposal.
+The [desktop screenshot](https://t3.codes/_astro/app-desktop.BHuzLVLF_Z6r9qf.webp) separates a narrow conversation column from project and activity rails. The [compact conversation](https://t3.codes/_astro/phone-thread.DHi54SHW_sIVls.webp) and [review](https://t3.codes/_astro/phone-review.DVcH2VSu_Z2tO3lY.webp) are useful references for split widths. Keep the center column. Roam already owns navigation. Defer a dedicated Diff pane. Inline review remains a proposal.
 
-| Inspected source | Implication for Ply |
+| Inspected source | Implication for Roam |
 | --- | --- |
 | [ChatComposer](https://github.com/pingdotgg/t3code/blob/main/apps/web/src/components/chat/ChatComposer.tsx) and [send handling](https://github.com/pingdotgg/t3code/blob/main/apps/web/src/components/chat/useComposerSend.ts) | Separate ordinary drafts, queued edits and answers to agent questions. Bind asynchronous attachments to the originating draft. Recheck the active turn and approvals after uploads. Preserve first responder, selection and IME composition. |
 | [ChatView](https://github.com/pingdotgg/t3code/blob/main/apps/web/src/components/ChatView.tsx) and [composer surface](https://github.com/pingdotgg/t3code/blob/main/apps/web/src/components/chat/ComposerSurface.tsx) | Keep prompt editing local. Reserve a stable send position. Anchor approvals above the composer. Let controls compact according to pane width. Never steal the draft or focus when a request arrives. |
@@ -34,11 +34,11 @@ The [official protocol](https://developers.openai.com/codex/app-server/) and gen
 
 ## Terminal decisions · round three
 
-- **Appearance.** Use a borderless terminal that blends into Ply. The contextual toolbar offers Find, Clear, a clickable working directory and shell label, plus shared pane controls. Directory actions include Show in Finder, Copy Path and Open Agent Here.
+- **Appearance.** Use a borderless terminal that blends into Roam. The contextual toolbar offers Find, Clear, a clickable working directory and shell label, plus shared pane controls. Directory actions include Show in Finder, Copy Path and Open Agent Here.
 - **Configuration.** Expose all terminal preferences in native Settings. Include font family, size, weight, ligatures, line height, letter spacing, cursor shape, blinking and animation, colors, transparency, scrollback, shell, startup commands, environment variables, padding, bell, mouse behavior and keyboard shortcuts. Keep sensitive environment values out of Git Sync.
 - **Creation.** Inherit the focused Terminal or Agent pane's local working directory when available. Otherwise start in the user's home directory.
 - **Shell integration.** Track directory, running process and exit status. Support dynamic titles, previous-prompt navigation, selecting command output, copying the last command and desktop notifications for long-running commands. Notifications are the only advanced feature selected in round three.
-- **Input.** Forward keys to the terminal except explicit Ply shortcuts. Offer temporary passthrough for terminal applications with a visible indicator and an accessible way out.
+- **Input.** Forward keys to the terminal except explicit Roam shortcuts. Offer temporary passthrough for terminal applications with a visible indicator and an accessible way out.
 - **Search.** Place a compact Find field in the upper-right corner of the current pane. Also offer search across live terminal panes in the command palette.
 - **Links.** Make Command-click behavior configurable. Open web links in an adjacent Browser pane, files in the chosen external editor and directories in Finder. Allow for a future native preview or editor.
 - **Lifecycle.** Keep processes running when switching tabs. Confirm close only when a foreground job is running. On quit, end terminal processes. Do not restore terminal sessions, scrollback, commands, working directories or terminal-specific state. Shell-managed history remains the shell's responsibility.
@@ -48,11 +48,11 @@ The [official protocol](https://developers.openai.com/codex/app-server/) and gen
 
 - Each Agent pane displays one active conversation and a built-in subagent activity viewer. Allow opening a subagent in its own pane when the harness exposes an independently accessible thread. Reuse its identity, preserve its link to the parent and avoid starting a second run. Keep activity visible in the parent when promotion is unavailable.
 - Dedicated Diff, Editor and other utility panes are future work. Keep them out of the current milestones.
-- Switching tabs retains live layouts. Restarting Ply never recreates pane layouts, placeholder tiles or shells. Agent conversations remain available to reopen independently. Existing optional browser tab and group restoration does not restore split geometry.
+- Switching tabs retains live layouts. Restarting Roam never recreates pane layouts, placeholder tiles or shells. Agent conversations remain available to reopen independently. Existing optional browser tab and group restoration does not restore split geometry.
 
 ### Composer and conversation decisions
 
-Open a new Agent pane with an empty composer and history in its contextual toolbar. Switch conversations in place. Discover and resume supported Codex CLI, Desktop and Ply conversations, distinguishing their origins where available. Inherit the focused Terminal or Agent directory when available. Otherwise offer recent directories. Keep the directory selector inside the pane.
+Open a new Agent pane with an empty composer and history in its contextual toolbar. Switch conversations in place. Discover and resume supported Codex CLI, Desktop and Roam conversations, distinguishing their origins where available. Inherit the focused Terminal or Agent directory when available. Otherwise offer recent directories. Keep the directory selector inside the pane.
 
 Use the installed Codex CLI and its authentication by default. Allow an executable override and verify compatibility. Managed installation comes later. Respect Codex configuration and expose only supported per-conversation overrides within its policy.
 
@@ -76,6 +76,6 @@ Attaching a pane creates a **live reference** for that conversation. Show its so
 | Terminal | Share selections, the last command and output, or live output. Treat execution in an existing shell and creation of a new visible shell as separate actions. |
 | Pane management | Authorize creating, arranging and closing panes separately. Preserve foreground-job confirmation and normal close behavior. |
 
-Offer **Allow once**, **Allow for this conversation**, **Always allow for this working directory and capability**, and **Deny**. Show the requester, directory, target and action before granting access. Make persistent grants reviewable and revocable in Settings. A remembered grant does not attach every pane in the directory. Ply permissions and harness approvals are independent.
+Offer **Allow once**, **Allow for this conversation**, **Always allow for this working directory and capability**, and **Deny**. Show the requester, directory, target and action before granting access. Make persistent grants reviewable and revocable in Settings. A remembered grant does not attach every pane in the directory. Roam permissions and harness approvals are independent.
 
 Expose the same internal commands through an MCP server and a harness-facing CLI. General external scripting is deferred. See the [architecture](architecture.md#cross-pane-command-routing) and [milestone checks](implementation-plan.md#pane-milestone-acceptance).

@@ -9,18 +9,18 @@
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
 
-@interface PlyBannerResponse : NSObject
+@interface RoamBannerResponse : NSObject
 @property(copy) NSDictionary *userInfo;
 @property NSUserNotificationActivationType activationType;
 @end
-@implementation PlyBannerResponse
+@implementation RoamBannerResponse
 @end
 
-@interface PlyBanners : NSObject <UNUserNotificationCenterDelegate>
+@interface RoamBanners : NSObject <UNUserNotificationCenterDelegate>
 @property(atomic, weak) id<NSUserNotificationCenterDelegate> delegate;
 @end
 
-@implementation PlyBanners {
+@implementation RoamBanners {
     NSMutableDictionary<NSString *, NSUserNotification *> *_live;
     NSMutableOrderedSet<NSString *> *_order;
 }
@@ -71,7 +71,7 @@
             withCompletionHandler:^(NSError *error) {
                 if (error) {
                     [self removeDeliveredNotification:note];
-                    NSLog(@"Ply notification delivery failed (%ld)", (long)error.code);
+                    NSLog(@"Roam notification delivery failed (%ld)", (long)error.code);
                 }
             }];
     }
@@ -94,7 +94,7 @@
     id<NSUserNotificationCenterDelegate> delegate = self.delegate;
     if (note && [delegate respondsToSelector:@selector(userNotificationCenter:didActivateNotification:)]) {
         // Chromium reads these two public properties for body clicks.
-        PlyBannerResponse *event = [PlyBannerResponse new];
+        RoamBannerResponse *event = [RoamBannerResponse new];
         event.userInfo = note.userInfo;
         event.activationType = [response.actionIdentifier isEqual:UNNotificationDefaultActionIdentifier]
             ? NSUserNotificationActivationTypeContentsClicked : NSUserNotificationActivationTypeNone;
@@ -105,14 +105,14 @@
 @end
 
 static void installWebBanners(void) {
-    // All of Ply's other notification producers already use UserNotifications.
+    // All of Roam's other notification producers already use UserNotifications.
     // Only the browser process needs the legacy entry point, never CEF helpers.
-    static PlyBanners *banners;
+    static RoamBanners *banners;
     if (banners) return;
     Method factory = class_getClassMethod(NSUserNotificationCenter.class,
                                           @selector(defaultUserNotificationCenter));
     if (!factory) return;
-    banners = [PlyBanners new];
+    banners = [RoamBanners new];
     UNUserNotificationCenter.currentNotificationCenter.delegate = banners;
     method_setImplementation(factory, imp_implementationWithBlock(^id(__unused id receiver) {
         return banners;

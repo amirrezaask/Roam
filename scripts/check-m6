@@ -29,7 +29,7 @@ class Site(BaseHTTPRequestHandler):
               const geo = await new Promise(resolve => navigator.geolocation.getCurrentPosition(
                 () => resolve('allowed'), e => resolve(e.code), {timeout: 5000}));
               await fetch('/permissions/' + state + '/' + geo);
-              document.title = 'Ply local fixture';
+              document.title = 'Roam local fixture';
             })();
             </script>"""
         elif self.path == "/":
@@ -48,7 +48,7 @@ class Site(BaseHTTPRequestHandler):
               await fetch(third+'/set',{mode:'no-cors',credentials:'include'});
               await fetch(third+'/read',{mode:'no-cors',credentials:'include'});
               await fetch('/result/'+style);
-              document.title='Ply local fixture';
+              document.title='Roam local fixture';
             });
             </script>"""
         else:
@@ -61,10 +61,10 @@ class Site(BaseHTTPRequestHandler):
 
 
 if len(sys.argv) == 2:
-    exe = Path(sys.argv[1]) / "Contents/MacOS/Ply"
+    exe = Path(sys.argv[1]) / "Contents/MacOS/Roam"
 else:
-    subprocess.run(["scripts/ply", "--build-only"], check=True)
-    exe = Path(os.getenv("CARGO_TARGET_DIR", "target")) / "debug/Ply.app/Contents/MacOS/Ply"
+    subprocess.run(["scripts/roam", "--build-only"], check=True)
+    exe = Path(os.getenv("CARGO_TARGET_DIR", "target")) / "debug/Roam.app/Contents/MacOS/Roam"
 with tempfile.TemporaryDirectory() as temp, HTTPServer(("127.0.0.1", 0), Site) as server:
     root = Path(temp)
     threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -72,7 +72,7 @@ with tempfile.TemporaryDirectory() as temp, HTTPServer(("127.0.0.1", 0), Site) a
     config = root / "privacy.json"
     rules = root / "filters.txt"
     rules.write_text("! Local list\n/custom.js$script\n")
-    os.environ["PLY_FIXTURE_PROXY"] = str(server.server_port)
+    os.environ["ROAM_FIXTURE_PROXY"] = str(server.server_port)
     for exception in (False, True):
         hits.clear()
         config.write_text(json.dumps({"sites":{"127.0.0.1":{"ads":exception}}, "lists":[str(rules)]}))

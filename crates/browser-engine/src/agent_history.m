@@ -2,13 +2,13 @@
 // the Agent pane; opening this surface never changes a conversation by itself.
 #import <AppKit/AppKit.h>
 
-static NSString *plyHistoryString(id value) {
+static NSString *roamHistoryString(id value) {
     return [value isKindOfClass:NSString.class] ? value : @"";
 }
 
-static NSString *plyHistoryTitle(NSDictionary *record) {
-    NSString *name = plyHistoryString(record[@"name"]);
-    NSString *preview = plyHistoryString(record[@"preview"]);
+static NSString *roamHistoryTitle(NSDictionary *record) {
+    NSString *name = roamHistoryString(record[@"name"]);
+    NSString *preview = roamHistoryString(record[@"preview"]);
     NSString *title = name.length ? name : preview;
     if (!title.length)
         return @"Untitled conversation";
@@ -16,12 +16,12 @@ static NSString *plyHistoryTitle(NSDictionary *record) {
         NSCharacterSet.whitespaceAndNewlineCharacterSet] componentsJoinedByString:@" "];
 }
 
-static NSString *plyHistoryOrigin(NSDictionary *record) {
-    NSString *origin = plyHistoryString(record[@"originator"]);
+static NSString *roamHistoryOrigin(NSDictionary *record) {
+    NSString *origin = roamHistoryString(record[@"originator"]);
     if (!origin.length)
-        origin = plyHistoryString(record[@"source"]);
-    if ([origin isEqualToString:@"ply"])
-        return @"Ply";
+        origin = roamHistoryString(record[@"source"]);
+    if ([origin isEqualToString:@"roam"] || [origin isEqualToString:@"ply"])
+        return @"Roam";
     if ([origin isEqualToString:@"codex_cli_rs"])
         return @"Codex CLI";
     if ([origin isEqualToString:@"codex_desktop"])
@@ -29,7 +29,7 @@ static NSString *plyHistoryOrigin(NSDictionary *record) {
     return origin.length ? origin : @"Unknown origin";
 }
 
-static NSString *plyHistoryTime(NSDictionary *record) {
+static NSString *roamHistoryTime(NSDictionary *record) {
     NSNumber *stamp = [record[@"updatedAt"] isKindOfClass:NSNumber.class] ? record[@"updatedAt"] : nil;
     if (!stamp || stamp.doubleValue <= 0)
         return @"";
@@ -39,16 +39,16 @@ static NSString *plyHistoryTime(NSDictionary *record) {
     return [formatter localizedStringForDate:date relativeToDate:NSDate.date] ?: @"";
 }
 
-static NSString *plyHistoryDirectory(NSDictionary *record) {
-    NSString *cwd = plyHistoryString(record[@"cwd"]);
+static NSString *roamHistoryDirectory(NSDictionary *record) {
+    NSString *cwd = roamHistoryString(record[@"cwd"]);
     return cwd.length ? cwd.stringByAbbreviatingWithTildeInPath : @"";
 }
 
-static BOOL plyHistoryHasOwner(NSDictionary *record) {
+static BOOL roamHistoryHasOwner(NSDictionary *record) {
     return [record[@"owner"] isKindOfClass:NSNumber.class];
 }
 
-static NSTextField *plyHistoryLabel(NSFont *font, NSColor *color) {
+static NSTextField *roamHistoryLabel(NSFont *font, NSColor *color) {
     NSTextField *label = [NSTextField labelWithString:@""];
     label.font = font;
     label.textColor = color;
@@ -58,19 +58,19 @@ static NSTextField *plyHistoryLabel(NSFont *font, NSColor *color) {
     return label;
 }
 
-@interface PlyHistoryCell : NSTableCellView
+@interface RoamHistoryCell : NSTableCellView
 @property(nonatomic, strong) NSTextField *titleField;
 @property(nonatomic, strong) NSTextField *detailField;
 @property(nonatomic, strong) NSTextField *pathField;
 @end
 
-@implementation PlyHistoryCell
+@implementation RoamHistoryCell
 - (instancetype)initWithFrame:(NSRect)frame {
     if (!(self = [super initWithFrame:frame]))
         return nil;
-    _titleField = plyHistoryLabel(plyFont(13, NSFontWeightSemibold), NSColor.labelColor);
-    _detailField = plyHistoryLabel(plyFont(11, NSFontWeightMedium), NSColor.secondaryLabelColor);
-    _pathField = plyHistoryLabel(plyFont(11, NSFontWeightRegular), NSColor.secondaryLabelColor);
+    _titleField = roamHistoryLabel(roamFont(13, NSFontWeightSemibold), NSColor.labelColor);
+    _detailField = roamHistoryLabel(roamFont(11, NSFontWeightMedium), NSColor.secondaryLabelColor);
+    _pathField = roamHistoryLabel(roamFont(11, NSFontWeightRegular), NSColor.secondaryLabelColor);
     [self addSubview:_titleField];
     [self addSubview:_detailField];
     [self addSubview:_pathField];
@@ -90,11 +90,11 @@ static NSTextField *plyHistoryLabel(NSFont *font, NSColor *color) {
 @end
 
 // Return and Escape work while a row has keyboard focus.
-@interface PlyHistoryTable : NSTableView
+@interface RoamHistoryTable : NSTableView
 @property(nonatomic, copy) void (^activateRow)(void);
 @property(nonatomic, copy) void (^dismiss)(void);
 @end
-@implementation PlyHistoryTable
+@implementation RoamHistoryTable
 - (void)keyDown:(NSEvent *)event {
     if (event.keyCode == 36 || event.keyCode == 76) {
         if (self.activateRow) self.activateRow();
@@ -106,11 +106,11 @@ static NSTextField *plyHistoryLabel(NSFont *font, NSColor *color) {
 }
 @end
 
-@interface PlyHistorySearch : NSSearchField
+@interface RoamHistorySearch : NSSearchField
 @property(nonatomic, copy) void (^moveToRows)(void);
 @property(nonatomic, copy) void (^dismiss)(void);
 @end
-@implementation PlyHistorySearch
+@implementation RoamHistorySearch
 - (void)keyDown:(NSEvent *)event {
     if (event.keyCode == 125 && self.moveToRows) {
         self.moveToRows();
@@ -122,11 +122,11 @@ static NSTextField *plyHistoryLabel(NSFont *font, NSColor *color) {
 }
 @end
 
-@interface PlyAgentHistory : NSObject <NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate>
+@interface RoamAgentHistory : NSObject <NSTableViewDataSource, NSTableViewDelegate, NSSearchFieldDelegate>
 @property(nonatomic, copy) void (^submit)(NSDictionary *event);
 @property(nonatomic, strong) NSPopover *popover;
-@property(nonatomic, strong) PlyHistorySearch *search;
-@property(nonatomic, strong) PlyHistoryTable *table;
+@property(nonatomic, strong) RoamHistorySearch *search;
+@property(nonatomic, strong) RoamHistoryTable *table;
 @property(nonatomic, strong) NSTextField *countLabel;
 @property(nonatomic, strong) NSTextField *emptyLabel;
 @property(nonatomic, strong) NSButton *moreButton;
@@ -139,7 +139,7 @@ static NSTextField *plyHistoryLabel(NSFont *font, NSColor *color) {
 - (void)close;
 @end
 
-@implementation PlyAgentHistory
+@implementation RoamAgentHistory
 - (NSArray<NSDictionary *> *)recordsForMode {
     id values = self.model[self.activity ? @"activity" : @"history"];
     if (![values isKindOfClass:NSArray.class])
@@ -152,9 +152,9 @@ static NSTextField *plyHistoryLabel(NSFont *font, NSColor *color) {
 }
 
 - (NSString *)identity:(NSDictionary *)record {
-    if (plyHistoryHasOwner(record))
+    if (roamHistoryHasOwner(record))
         return [NSString stringWithFormat:@"pane:%@", record[@"owner"]];
-    return [@"thread:" stringByAppendingString:plyHistoryString(record[@"id"])];
+    return [@"thread:" stringByAppendingString:roamHistoryString(record[@"id"])];
 }
 
 - (void)refreshRows {
@@ -168,8 +168,8 @@ static NSTextField *plyHistoryLabel(NSFont *font, NSColor *color) {
         NSCharacterSet.whitespaceAndNewlineCharacterSet];
     NSMutableArray *filtered = [NSMutableArray array];
     for (NSDictionary *record in self.records) {
-        NSString *searchable = [@[plyHistoryTitle(record), plyHistoryString(record[@"preview"]),
-            plyHistoryOrigin(record), plyHistoryDirectory(record), plyHistoryString(record[@"state"])]
+        NSString *searchable = [@[roamHistoryTitle(record), roamHistoryString(record[@"preview"]),
+            roamHistoryOrigin(record), roamHistoryDirectory(record), roamHistoryString(record[@"state"])]
             componentsJoinedByString:@" "];
         if (!query.length || [searchable rangeOfString:query
             options:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch].location != NSNotFound)
@@ -219,26 +219,26 @@ static NSTextField *plyHistoryLabel(NSFont *font, NSColor *color) {
     if (row < 0 || row >= (NSInteger)self.visible.count)
         return nil;
     NSDictionary *record = self.visible[row];
-    PlyHistoryCell *cell = [tableView makeViewWithIdentifier:@"PlyHistoryCell" owner:self];
+    RoamHistoryCell *cell = [tableView makeViewWithIdentifier:@"RoamHistoryCell" owner:self];
     if (!cell) {
-        cell = [[PlyHistoryCell alloc] initWithFrame:NSZeroRect];
-        cell.identifier = @"PlyHistoryCell";
+        cell = [[RoamHistoryCell alloc] initWithFrame:NSZeroRect];
+        cell.identifier = @"RoamHistoryCell";
     }
-    cell.titleField.stringValue = plyHistoryTitle(record);
+    cell.titleField.stringValue = roamHistoryTitle(record);
     NSMutableArray *details = [NSMutableArray array];
-    [details addObject:plyHistoryOrigin(record)];
-    NSString *state = plyHistoryString(record[@"state"]);
-    if (!state.length && plyHistoryHasOwner(record))
+    [details addObject:roamHistoryOrigin(record)];
+    NSString *state = roamHistoryString(record[@"state"]);
+    if (!state.length && roamHistoryHasOwner(record))
         state = [NSString stringWithFormat:@"Open in pane %@", record[@"owner"]];
     if (!state.length && self.activity)
         state = @"Active";
     if (state.length)
         [details addObject:state];
-    NSString *time = plyHistoryTime(record);
+    NSString *time = roamHistoryTime(record);
     if (time.length)
         [details addObject:time];
     cell.detailField.stringValue = [details componentsJoinedByString:@" · "];
-    NSString *cwd = plyHistoryDirectory(record);
+    NSString *cwd = roamHistoryDirectory(record);
     cell.pathField.stringValue = cwd.length ? cwd : @"Working directory unavailable";
     cell.toolTip = [@[cell.titleField.stringValue, cell.detailField.stringValue, cell.pathField.stringValue]
         componentsJoinedByString:@"\n"];
@@ -258,10 +258,10 @@ static NSTextField *plyHistoryLabel(NSFont *font, NSColor *color) {
         return;
     NSDictionary *record = self.visible[row];
     NSDictionary *event = nil;
-    if (plyHistoryHasOwner(record)) {
+    if (roamHistoryHasOwner(record)) {
         event = @{@"action": @"jump", @"pane": record[@"owner"]};
     } else {
-        NSString *thread = plyHistoryString(record[@"id"]);
+        NSString *thread = roamHistoryString(record[@"id"]);
         if (thread.length)
             event = @{@"action": @"resume", @"threadId": thread};
     }
@@ -321,11 +321,11 @@ static NSTextField *plyHistoryLabel(NSFont *font, NSColor *color) {
                             accessibilityDescription:nil];
     icon.contentTintColor = NSColor.secondaryLabelColor;
     [body addSubview:icon];
-    NSTextField *heading = plyHistoryLabel(plyFont(16, NSFontWeightSemibold), NSColor.labelColor);
+    NSTextField *heading = roamHistoryLabel(roamFont(16, NSFontWeightSemibold), NSColor.labelColor);
     heading.stringValue = activity ? @"Agent activity" : @"Conversation history";
     [body addSubview:heading];
 
-    PlyHistorySearch *search = [[PlyHistorySearch alloc] init];
+    RoamHistorySearch *search = [[RoamHistorySearch alloc] init];
     search.translatesAutoresizingMaskIntoConstraints = NO;
     search.placeholderString = activity ? @"Search active agents" : @"Search conversations";
     search.sendsSearchStringImmediately = YES;
@@ -343,7 +343,7 @@ static NSTextField *plyHistoryLabel(NSFont *font, NSColor *color) {
     scroll.autohidesScrollers = YES;
     scroll.drawsBackground = NO;
     [listArea addSubview:scroll];
-    PlyHistoryTable *table = [[PlyHistoryTable alloc] initWithFrame:NSMakeRect(0, 0, 396, 350)];
+    RoamHistoryTable *table = [[RoamHistoryTable alloc] initWithFrame:NSMakeRect(0, 0, 396, 350)];
     table.headerView = nil;
     table.rowHeight = 66;
     table.intercellSpacing = NSMakeSize(0, 2);
@@ -364,7 +364,7 @@ static NSTextField *plyHistoryLabel(NSFont *font, NSColor *color) {
     scroll.documentView = table;
     self.table = table;
 
-    NSTextField *empty = plyHistoryLabel(plyFont(13, NSFontWeightRegular), NSColor.secondaryLabelColor);
+    NSTextField *empty = roamHistoryLabel(roamFont(13, NSFontWeightRegular), NSColor.secondaryLabelColor);
     empty.alignment = NSTextAlignmentCenter;
     [listArea addSubview:empty];
     self.emptyLabel = empty;
@@ -373,7 +373,7 @@ static NSTextField *plyHistoryLabel(NSFont *font, NSColor *color) {
     separator.translatesAutoresizingMaskIntoConstraints = NO;
     separator.boxType = NSBoxSeparator;
     [body addSubview:separator];
-    NSTextField *count = plyHistoryLabel(plyFont(11, NSFontWeightRegular), NSColor.secondaryLabelColor);
+    NSTextField *count = roamHistoryLabel(roamFont(11, NSFontWeightRegular), NSColor.secondaryLabelColor);
     [body addSubview:count];
     self.countLabel = count;
     NSButton *more = [NSButton buttonWithTitle:@"Load More" target:self action:@selector(loadMore:)];

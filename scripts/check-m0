@@ -12,11 +12,11 @@ import time
 root = Path(__file__).resolve().parents[1]
 os.chdir(root)
 target = Path(os.environ.get("CARGO_TARGET_DIR", "target"))
-exe = target / "debug/Ply.app/Contents/MacOS/Ply"
+exe = target / "debug/Roam.app/Contents/MacOS/Roam"
 
 
 def measure(view):
-    env = dict(os.environ, PLY_M0="1", PLY_VIEW=view, PLY_SMOKE="1", PLY_METRICS="1")
+    env = dict(os.environ, ROAM_M0="1", ROAM_VIEW=view, ROAM_SMOKE="1", ROAM_METRICS="1")
     with tempfile.TemporaryFile(mode="w+") as log:
         proc = subprocess.Popen([exe], env=env, start_new_session=True, stderr=log)
         start = time.monotonic()

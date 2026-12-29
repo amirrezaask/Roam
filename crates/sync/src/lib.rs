@@ -16,8 +16,9 @@ const FILES: [&str; 4] = [
     "library.json",
     "filters.json",
 ];
-const BRANCH: &str = "refs/heads/ply";
-const UPSTREAM: &str = "refs/remotes/origin/ply";
+const BRANCH: &str = "refs/heads/roam";
+const OLD_BRANCH: &str = "refs/heads/ply";
+const UPSTREAM: &str = "refs/remotes/origin/roam";
 type Result<T> = std::result::Result<T, String>;
 fn valid(remote: &str) -> bool {
     if remote.chars().any(char::is_control) {
@@ -63,8 +64,15 @@ impl Repo {
             root: root.into(),
             config,
         };
-        if !repo.dir().join("HEAD").is_file() {
-            return Err("Local Git history missing".into());
+        let head =
+            fs::read_to_string(repo.dir().join("HEAD")).map_err(|_| "Local Git history missing")?;
+        // Preserve the local commit chain when upgrading an existing bare store.
+        if head.trim().strip_prefix("ref: ") == Some(OLD_BRANCH) {
+            if repo.rev("HEAD").is_ok() {
+                repo.git(&["branch", "-m", "roam"], None)?;
+            } else {
+                repo.git(&["symbolic-ref", "HEAD", BRANCH], None)?;
+            }
         }
         Ok(repo)
     }
@@ -89,7 +97,7 @@ impl Repo {
         };
         fs::create_dir_all(repo.dir()).map_err(|e| e.to_string())?;
         repo.git(
-            &["init", "--bare", "--template=", "--initial-branch=ply"],
+            &["init", "--bare", "--template=", "--initial-branch=roam"],
             None,
         )?;
         repo.save()?;
@@ -132,9 +140,9 @@ impl Repo {
                 "-c",
                 "commit.gpgSign=false",
                 "-c",
-                "user.name=Ply",
+                "user.name=Roam",
                 "-c",
-                "user.email=ply@localhost",
+                "user.email=roam@localhost",
                 "-c",
                 "gc.auto=0",
             ])
@@ -214,7 +222,7 @@ impl Repo {
             *bytes = self.git(&["cat-file", "blob", &path], None)?;
         }
         if self.tree(&data)? != self.rev(&format!("{id}^{{tree}}"))? {
-            return Err("Unexpected files on the ply branch".into());
+            return Err("Unexpected files on the roam branch".into());
         }
         Ok(data)
     }
@@ -237,7 +245,7 @@ impl Repo {
     }
     pub fn record(&self, data: &Snapshot) -> Result<bool> {
         let old = self.rev(BRANCH).ok();
-        self.commit(data, None, "Save Ply settings")?;
+        self.commit(data, None, "Save Roam settings")?;
         Ok(old != self.rev(BRANCH).ok())
     }
     pub fn history(&self) -> Vec<String> {
@@ -268,22 +276,28 @@ impl Repo {
     }
     pub fn sync(&self, push: bool) -> Result<Outcome> {
         let remote = self.remote();
-        if !self
-            .git(&["ls-remote", "--heads", remote, BRANCH], None)?
-            .is_empty()
-        {
+        // An older remote remains readable until the first push to the new branch.
+        let heads = self.git(&["ls-remote", "--heads", remote, BRANCH, OLD_BRANCH], None)?;
+        let heads = String::from_utf8_lossy(&heads);
+        let source = [BRANCH, OLD_BRANCH].into_iter().find(|name| {
+            heads.lines().any(|line| {
+                line.split_once('\t')
+                    .is_some_and(|(_, branch)| branch == *name)
+            })
+        });
+        if let Some(source) = source {
             self.git(
                 &[
                     "fetch",
                     "--no-tags",
                     "--no-recurse-submodules",
                     remote,
-                    &format!("+{BRANCH}:{UPSTREAM}"),
+                    &format!("+{source}:{UPSTREAM}"),
                 ],
                 None,
             )?;
             let tip = self.rev(UPSTREAM)?;
-            if self.rev(BRANCH)? == tip {
+            if self.rev(BRANCH)? == tip && (!push || source == BRANCH) {
                 return Ok(Outcome::Status("Up to date"));
             }
             if self
@@ -291,7 +305,7 @@ impl Repo {
                 .is_err()
             {
                 let data = self.read(&tip)?;
-                if self.rev("HEAD^{tree}")? == self.rev("refs/remotes/origin/ply^{tree}")? {
+                if self.rev("HEAD^{tree}")? == self.rev("refs/remotes/origin/roam^{tree}")? {
                     // Preserve identical but independently created local histories.
                     let old = self.rev(BRANCH)?;
                     self.git(&["update-ref", &format!("refs/backup/{old}"), &old], None)?;
@@ -318,7 +332,7 @@ impl Repo {
                 ],
                 None,
             )?;
-            Ok(Outcome::Status("Pushed to ply"))
+            Ok(Outcome::Status("Pushed to roam"))
         } else {
             Ok(Outcome::Status("Saved locally · Push to publish"))
         }
@@ -329,7 +343,7 @@ impl Repo {
     }
     pub fn accept(&self, data: &Snapshot, tip: &str) -> Result<()> {
         if tip.is_empty() {
-            return self.commit(data, None, "Restore Ply settings");
+            return self.commit(data, None, "Restore Roam settings");
         }
         if self.rev(UPSTREAM)? != tip {
             return Err("Remote changed. Sync again.".into());
@@ -337,12 +351,12 @@ impl Repo {
         if self
             .git(&["merge-base", "--is-ancestor", BRANCH, tip], None)
             .is_ok()
-            && self.tree(data)? == self.rev("refs/remotes/origin/ply^{tree}")?
+            && self.tree(data)? == self.rev("refs/remotes/origin/roam^{tree}")?
         {
             self.git(&["update-ref", BRANCH, tip], None)?;
             return Ok(());
         }
-        self.commit(data, Some(tip), "Resolve Ply settings conflict")
+        self.commit(data, Some(tip), "Resolve Roam settings conflict")
     }
     pub fn keep(&self, data: &Snapshot) -> Result<()> {
         self.accept(data, &self.rev(UPSTREAM)?)
@@ -365,7 +379,7 @@ mod tests {
     }
     #[test]
     fn two_profiles_offline_conflict_and_restore() {
-        let root = std::env::temp_dir().join(format!("ply-sync-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("roam-sync-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
         let remote = root.join("origin.git");
         assert!(
@@ -383,11 +397,28 @@ mod tests {
         let data = |x: u8| [vec![x], vec![2], vec![3], vec![4]];
         fs::write(a.root.join("cookies"), "PRIVATE_SENTINEL").unwrap();
         a.record(&data(1)).unwrap();
+        a.git(&["branch", "-m", "ply"], None).unwrap();
+        let a = Repo::open(&a.root).unwrap();
+        assert_eq!(a.rev(BRANCH).unwrap(), a.rev("HEAD").unwrap());
         a.record(&data(1)).unwrap();
         assert_eq!(a.history().len(), 1);
         a.sync(false).unwrap();
         assert!(a.git(&["ls-remote", a.remote()], None).unwrap().is_empty());
+        a.git(
+            &["push", a.remote(), &format!("{BRANCH}:{OLD_BRANCH}")],
+            None,
+        )
+        .unwrap();
+        assert!(matches!(
+            a.sync(false).unwrap(),
+            Outcome::Status("Up to date")
+        ));
         a.sync(true).unwrap();
+        assert!(
+            !a.git(&["ls-remote", a.remote(), BRANCH], None)
+                .unwrap()
+                .is_empty()
+        );
         b.record(&data(1)).unwrap();
         b.sync(false).unwrap();
         assert_eq!(a.read("HEAD").unwrap(), data(1));

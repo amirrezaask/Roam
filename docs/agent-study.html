@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Ply · Agent pane study</title>
+<title>Roam · Agent pane study</title>
 <style>
 :root{color-scheme:light dark;--paper:light-dark(#fff,#19191b);--bg:light-dark(#e9ebef,#101012);--ink:light-dark(#1a1b1e,#f5f5f7);--muted:light-dark(#62636a,#aaaab3);--line:light-dark(#0001,#fff2);--wash:light-dark(#f3f4f6,#29292c);--blue:light-dark(#086acc,#63adff)}
 *{box-sizing:border-box}body{margin:0;color:var(--ink);background:var(--bg);font:14px/1.53 -apple-system,BlinkMacSystemFont,system-ui,sans-serif}
@@ -26,14 +26,14 @@ footer{max-height:70%;overflow:auto}#jump{position:sticky;top:0;align-self:cente
 @media(max-width:540px){body{padding:6px;gap:6px}nav strong{display:none}nav{justify-content:center;gap:1px}nav button{padding:4px}}
 @media(prefers-reduced-motion:reduce){main{transition:none}}
 </style>
-<nav><strong>Ply &nbsp; / &nbsp; Agent study</strong><div><button id="width">Narrow pane</button><button id="mode">Run</button><button id="ask">Approval</button><button id="theme">Appearance</button></div></nav>
+<nav><strong>Roam &nbsp; / &nbsp; Agent study</strong><div><button id="width">Narrow pane</button><button id="mode">Run</button><button id="ask">Approval</button><button id="theme">Appearance</button></div></nav>
 <main>
 <header>◈ &nbsp; Fix keyboard navigation <span class="push" id="state">Ready</span></header>
 <div id="chat"><article>
 <div class="bubble">Keep the selected suggestion visible when I use the arrow keys in a narrow pane.</div>
 <details><summary>Worked for 18s · 3 actions</summary><pre>Read    address.rs
 Edited  address.rs
-Ran     cargo test -p ply address</pre></details>
+Ran     cargo test -p roam address</pre></details>
 <p>The selection moved correctly, but the list stayed put. I added a scroll check that runs only when the selected row crosses a visible edge.</p>
 <details class="diff"><summary><span>+2 &nbsp; <i>−1</i></span>address.rs</summary><pre>− select(next);
 + select(next);
@@ -43,7 +43,7 @@ Ran     cargo test -p ply address</pre></details>
 </article></div>
 <footer>
 <button id="jump" hidden>↓ Latest</button>
-<div id="approval" class="notice" hidden><b>Allow this command?</b><pre>cargo test -p ply</pre><div class="row"><small>~/dev/ply</small><button class="push" id="deny">Decline</button><button id="allow">Allow once</button></div></div>
+<div id="approval" class="notice" hidden><b>Allow this command?</b><pre>cargo test -p roam</pre><div class="row"><small>~/dev/roam</small><button class="push" id="deny">Decline</button><button id="allow">Allow once</button></div></div>
 <div id="queue"></div>
 <div class="composer">
 <div id="context"></div>
@@ -54,7 +54,7 @@ Ran     cargo test -p ply address</pre></details>
 <select aria-label="Effort"><option>High</option><option>Medium</option><option>Low</option></select>
 <button id="stop" hidden>Stop</button><button id="go" aria-label="Send" disabled>↑</button>
 </div></div>
-<div class="foot"><select id="dir" aria-label="Working directory"><option>~/dev/ply</option><option>~/dev/demo</option></select><span class="wide">Simulated · no commands run</span><select aria-label="Permission mode"><option>Ask first</option><option>Read only</option></select></div>
+<div class="foot"><select id="dir" aria-label="Working directory"><option>~/dev/roam</option><option>~/dev/demo</option></select><span class="wide">Simulated · no commands run</span><select aria-label="Permission mode"><option>Ask first</option><option>Read only</option></select></div>
 </footer></main>
 <script>
 const $=s=>document.querySelector(s),field=$('textarea'),chat=$('#chat'),approval=$('#approval'),queue=$('#queue');

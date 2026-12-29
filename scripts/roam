@@ -10,16 +10,16 @@ export CEF_PATH
 if [[ "${1:-}" == "--stage-release" ]]; then
     bin="$2"
     profile=release
-    identifier=org.ply.browser
+    identifier=org.roam.browser
     cargo build --locked --release --workspace -j 4
 else
     bin="$CARGO_TARGET_DIR/debug"
     profile=debug
-    identifier=local.ply.probe
+    identifier=local.roam.probe
     cargo build --locked --workspace -j 4
 fi
 execdir="$CARGO_TARGET_DIR/$profile"
-version="$("$execdir/ply" --version | cut -d' ' -f2)"
+version="$("$execdir/roam" --version | cut -d' ' -f2)"
 framework='Chromium Embedded Framework.framework'
 source="$CEF_PATH/Release/$framework"
 bundle() {
@@ -42,21 +42,21 @@ bundle() {
 </dict></plist>
 PLIST
 }
-bundle "$bin" Ply ply '' false
-info="$bin/Ply.app/Contents/Info.plist"
+bundle "$bin" Roam roam '' false
+info="$bin/Roam.app/Contents/Info.plist"
 plutil -insert CFBundleURLTypes -json '[{"CFBundleURLName":"Web links","CFBundleTypeRole":"Viewer","CFBundleURLSchemes":["http","https"]}]' "$info"
 plutil -insert NSLocationUsageDescription -string 'Share your location with websites you allow.' "$info"
 plutil -insert NSLocationWhenInUseUsageDescription -string 'Share your location with websites you allow.' "$info"
-resources="$bin/Ply.app/Contents/Resources/ghostty"
+resources="$bin/Roam.app/Contents/Resources/ghostty"
 mkdir -p "$resources"
 cp -R "$CARGO_TARGET_DIR/ghostty/src/src/shell-integration" "$resources/"
 cp "$CARGO_TARGET_DIR/ghostty/src/LICENSE" "$resources/LICENSE"
-mkdir -p "$bin/Ply.app/Contents/Resources/Fonts"
-cp assets/Fonts/*.ttf "$bin/Ply.app/Contents/Resources/Fonts/"
+mkdir -p "$bin/Roam.app/Contents/Resources/Fonts"
+cp assets/Fonts/*.ttf "$bin/Roam.app/Contents/Resources/Fonts/"
 plutil -insert ATSApplicationFontsPath -string Fonts "$info"
-cp assets/Ply.icns "$bin/Ply.app/Contents/Resources/"
-plutil -insert CFBundleIconFile -string Ply.icns "$bin/Ply.app/Contents/Info.plist"
-fw="$bin/Ply.app/Contents/Frameworks"
+cp assets/Roam.icns "$bin/Roam.app/Contents/Resources/"
+plutil -insert CFBundleIconFile -string Roam.icns "$bin/Roam.app/Contents/Info.plist"
+fw="$bin/Roam.app/Contents/Frameworks"
 mkdir -p "$fw"
 # Signing changes the bundled framework's mtime. A newer timestamp can
 # therefore hide a switch between SDKs with the same CEF version.
@@ -68,11 +68,11 @@ mv "$stage/$framework" "$fw/"
 rm -rf "$stage"
 trap - EXIT
 for role in '' GPU Renderer Plugin Alerts; do
-    bundle "$fw" "Ply Helper${role:+ ($role)}" ply-helper ".helper${role:+.$role}" true
+    bundle "$fw" "Roam Helper${role:+ ($role)}" roam-helper ".helper${role:+.$role}" true
 done
 if [[ "$profile" == debug ]]; then
     # The linker signature covers only the executable. Keychain checks the bundle.
-    scripts/sign-app "$bin/Ply.app" --force --sign -
+    scripts/sign-app "$bin/Roam.app" --force --sign -
     if [[ "${1:-}" == "--build-only" ]]; then exit 0; fi
-    exec "$bin/Ply.app/Contents/MacOS/Ply" "$@"
+    exec "$bin/Roam.app/Contents/MacOS/Roam" "$@"
 fi

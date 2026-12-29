@@ -26,12 +26,12 @@ static NSString *chord(NSEvent *event) {
                                       m & NSEventModifierFlagShift ? @"⇧" : @"",
                                       m & NSEventModifierFlagCommand ? @"⌘" : @"", base];
 }
-bool ply_dark_mode(void) {
+bool roam_dark_mode(void) {
     return [[NSApp.effectiveAppearance
         bestMatchFromAppearancesWithNames:@[ NSAppearanceNameAqua, NSAppearanceNameDarkAqua ]]
         isEqual:NSAppearanceNameDarkAqua];
 }
-const char *ply_settings_request(void) {
+const char *roam_settings_request(void) {
     if (!requests.count)
         return NULL;
     lastRequest = requests.firstObject;
@@ -46,24 +46,24 @@ static NSColor *hexColor(NSString *hex) {
                                 blue:(v & 255) / 255.
                                alpha:1];
 }
-@interface PlySheet : NSView
+@interface RoamSheet : NSView
 @end
-@implementation PlySheet
+@implementation RoamSheet
 - (BOOL)isFlipped {
     return YES;
 }
 @end
-@interface PlyButton : NSButton
-@property(copy) void (^performBlock)(PlyButton *);
+@interface RoamButton : NSButton
+@property(copy) void (^performBlock)(RoamButton *);
 @end
-@implementation PlyButton
+@implementation RoamButton
 - (void)fire:(id)sender {
     self.performBlock(self);
 }
 @end
-static PlyButton *button(NSView *parent, NSRect frame, NSString *title,
-                         void (^action)(PlyButton *)) {
-    PlyButton *b = [[PlyButton alloc] initWithFrame:frame];
+static RoamButton *button(NSView *parent, NSRect frame, NSString *title,
+                         void (^action)(RoamButton *)) {
+    RoamButton *b = [[RoamButton alloc] initWithFrame:frame];
     b.title = title;
     b.bezelStyle = NSBezelStyleRounded;
     b.target = b;
@@ -75,11 +75,11 @@ static PlyButton *button(NSView *parent, NSRect frame, NSString *title,
 static NSTextField *label(NSView *parent, NSRect frame, NSString *title, BOOL muted) {
     NSTextField *l = [NSTextField labelWithString:title];
     l.frame = frame;
-    l.font = plyFont(13, NSFontWeightRegular);
+    l.font = roamFont(13, NSFontWeightRegular);
     l.lineBreakMode = NSLineBreakByTruncatingTail;
     if (muted) {
         l.textColor = NSColor.secondaryLabelColor;
-        l.font = plyFont(12, NSFontWeightMedium);
+        l.font = roamFont(12, NSFontWeightMedium);
     }
     [parent addSubview:l];
     return l;
@@ -92,13 +92,13 @@ static NSDictionary *chromeSelection(NSControlStateValue history, NSControlState
 
 #include "terminal_settings.m"
 
-@interface PlySettings : NSObject <NSSearchFieldDelegate, NSWindowDelegate>
+@interface RoamSettings : NSObject <NSSearchFieldDelegate, NSWindowDelegate>
 @property(strong) NSWindow *window;
 @property(strong) NSSegmentedControl *tabs, *scope;
 @property(strong) NSSearchField *search;
 @property(strong) NSScrollView *list;
 @property(strong) NSTextField *status;
-@property(strong) PlyButton *recording;
+@property(strong) RoamButton *recording;
 @property(copy) NSString *command, *previous;
 @property(strong) NSMutableDictionary *look;
 @property(copy) NSArray<NSDictionary *> *profiles;
@@ -106,12 +106,12 @@ static NSDictionary *chromeSelection(NSControlStateValue history, NSControlState
 @property BOOL scanning;
 @property NSInteger profileIndex;
 @property(strong) NSButton *importHistory, *importMarks;
-@property(strong) PlyButton *importButton;
+@property(strong) RoamButton *importButton;
 - (void)render;
 - (void)showSelection;
 @end
-static PlySettings *prefs;
-@implementation PlySettings
+static RoamSettings *prefs;
+@implementation RoamSettings
 - (instancetype)init {
     if (!(self = [super init]))
         return nil;
@@ -121,11 +121,11 @@ static PlySettings *prefs;
                                               NSWindowStyleMaskMiniaturizable
                                       backing:NSBackingStoreBuffered
                                         defer:NO];
-    _window.title = @"Ply Settings";
+    _window.title = @"Roam Settings";
     _window.releasedWhenClosed = NO;
     _window.delegate = self;
     [_window center];
-    NSView *v = [[PlySheet alloc] initWithFrame:NSMakeRect(0, 0, 620, 600)];
+    NSView *v = [[RoamSheet alloc] initWithFrame:NSMakeRect(0, 0, 620, 600)];
     _window.contentView = v;
     _tabs =
         [NSSegmentedControl segmentedControlWithLabels:@[ @"Appearance", @"Shortcuts", @"Startup", @"Terminal" ]
@@ -156,7 +156,7 @@ static PlySettings *prefs;
     _list.autohidesScrollers = YES;
     [v addSubview:_list];
     _status = label(v, NSMakeRect(28, 516, 563, 22), @"", YES);
-    button(v, NSMakeRect(20, 550, 120, 32), @"Reset All…", ^(__unused PlyButton *b) {
+    button(v, NSMakeRect(20, 550, 120, 32), @"Reset All…", ^(__unused RoamButton *b) {
       if (prefs.tabs.selectedSegment == 3) {
         [prefs confirm:@"Restore all local terminal preferences?" accept:@"Reset" block:^{ terminalReset(); [prefs render]; }];
         return;
@@ -167,10 +167,10 @@ static PlySettings *prefs;
                  [prefs send:@"reset" value:nil path:nil];
                }];
     });
-    button(v, NSMakeRect(374, 550, 105, 32), @"Import…", ^(__unused PlyButton *b) {
+    button(v, NSMakeRect(374, 550, 105, 32), @"Import…", ^(__unused RoamButton *b) {
       [prefs transfer:YES];
     }).tag = 51;
-    button(v, NSMakeRect(489, 550, 110, 32), @"Export…", ^(__unused PlyButton *b) {
+    button(v, NSMakeRect(489, 550, 110, 32), @"Export…", ^(__unused RoamButton *b) {
       [prefs transfer:NO];
     }).tag = 51;
     return self;
@@ -290,14 +290,14 @@ static PlySettings *prefs;
                                              : (darkUI ? NSColor.blackColor : NSColor.whiteColor);
             control = well;
             if ([key isEqual:@"background"])
-                button(doc, NSMakeRect(396, y, 122, 32), @"Automatic", ^(__unused PlyButton *b) {
+                button(doc, NSMakeRect(396, y, 122, 32), @"Automatic", ^(__unused RoamButton *b) {
                   prefs.look[@"background"] = @"";
                   [prefs send:@"edit" value:prefs.look path:nil];
                 });
         } else {
             NSPopUpButton *pop =
                 [[NSPopUpButton alloc] initWithFrame:NSMakeRect(389, y + 2, 203, 29) pullsDown:NO];
-            pop.font = plyFont(13, NSFontWeightRegular);
+            pop.font = roamFont(13, NSFontWeightRegular);
             if (row.count == 3)
                 [pop addItemsWithTitles:row[2]];
             else
@@ -382,7 +382,7 @@ static PlySettings *prefs;
             if (!shown) {
                 label(doc, NSMakeRect(28, y + 9, 240, 20), category, YES);
                 button(doc, NSMakeRect(451, y, 145, 30), @"Reset Category…",
-                       ^(__unused PlyButton *b) {
+                       ^(__unused RoamButton *b) {
                          [prefs assign:defaults confirm:YES];
                        })
                     .bordered = NO;
@@ -394,9 +394,9 @@ static PlySettings *prefs;
             for (NSString *binding in [keys arrayByAddingObject:@""]) {
                 if (i && i % 3 == 0)
                     y += 32;
-                PlyButton *btn = button(
+                RoamButton *btn = button(
                     doc, NSMakeRect(221 + (i % 3) * 109, y, 102, 32),
-                    binding.length ? binding : @"+", ^(PlyButton *b) {
+                    binding.length ? binding : @"+", ^(RoamButton *b) {
                       [prefs.window makeFirstResponder:nil];
                       if (prefs.recording)
                           prefs.recording.title = prefs.previous ?: @"+";
@@ -413,8 +413,8 @@ static PlySettings *prefs;
                                                                           : @"Add shortcut"]];
                 i++;
             }
-            PlyButton *reset =
-                button(doc, NSMakeRect(552, y, 40, 32), @"↺", ^(__unused PlyButton *b) {
+            RoamButton *reset =
+                button(doc, NSMakeRect(552, y, 40, 32), @"↺", ^(__unused RoamButton *b) {
                   [prefs assign:@{name : defaults[name]} confirm:NO];
                 });
             reset.toolTip = [@"Reset " stringByAppendingString:name];
@@ -463,13 +463,13 @@ static PlySettings *prefs;
 }
 - (CGFloat)chromeControls:(NSView *)doc top:(CGFloat)y {
     NSTextField *heading = label(doc, NSMakeRect(30, y, 250, 22), @"Import from Chrome", NO);
-    heading.font = plyFont(13, NSFontWeightSemibold);
+    heading.font = roamFont(13, NSFontWeightSemibold);
     if (!_profiles.count) {
         if (!_profiles) [self scanChrome];
         label(doc, NSMakeRect(30, y + 28, 430, 22),
               _scanning ? @"Looking for Chrome profiles…" : @"No Chrome history or bookmarks found on this Mac.", YES);
         if (!_scanning)
-            button(doc, NSMakeRect(462, y + 23, 112, 30), @"Try Again", ^(__unused PlyButton *b) {
+            button(doc, NSMakeRect(462, y + 23, 112, 30), @"Try Again", ^(__unused RoamButton *b) {
                 prefs.profiles = nil;
                 [prefs render];
             });
@@ -505,7 +505,7 @@ static PlySettings *prefs;
     [doc addSubview:_importMarks];
     _importButton = button(doc, NSMakeRect(460, y + 29, 114, 32),
         [snapshot[@"importing"] boolValue] ? @"Importing…" : @"Import",
-        ^(__unused PlyButton *b) { [prefs importChrome]; });
+        ^(__unused RoamButton *b) { [prefs importChrome]; });
     [self updateImport:nil];
     label(doc, NSMakeRect(30, y + 63, 555, 22),
           @"History stays local. Eligible bookmarks may sync through Git Sync.", YES);
@@ -523,7 +523,7 @@ static PlySettings *prefs;
              ],
              @[
                  @"remember", @"Keep website logins between launches",
-                 @"Uses macOS Keychain after restarting Ply. Rebuilds may prompt again."
+                 @"Uses macOS Keychain after restarting Roam. Rebuilds may prompt again."
              ],
              @[
                  @"suspend", @"Suspend inactive tabs after 15 minutes",
@@ -638,7 +638,7 @@ static PlySettings *prefs;
     for (NSArray *row in rows) {
         if (row.count == 1) {
             NSTextField *heading = label(doc, NSMakeRect(29, y + 5, 550, 23), row[0], YES);
-            heading.font = plyFont(13, NSFontWeightSemibold);
+            heading.font = roamFont(13, NSFontWeightSemibold);
             y += 34;
             continue;
         }
@@ -662,10 +662,10 @@ static PlySettings *prefs;
             field.placeholderString = [key isEqual:@"startup"] ? @"Optional shell command" : @"Font family";
             control = field;
         } else if ([type isEqual:@"environment"]) {
-            button(doc, frame, @"Edit Environment…", ^(__unused PlyButton *b) { [self editTerminalEnvironment]; });
+            button(doc, frame, @"Edit Environment…", ^(__unused RoamButton *b) { [self editTerminalEnvironment]; });
         } else if ([type isEqual:@"editor"]) {
-            button(doc, NSMakeRect(341, y, 160, 28), @"Choose App…", ^(__unused PlyButton *b) { [self chooseTerminalEditor]; });
-            PlyButton *clear = button(doc, NSMakeRect(505, y, 80, 28), @"Default", ^(__unused PlyButton *b) {
+            button(doc, NSMakeRect(341, y, 160, 28), @"Choose App…", ^(__unused RoamButton *b) { [self chooseTerminalEditor]; });
+            RoamButton *clear = button(doc, NSMakeRect(505, y, 80, 28), @"Default", ^(__unused RoamButton *b) {
                 terminalSet(@"editor", nil); [self render];
             });
             clear.enabled = [value length] > 0;
@@ -703,7 +703,7 @@ static PlySettings *prefs;
     _scope.hidden = _search.hidden = !keyboard;
     _list.frame = keyboard ? NSMakeRect(0, 94, 620, 410) : NSMakeRect(0, 58, 620, 446);
     NSPoint origin = _list.contentView.bounds.origin;
-    PlySheet *doc = [[PlySheet alloc] initWithFrame:NSZeroRect];
+    RoamSheet *doc = [[RoamSheet alloc] initWithFrame:NSZeroRect];
     CGFloat h = terminal   ? [self terminal:doc]
                 : startup    ? [self startup:doc]
                 : keyboard ? [self bindings:doc]
@@ -724,7 +724,7 @@ static PlySettings *prefs;
     _status.textColor = error.length ? NSColor.systemOrangeColor : NSColor.secondaryLabelColor;
 }
 @end
-void ply_open_settings(void) {
+void roam_open_settings(void) {
     if (!snapshot)
         return;
     if ([snapshot[@"private"] boolValue]) {
@@ -735,12 +735,12 @@ void ply_open_settings(void) {
         return;
     }
     if (!prefs)
-        prefs = [PlySettings new];
+        prefs = [RoamSettings new];
     prefs.window.appearance = root().window.appearance;
     [prefs render];
     [prefs.window makeKeyAndOrderFront:nil];
 }
-void ply_settings_sync(const unsigned char *bytes, size_t len) {
+void roam_settings_sync(const unsigned char *bytes, size_t len) {
     snapshot = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:bytes length:len]
                                                options:0
                                                  error:nil];
@@ -767,7 +767,7 @@ void ply_settings_sync(const unsigned char *bytes, size_t len) {
         [NSAppearance appearanceNamed:darkUI ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
     root().window.appearance = style;
     prefs.window.appearance = style;
-    for (PlyTile *tile in canvas.subviews) {
+    for (RoamTile *tile in canvas.subviews) {
         tile.appearance = style;
         if (tile.blank) tile.needsLayout = YES;
         tile.layer.backgroundColor = tileColor().CGColor;

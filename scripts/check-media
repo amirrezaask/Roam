@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise H.264 and AAC via MediaSource in a bundled Ply, offline."""
+"""Exercise H.264 and AAC via MediaSource in a bundled Roam, offline."""
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import os
 from pathlib import Path
@@ -15,7 +15,7 @@ const source = new MediaSource();
 const mime = 'video/mp4; codecs="avc1.4d401f,mp4a.40.2"';
 async function finish(result) {
     await fetch("/result", {method:"POST", body:result});
-    document.title = "Ply local fixture";
+    document.title = "Roam local fixture";
 }
 video.onerror = () => finish(video.error.message || "media error");
 source.onsourceopen = async () => {
@@ -53,8 +53,8 @@ class Site(BaseHTTPRequestHandler):
 
 
 os.chdir(Path(__file__).resolve().parents[1])
-default_app = Path(os.environ.get("CARGO_TARGET_DIR", "target")) / "debug/Ply.app"
-exe = Path(os.environ.get("PLY_TEST_APP", default_app)) / "Contents/MacOS/Ply"
+default_app = Path(os.environ.get("CARGO_TARGET_DIR", "target")) / "debug/Roam.app"
+exe = Path(os.environ.get("ROAM_TEST_APP", default_app)) / "Contents/MacOS/Roam"
 clip = subprocess.check_output([
     "ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=160x90:rate=24",
     "-f", "lavfi", "-i", "anullsrc", "-t", "1", "-threads", "1",

@@ -374,7 +374,7 @@ impl Hub {
         };
         let p = &v["params"];
         match method.as_str() {
-            "ply/ready" => {
+            "roam/ready" => {
                 self.ready = true;
                 self.error.clear();
                 self.request(usize::MAX, "account/read", json!({}));
@@ -387,7 +387,7 @@ impl Hub {
                 self.all();
                 return;
             }
-            "ply/error" => {
+            "roam/error" => {
                 self.ready = false;
                 self.pending.clear();
                 self.abandoned.clear();
@@ -790,7 +790,7 @@ mod tests {
         hub.sessions.insert(1, session);
         hub.ready = true;
         hub.send(1, json!({"text":"later"}), false);
-        hub.receive(json!({"method":"ply/error","params":{"message":"offline"}}));
+        hub.receive(json!({"method":"roam/error","params":{"message":"offline"}}));
         let s = &hub.sessions[&1];
         assert!(!s.busy() && s.paused);
         assert_eq!(s.draft.queue, [json!({"text":"later"})]);

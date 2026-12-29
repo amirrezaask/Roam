@@ -1,5 +1,5 @@
 //! Present extension-owned popups outside the workspace and its history.
-use super::{extensions::Windows, ply_detach};
+use super::{extensions::Windows, roam_detach};
 use cef::*;
 use serde_json::Value as Json;
 use std::{
@@ -125,12 +125,12 @@ wrap_preference_observer! {
 }
 
 unsafe extern "C" {
-    fn ply_extension_actions(bytes: *const u8, len: usize);
-    fn ply_extension_probe() -> bool;
-    fn ply_extension_click() -> *const c_char;
-    fn ply_extension_show(width: i32, height: i32) -> *mut c_void;
-    fn ply_extension_visible() -> bool;
-    fn ply_extension_close();
+    fn roam_extension_actions(bytes: *const u8, len: usize);
+    fn roam_extension_probe() -> bool;
+    fn roam_extension_click() -> *const c_char;
+    fn roam_extension_show(width: i32, height: i32) -> *mut c_void;
+    fn roam_extension_visible() -> bool;
+    fn roam_extension_close();
 }
 
 #[derive(Default)]
@@ -156,10 +156,10 @@ impl Toolbar {
         // SAFETY: M0 drives the native toolbar on the main thread.
         unsafe {
             if close {
-                assert!(self.popup.is_some() && ply_extension_visible());
-                ply_extension_close();
+                assert!(self.popup.is_some() && roam_extension_visible());
+                roam_extension_close();
             } else {
-                assert!(ply_extension_probe());
+                assert!(roam_extension_probe());
             }
         }
     }
@@ -187,7 +187,7 @@ impl Toolbar {
         self.items = items;
         let data = serde_json::to_vec(&self.items).unwrap();
         // SAFETY: AppKit copies the serialized metadata synchronously on the UI thread.
-        unsafe { ply_extension_actions(data.as_ptr(), data.len()) };
+        unsafe { roam_extension_actions(data.as_ptr(), data.len()) };
     }
 
     pub(super) fn pump(&mut self, profile: &Path, windows: &Windows) {
@@ -195,11 +195,11 @@ impl Toolbar {
             self.refresh(profile);
         }
         // SAFETY: AppKit owns the popover and the selected ID on this thread.
-        if self.popup.is_some() && !unsafe { ply_extension_visible() } {
+        if self.popup.is_some() && !unsafe { roam_extension_visible() } {
             self.dismiss();
         }
         // SAFETY: retained by AppKit until the next poll.
-        let ptr = unsafe { ply_extension_click() };
+        let ptr = unsafe { roam_extension_click() };
         if ptr.is_null() {
             return;
         }
@@ -216,7 +216,7 @@ impl Toolbar {
             height: 600,
         };
         // SAFETY: AppKit retains the popover's content view until dismissal.
-        let parent = unsafe { ply_extension_show(bounds.width, bounds.height) };
+        let parent = unsafe { roam_extension_show(bounds.width, bounds.height) };
         if parent.is_null() {
             return;
         }
@@ -234,10 +234,10 @@ impl Toolbar {
             && let Some(host) = browser.host()
         {
             // SAFETY: detach the live Alloy child before releasing its AppKit parent.
-            unsafe { ply_detach(host.window_handle()) };
+            unsafe { roam_detach(host.window_handle()) };
         }
         // SAFETY: called on the main thread after detaching any live browser.
-        unsafe { ply_extension_close() };
+        unsafe { roam_extension_close() };
     }
 
     pub(super) fn stop(&mut self) {
@@ -270,7 +270,7 @@ mod tests {
         let root = std::env::temp_dir()
             .canonicalize()
             .unwrap()
-            .join(format!("ply-actions-{}", std::process::id()));
+            .join(format!("roam-actions-{}", std::process::id()));
         let relative = format!("{BITWARDEN}/1.0_0");
         let base = root.join("Default/Extensions").join(&relative);
         std::fs::create_dir_all(&base).unwrap();

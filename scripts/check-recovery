@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Terminate a disposable Ply instance after its session checkpoint, then reopen it."""
+"""Terminate a disposable Roam instance after its session checkpoint, then reopen it."""
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
 import os
@@ -20,18 +20,18 @@ class Page(BaseHTTPRequestHandler):
         if self.path == "/background":
             visits.append(self.path)
         if self.path == "/recovery":
-            self.wfile.write(b"<title>Ply local fixture</title>")
+            self.wfile.write(b"<title>Roam local fixture</title>")
             visits.append(self.path)
 
 
-exe = Path(os.environ["PLY_TEST_APP"]) / "Contents/MacOS/Ply"
+exe = Path(os.environ["ROAM_TEST_APP"]) / "Contents/MacOS/Roam"
 with tempfile.TemporaryDirectory() as temp, HTTPServer(("127.0.0.1", 0), Page) as server:
     root = Path(temp)
     visits = []
     url = f"http://127.0.0.1:{server.server_port}/recovery"
     threading.Thread(target=server.serve_forever, daemon=True).start()
     (root / "startup.toml").write_text("restore = true\n")
-    env = dict(os.environ, PLY_CONFIG_DIR=temp, PLY_DATA_DIR=temp, TMPDIR=temp)
+    env = dict(os.environ, ROAM_CONFIG_DIR=temp, ROAM_DATA_DIR=temp, TMPDIR=temp)
     with subprocess.Popen([exe, url], env=env, start_new_session=True) as proc:
         try:
             start = time.monotonic()
@@ -47,7 +47,7 @@ with tempfile.TemporaryDirectory() as temp, HTTPServer(("127.0.0.1", 0), Page) a
                         break
                 time.sleep(0.15)
             else:
-                raise RuntimeError("Ply exited before checkpoint")
+                raise RuntimeError("Roam exited before checkpoint")
         finally:
             if proc.poll() is None:
                 os.killpg(proc.pid, signal.SIGKILL)

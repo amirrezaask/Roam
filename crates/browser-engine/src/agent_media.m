@@ -2,18 +2,18 @@
 #import <AppKit/AppKit.h>
 #import <ImageIO/ImageIO.h>
 
-static NSString *plyMediaString(id value) {
+static NSString *roamMediaString(id value) {
     return [value isKindOfClass:NSString.class] ? value : @"";
 }
 
-static NSString *plyMediaPath(id value) {
-    NSString *path = plyMediaString(value);
+static NSString *roamMediaPath(id value) {
+    NSString *path = roamMediaString(value);
     if ([path hasPrefix:@"~/"]) path = path.stringByExpandingTildeInPath;
     return path.isAbsolutePath ? path : @"";
 }
 
 // Only accept inline data of the expected media type. Remote URLs are never loaded.
-static NSData *plyMediaData(NSString *uri, NSString *kind) {
+static NSData *roamMediaData(NSString *uri, NSString *kind) {
     if (uri.length > 16 * 1024 * 1024 || ![uri hasPrefix:@"data:"]) return nil;
     NSRange comma = [uri rangeOfString:@","];
     if (comma.location == NSNotFound || comma.location > 128) return nil;
@@ -24,7 +24,7 @@ static NSData *plyMediaData(NSString *uri, NSString *kind) {
     return [[NSData alloc] initWithBase64EncodedString:encoded options:0];
 }
 
-static BOOL plyMediaReadableFile(NSString *path) {
+static BOOL roamMediaReadableFile(NSString *path) {
     if (!path.length) return NO;
     NSDictionary *attrs = [NSFileManager.defaultManager attributesOfItemAtPath:path error:nil];
     return [attrs[NSFileType] isEqual:NSFileTypeRegular] &&
@@ -32,13 +32,13 @@ static BOOL plyMediaReadableFile(NSString *path) {
 }
 
 // ImageIO downsamples before creating the bitmap. Reject oversized source dimensions.
-static NSImage *plyMediaImage(NSString *path, NSString *uri, size_t maxPixel) {
+static NSImage *roamMediaImage(NSString *path, NSString *uri, size_t maxPixel) {
     CGImageSourceRef source = NULL;
-    if (plyMediaReadableFile(path)) {
+    if (roamMediaReadableFile(path)) {
         source = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:path],
             (__bridge CFDictionaryRef)@{(__bridge NSString *)kCGImageSourceShouldCache:@NO});
     } else if (uri.length) {
-        NSData *data = plyMediaData(uri, @"image");
+        NSData *data = roamMediaData(uri, @"image");
         if (data) source = CGImageSourceCreateWithData((__bridge CFDataRef)data,
             (__bridge CFDictionaryRef)@{(__bridge NSString *)kCGImageSourceShouldCache:@NO});
     }
@@ -64,14 +64,14 @@ static NSImage *plyMediaImage(NSString *path, NSString *uri, size_t maxPixel) {
     return result;
 }
 
-@interface PlyMediaCard : PlyAgentButton
+@interface RoamMediaCard : RoamAgentButton
 @property(nonatomic, copy) NSString *mediaKind;
 @property(nonatomic, copy) NSString *mediaPath;
 @property(nonatomic, copy) NSString *mediaURI;
 @property(nonatomic, strong) NSImage *thumbnail;
 @end
 
-@implementation PlyMediaCard
+@implementation RoamMediaCard
 - (BOOL)isFlipped { return YES; }
 - (void)drawRect:(NSRect)dirtyRect {
     NSRect bounds = NSInsetRect(self.bounds, 0.5, 0.5);
@@ -112,7 +112,7 @@ static NSImage *plyMediaImage(NSString *path, NSString *uri, size_t maxPixel) {
         [NSGraphicsContext restoreGraphicsState];
     }
     NSString *label = self.title ?: @"Attachment";
-    NSDictionary *attrs = @{NSFontAttributeName:plyFont(11, NSFontWeightMedium),
+    NSDictionary *attrs = @{NSFontAttributeName:roamFont(11, NSFontWeightMedium),
         NSForegroundColorAttributeName:NSColor.secondaryLabelColor};
     NSMutableParagraphStyle *paragraph = [NSMutableParagraphStyle new];
     paragraph.lineBreakMode = NSLineBreakByTruncatingMiddle;
@@ -125,9 +125,9 @@ static NSImage *plyMediaImage(NSString *path, NSString *uri, size_t maxPixel) {
 }
 @end
 
-@interface PlyChatMedia : NSView <NSWindowDelegate, NSSoundDelegate>
+@interface RoamChatMedia : NSView <NSWindowDelegate, NSSoundDelegate>
 @property(nonatomic, copy) NSArray *content;
-@property(nonatomic, strong) NSMutableArray<PlyMediaCard *> *cards;
+@property(nonatomic, strong) NSMutableArray<RoamMediaCard *> *cards;
 @property(nonatomic, strong) NSPanel *previewPanel;
 @property(nonatomic, strong) NSSound *previewSound;
 @property(nonatomic, weak) NSButton *playButton;
@@ -135,7 +135,7 @@ static NSImage *plyMediaImage(NSString *path, NSString *uri, size_t maxPixel) {
 - (CGFloat)heightForWidth:(CGFloat)width;
 @end
 
-@implementation PlyChatMedia
+@implementation RoamChatMedia
 - (BOOL)isFlipped { return YES; }
 - (void)viewWillMoveToWindow:(NSWindow *)window {
     if (!window) [self.previewPanel close];
@@ -157,28 +157,28 @@ static NSImage *plyMediaImage(NSString *path, NSString *uri, size_t maxPixel) {
     for (id value in content) {
         if (![value isKindOfClass:NSDictionary.class]) continue;
         NSDictionary *entry = value;
-        NSString *type = plyMediaString(entry[@"type"]);
+        NSString *type = roamMediaString(entry[@"type"]);
         NSString *kind = nil;
         if ([type isEqual:@"localImage"] || [type isEqual:@"image"]) kind = @"image";
         else if ([type isEqual:@"localAudio"] || [type isEqual:@"audio"]) kind = @"audio";
         else if ([type isEqual:@"file"]) kind = @"file";
         if (!kind) continue;
-        NSString *path = plyMediaPath(entry[@"path"]);
+        NSString *path = roamMediaPath(entry[@"path"]);
         NSDictionary *nested = [entry[kind] isKindOfClass:NSDictionary.class] ? entry[kind] : @{};
-        NSString *uri = plyMediaString(entry[@"url"]);
-        if (!uri.length) uri = plyMediaString(nested[@"url"]);
-        if (!uri.length) uri = plyMediaString(entry[@"data"]);
-        if (!uri.length) uri = plyMediaString(nested[@"data"]);
-        if (!uri.length) uri = plyMediaString(entry[kind]);
+        NSString *uri = roamMediaString(entry[@"url"]);
+        if (!uri.length) uri = roamMediaString(nested[@"url"]);
+        if (!uri.length) uri = roamMediaString(entry[@"data"]);
+        if (!uri.length) uri = roamMediaString(nested[@"data"]);
+        if (!uri.length) uri = roamMediaString(entry[kind]);
         if (![uri hasPrefix:@"data:"] && [kind isEqual:@"audio"] && uri.length <= 16 * 1024 * 1024) {
-            NSString *format = plyMediaString(entry[@"format"]);
-            if (!format.length) format = plyMediaString(nested[@"format"]);
+            NSString *format = roamMediaString(entry[@"format"]);
+            if (!format.length) format = roamMediaString(nested[@"format"]);
             NSSet *formats = [NSSet setWithArray:@[@"wav", @"mp3", @"m4a", @"aac", @"aiff", @"aif", @"ogg", @"flac"]];
             if ([formats containsObject:format.lowercaseString] && uri.length)
                 uri = [NSString stringWithFormat:@"data:audio/%@;base64,%@", format.lowercaseString, uri];
         }
         if (![uri hasPrefix:@"data:"] || uri.length > 16 * 1024 * 1024) uri = @"";
-        PlyMediaCard *card = [[PlyMediaCard alloc] initWithFrame:NSZeroRect];
+        RoamMediaCard *card = [[RoamMediaCard alloc] initWithFrame:NSZeroRect];
         card.mediaKind = kind;
         card.mediaPath = path;
         card.mediaURI = uri;
@@ -191,7 +191,7 @@ static NSImage *plyMediaImage(NSString *path, NSString *uri, size_t maxPixel) {
         [card setAccessibilityHelp:[kind isEqual:@"file"] ? @"Reveal in Finder" : @"Open preview"];
         if ([kind isEqual:@"image"] && thumbnails < 24) {
             thumbnails++;
-            card.thumbnail = plyMediaImage(path, uri, 480);
+            card.thumbnail = roamMediaImage(path, uri, 480);
         }
         [self.cards addObject:card];
         [self addSubview:card];
@@ -201,7 +201,7 @@ static NSImage *plyMediaImage(NSString *path, NSString *uri, size_t maxPixel) {
 - (CGFloat)heightForWidth:(CGFloat)width {
     if (!self.cards.count || width <= 0) return 0;
     BOOL imagesOnly = YES;
-    for (PlyMediaCard *card in self.cards)
+    for (RoamMediaCard *card in self.cards)
         if (![card.mediaKind isEqual:@"image"]) imagesOnly = NO;
     CGFloat gap = 8, cardWidth = MIN(imagesOnly ? 100 : 164, width);
     NSUInteger columns = MAX(1, MIN(4, (NSUInteger)floor((width + gap) / (cardWidth + gap))));
@@ -213,7 +213,7 @@ static NSImage *plyMediaImage(NSString *path, NSString *uri, size_t maxPixel) {
             if ([self.cards[start + j].mediaKind isEqual:@"image"]) rowHeight = 100;
         CGFloat x = width - count * cardWidth - (count - 1) * gap;
         for (NSUInteger j = 0; j < count; j++) {
-            PlyMediaCard *card = self.cards[start + j];
+            RoamMediaCard *card = self.cards[start + j];
             CGFloat h = [card.mediaKind isEqual:@"image"] ? 100 : 52;
             card.frame = NSMakeRect(x, y + rowHeight - h, cardWidth, h);
             x += cardWidth + gap;
@@ -223,7 +223,7 @@ static NSImage *plyMediaImage(NSString *path, NSString *uri, size_t maxPixel) {
     }
     return y;
 }
-- (void)openCard:(PlyMediaCard *)card {
+- (void)openCard:(RoamMediaCard *)card {
     if ([card.mediaKind isEqual:@"file"]) {
         if (card.mediaPath.length && [NSFileManager.defaultManager fileExistsAtPath:card.mediaPath])
             [NSWorkspace.sharedWorkspace selectFile:card.mediaPath inFileViewerRootedAtPath:@""];
@@ -231,13 +231,13 @@ static NSImage *plyMediaImage(NSString *path, NSString *uri, size_t maxPixel) {
         return;
     }
     BOOL isImage = [card.mediaKind isEqual:@"image"];
-    NSImage *image = isImage ? plyMediaImage(card.mediaPath, card.mediaURI, 2048) : nil;
+    NSImage *image = isImage ? roamMediaImage(card.mediaPath, card.mediaURI, 2048) : nil;
     NSSound *sound = nil;
     if (!isImage) {
-        if (plyMediaReadableFile(card.mediaPath))
+        if (roamMediaReadableFile(card.mediaPath))
             sound = [[NSSound alloc] initWithContentsOfFile:card.mediaPath byReference:YES];
         else {
-            NSData *data = plyMediaData(card.mediaURI, @"audio");
+            NSData *data = roamMediaData(card.mediaURI, @"audio");
             if (data) sound = [[NSSound alloc] initWithData:data];
         }
     }
