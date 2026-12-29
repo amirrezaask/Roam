@@ -266,6 +266,10 @@ pub fn run() {
         ..AppSpec::new("Ply", (1180., 780.), || unreachable!(), view)
     }
     .with_state(s)
+    .chrome(rune::Chrome {
+        traffic_lights: Some((19., (BAR - rune::Chrome::TRAFFIC_LIGHT) / 2.)),
+        ..rune::Chrome::DEFAULT
+    })
     .on_close(|s, _| s.stop())
     .on_quit(|s, _| s.stop())
     .run();

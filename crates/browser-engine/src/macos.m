@@ -1752,6 +1752,17 @@ bool ply_check_address(void) {
     if (!address.anchored || location.hidden || !address.field.currentEditor ||
         address.window.firstResponder != address.field.currentEditor) return false;
     NSRect target = [address convertRect:location.bounds fromView:location];
+    // Check native controls in the same coordinate system as the live location field.
+    CGFloat x = 26;
+    for (NSWindowButton kind = NSWindowCloseButton; kind <= NSWindowZoomButton; kind++) {
+        NSButton *button = [shell.window standardWindowButton:kind];
+        NSRect rect = [button convertRect:button.bounds toView:address];
+        if (NSMidX(rect) != x || NSMidY(rect) != NSMidY(target)) {
+            NSLog(@"Window control %@ expected center (%g, %g)", NSStringFromRect(rect), x, NSMidY(target));
+            return false;
+        }
+        x += 23;
+    }
     NSRect field = address.field.frame;
     if (NSWidth(field) < 90 || !NSContainsRect(target, field) ||
         NSMinY(field) < 0 || NSMaxY(field) > 52) return false;

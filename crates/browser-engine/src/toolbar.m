@@ -453,15 +453,24 @@ void ply_toolbar(const unsigned char *bytes, size_t n) {
     CGFloat right = w - rightWidth - 18;
     privateLabel.hidden = ![m[@"private"] boolValue];
     // Move history above a wide sidebar before it squeezes the address field.
-    CGFloat minimum = 88 + (privateLabel.hidden ? 0 : 66) + 180;
+    // Safari leaves 17 points after the green button (right edge at 79).
+    const CGFloat leading = 96, historyWidth = 74;
+    CGFloat minimum = historyWidth + 16 + (privateLabel.hidden ? 0 : 66) + 180;
     BOOL separate = browser && !compact && rail > 0 && right - rail >= minimum && ![m[@"rightSidebar"] boolValue];
-    CGFloat historyX = separate ? rail + 8 : 84;
-    NSView *history = capsule(0, historyX, browser ? 72 : 0);
+    CGFloat historyX = separate ? rail + 8 : leading;
+    NSView *history = capsule(0, historyX, browser ? historyWidth : 0);
     if (browser) {
+        static NSBox *divider;
+        if (!divider) {
+            divider = [NSBox new];
+            divider.boxType = NSBoxSeparator;
+            divider.frame = NSMakeRect(36, 8, 1, 20);
+            [history addSubview:divider];
+        }
         tool(history, 2, @"chevron.left", @"Back", 2, [m[@"back"] boolValue]);
-        tool(history, 3, @"chevron.right", @"Forward", 38, [m[@"forward"] boolValue]);
+        tool(history, 3, @"chevron.right", @"Forward", 40, [m[@"forward"] boolValue]);
     }
-    CGFloat start = browser ? historyX + 80 : 84;
+    CGFloat start = browser ? historyX + historyWidth + 8 : leading;
     privateLabel.frame = NSMakeRect(start, 17, 62, 18);
     if (!privateLabel.hidden) start += 66;
     // Reserve room for the focused location before allocating action slots.
