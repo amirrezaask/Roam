@@ -264,6 +264,10 @@ extern "C" fn roam_next_url(bytes: *mut u8, capacity: usize) -> usize {
 
 #[unsafe(no_mangle)]
 extern "C" fn roam_set_root(view: *mut NSView) {
+    // Chromium can pump more AppKit events as it exits.
+    if view.is_null() {
+        events::remove_monitor();
+    }
     // SAFETY: The window holds the live view during registration. Null unregisters it.
     ROOT.set(unsafe { Retained::retain(view) });
 }

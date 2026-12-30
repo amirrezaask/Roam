@@ -586,3 +586,10 @@ pub(super) extern "C" fn roam_monitor(persistent: bool) {
     let monitor = unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &handler) };
     MONITOR.with(|slot| *slot.borrow_mut() = monitor);
 }
+
+pub(super) fn remove_monitor() {
+    if let Some(token) = MONITOR.with(RefCell::take) {
+        // SAFETY: Take the exact token installed by roam_monitor once, on the main thread.
+        unsafe { NSEvent::removeMonitor(&token) };
+    }
+}

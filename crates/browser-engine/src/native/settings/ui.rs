@@ -13,6 +13,13 @@ use objc2_app_kit::{
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString, NSURL};
 use serde_json::{Value, json};
 
+use objc2::runtime::ProtocolObject;
+use objc2_app_kit::{
+    NSImage, NSToolbar, NSToolbarDelegate, NSToolbarDisplayMode, NSToolbarItem,
+    NSWindowToolbarStyle,
+};
+use objc2_foundation::{NSArray, NSObjectProtocol};
+
 use super::{chord, chrome_selection, send, snapshot, terminal};
 use crate::native::{mtm, profiles, root};
 
@@ -31,7 +38,7 @@ type Action = Rc<dyn Fn(&NSObject)>;
 #[derive(Clone, Default)]
 struct Settings {
     window: Option<Retained<NSWindow>>,
-    tabs: Option<Object>,
+
     scope: Option<Object>,
     search: Option<Object>,
     scroll: Option<Object>,
@@ -58,12 +65,43 @@ thread_local! {
     static TARGET: Retained<Target> = Target::new();
 }
 
+// Keep the existing section indices used by the preference store.
+const PANES: [(usize, &str, &str); 4] = [
+    (2, "General", "gearshape"),
+    (0, "Appearance", "circle.lefthalf.filled"),
+    (1, "Shortcuts", "keyboard"),
+    (3, "Terminal", "terminal"),
+];
+
+fn identifiers() -> Retained<NSArray<NSString>> {
+    NSArray::from_retained_slice(&PANES.map(|(_, name, _)| ns(name)))
+}
+
 define_class!(
     // SAFETY: AppKit uses this object as the target and delegate on the main thread.
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
     #[name = "RoamSettingsTarget"]
     struct Target;
+
+    // SAFETY: Target inherits NSObject and implements its toolbar callbacks on the main thread.
+    unsafe impl NSObjectProtocol for Target {}
+    // SAFETY: The toolbar uses the same identifiers for creation, selection and display.
+    unsafe impl NSToolbarDelegate for Target {
+        #[unsafe(method_id(toolbarDefaultItemIdentifiers:))]
+        fn defaults(&self, _: &NSToolbar) -> Retained<NSArray<NSString>> { identifiers() }
+
+        #[unsafe(method_id(toolbarAllowedItemIdentifiers:))]
+        fn allowed(&self, _: &NSToolbar) -> Retained<NSArray<NSString>> { identifiers() }
+
+        #[unsafe(method_id(toolbarSelectableItemIdentifiers:))]
+        fn selectable(&self, _: &NSToolbar) -> Retained<NSArray<NSString>> { identifiers() }
+
+        #[unsafe(method_id(toolbar:itemForItemIdentifier:willBeInsertedIntoToolbar:))]
+        fn item(&self, _: &NSToolbar, id: &NSString, _: bool) -> Option<Retained<NSToolbarItem>> {
+            self.toolbar_item(id)
+        }
+    }
 
     impl Target {
         #[unsafe(method(performSetting:))]
@@ -83,13 +121,10 @@ define_class!(
         }
 
         #[unsafe(method(selectSettingsTab:))]
-        fn select_tab(&self, sender: &NSObject) {
-            let index: isize = message![sender, selectedSegment];
+        fn select_tab(&self, sender: &NSToolbarItem) {
+            let index = sender.tag();
             if !(0..4).contains(&index) { return; }
-            STATE.with_borrow_mut(|s| {
-                s.tab = index as usize;
-                if index == 2 { s.profiles = None; }
-            });
+            STATE.with_borrow_mut(|s| s.tab = index as usize);
             reset_scroll();
             show_selection();
         }
@@ -127,6 +162,23 @@ define_class!(
 );
 
 impl Target {
+    fn toolbar_item(&self, id: &NSString) -> Option<Retained<NSToolbarItem>> {
+        let key = id.to_string();
+        let &(tag, _, symbol) = PANES.iter().find(|(_, name, _)| *name == key)?;
+        let item = NSToolbarItem::initWithItemIdentifier(NSToolbarItem::alloc(mtm()), id);
+        item.setLabel(id);
+        item.setTag(tag as isize);
+        item.setImage(
+            NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns(symbol), Some(id))
+                .as_deref(),
+        );
+        // SAFETY: TARGET retains this delegate while the window and items exist.
+        unsafe {
+            item.setTarget(Some(self));
+            item.setAction(Some(sel!(selectSettingsTab:)));
+        }
+        Some(item)
+    }
     fn new() -> Retained<Self> {
         let this = Self::alloc(mtm()).set_ivars(());
         // SAFETY: NSObject's init initializes this allocated subclass.
@@ -236,6 +288,12 @@ fn fixed_button(parent: &NSObject, r: NSRect, text: &str, id: isize) -> Object {
     add(parent, &b);
     b
 }
+fn separator(parent: &NSObject, y: f64) {
+    let line = make(class!(NSBox), rect(28.0, y, 564.0, 1.0));
+    let _: () = message![&*line, setBoxType: objc2_app_kit::NSBoxType::Separator];
+    add(parent, &line);
+}
+
 fn label(parent: &NSObject, r: NSRect, text: &str, muted: bool) -> Object {
     let l: Object = message![class!(NSTextField), labelWithString: &*ns(text)];
     frame(&l, r);
@@ -387,7 +445,7 @@ fn create_window() -> Retained<NSWindow> {
         unsafe {
             NSWindow::initWithContentRect_styleMask_backing_defer(
                 NSWindow::alloc(mtm()),
-                rect(0.0, 0.0, 620.0, 600.0),
+                rect(0.0, 0.0, 620.0, 552.0),
                 NSWindowStyleMask::Titled
                     | NSWindowStyleMask::Closable
                     | NSWindowStyleMask::Miniaturizable,
@@ -396,45 +454,51 @@ fn create_window() -> Retained<NSWindow> {
             )
         }
     };
-    window.setTitle(&ns("Roam Settings"));
+    window.setTitle(&ns("General"));
+    window.setToolbarStyle(NSWindowToolbarStyle::Preference);
+    let toolbar = NSToolbar::initWithIdentifier(NSToolbar::alloc(mtm()), &ns("RoamSettings"));
+    toolbar.setDisplayMode(NSToolbarDisplayMode::IconAndLabel);
+    toolbar.setAllowsDisplayModeCustomization(false);
+    TARGET.with(|target| toolbar.setDelegate(Some(ProtocolObject::from_ref(&**target))));
+    window.setToolbar(Some(&toolbar));
+    toolbar.setSelectedItemIdentifier(Some(&ns("General")));
     // SAFETY: The state keeps a strong reference for the window's lifetime.
     unsafe { window.setReleasedWhenClosed(false) };
     TARGET.with(|target| {
         let _: () = message![&*window, setDelegate: &**target];
     });
-    let view = Sheet::new(rect(0.0, 0.0, 620.0, 600.0));
+    let view = Sheet::new(rect(0.0, 0.0, 620.0, 552.0));
     window.setContentView(Some(&view));
-    let tabs = segments(
-        &view,
-        rect(64.0, 14.0, 492.0, 32.0),
-        &["Appearance", "Shortcuts", "Startup", "Terminal"],
-        122.0,
-        sel!(selectSettingsTab:),
-    );
     let scope = segments(
         &view,
-        rect(24.0, 56.0, 208.0, 29.0),
+        rect(24.0, 13.0, 208.0, 29.0),
         &["Browser", "Inspector"],
         104.0,
         sel!(selectSettingsScope:),
     );
-    let search = make(class!(NSSearchField), rect(294.0, 56.0, 300.0, 26.0));
+    let search = make(class!(NSSearchField), rect(294.0, 14.0, 300.0, 26.0));
     let _: () = message![&*search, setPlaceholderString: &*ns("Find a command or shortcut")];
     TARGET.with(|target| {
         let _: () = message![&*search, setDelegate: &**target];
     });
     add(&view, &search);
-    let scroll = make(class!(NSScrollView), rect(0.0, 58.0, 620.0, 446.0));
+    let scroll = make(class!(NSScrollView), rect(0.0, 8.0, 620.0, 448.0));
     let _: () = message![&*scroll, setDrawsBackground: false];
     let _: () = message![&*scroll, setHasVerticalScroller: true];
     let _: () = message![&*scroll, setAutohidesScrollers: true];
     add(&view, &scroll);
-    let status = label(&view, rect(28.0, 516.0, 563.0, 22.0), "", true);
-    fixed_button(&view, rect(20.0, 550.0, 120.0, 32.0), "Reset All…", -1);
-    let import = fixed_button(&view, rect(374.0, 550.0, 105.0, 32.0), "Import…", -2);
-    let export = fixed_button(&view, rect(489.0, 550.0, 110.0, 32.0), "Export…", -3);
+    separator(&view, 458.0);
+    let status = label(&view, rect(28.0, 468.0, 563.0, 22.0), "", true);
+    fixed_button(
+        &view,
+        rect(20.0, 502.0, 166.0, 32.0),
+        "Restore Defaults…",
+        -1,
+    );
+    let import = fixed_button(&view, rect(374.0, 502.0, 105.0, 32.0), "Import…", -2);
+    let export = fixed_button(&view, rect(489.0, 502.0, 110.0, 32.0), "Export…", -3);
     STATE.with_borrow_mut(|s| {
-        s.tabs = Some(tabs);
+        s.tab = 2;
         s.scope = Some(scope);
         s.search = Some(search);
         s.scroll = Some(scroll);
@@ -528,6 +592,15 @@ fn render() {
     let model = snapshot();
     STATE.with_borrow_mut(|s| s.look = model["look"].clone());
     ACTIONS.with_borrow_mut(Vec::clear);
+    if let Some(window) = &state.window
+        && let Some((_, name, _)) = PANES.iter().find(|(tag, _, _)| *tag == state.tab)
+    {
+        let title = ns(name);
+        window.setTitle(&title);
+        if let Some(toolbar) = window.toolbar() {
+            toolbar.setSelectedItemIdentifier(Some(&title));
+        }
+    }
     let keyboard = state.tab == 1;
     if let Some(scope) = &state.scope {
         hidden(scope, !keyboard);
@@ -541,9 +614,9 @@ fn render() {
     frame(
         &scroll,
         if keyboard {
-            rect(0.0, 94.0, 620.0, 410.0)
+            rect(0.0, 52.0, 620.0, 404.0)
         } else {
-            rect(0.0, 58.0, 620.0, 446.0)
+            rect(0.0, 8.0, 620.0, 448.0)
         },
     );
     let clip: Object = message![&*scroll, contentView];
@@ -704,12 +777,22 @@ fn appearance(doc: &NSObject, model: &Value) -> f64 {
         Range("Corner radius", "radius", 0, 24),
         Choice("Motion", "motion", &["Normal", "Fast", "Off"]),
     ];
-    let mut y = 4.0;
+    let mut y = 10.0;
     for row in rows {
         let (name, key) = match &row {
             Choice(name, key, _) | Range(name, key, _, _) | Color(name, key) => (*name, *key),
         };
-        label(doc, rect(32.0, y + 8.0, 260.0, 21.0), name, false);
+        if matches!(key, "accent" | "density" | "gap") {
+            separator(doc, y + 4.0);
+            y += 14.0;
+        }
+        let caption = label(
+            doc,
+            rect(36.0, y + 6.0, 196.0, 22.0),
+            &format!("{name}:"),
+            false,
+        );
+        let _: () = message![&*caption, setAlignment: objc2_app_kit::NSTextAlignment::Right];
         match row {
             Color(_, _) => {
                 let value = model["look"][key]
@@ -724,7 +807,7 @@ fn appearance(doc: &NSObject, model: &Value) -> f64 {
                     });
                 color_well(
                     doc,
-                    rect(533.0, y + 3.0, 53.0, 28.0),
+                    rect(247.0, y + 1.0, 53.0, 28.0),
                     value,
                     move |control| {
                         if let Some(value) = color_value(control) {
@@ -733,7 +816,7 @@ fn appearance(doc: &NSObject, model: &Value) -> f64 {
                     },
                 );
                 if key == "background" {
-                    button(doc, rect(396.0, y, 122.0, 32.0), "Automatic", |_| {
+                    button(doc, rect(310.0, y, 122.0, 32.0), "Automatic", |_| {
                         look_change("background", json!(""))
                     });
                 }
@@ -741,7 +824,7 @@ fn appearance(doc: &NSObject, model: &Value) -> f64 {
             Choice(_, _, choices) => {
                 let choices: Vec<String> = choices.iter().map(|s| (*s).to_owned()).collect();
                 let selected = display(&model["look"][key]);
-                let p = popup(doc, rect(389.0, y + 2.0, 203.0, 29.0), &choices, &selected);
+                let p = popup(doc, rect(244.0, y + 1.0, 270.0, 29.0), &choices, &selected);
                 bind(&p, move |control| {
                     look_change(key, json!(popup_value(control)))
                 });
@@ -750,7 +833,7 @@ fn appearance(doc: &NSObject, model: &Value) -> f64 {
                 let choices: Vec<String> = (low..=high).map(|n| n.to_string()).collect();
                 let p = popup(
                     doc,
-                    rect(389.0, y + 2.0, 203.0, 29.0),
+                    rect(244.0, y + 1.0, 270.0, 29.0),
                     &choices,
                     &display(&model["look"][key]),
                 );
@@ -761,7 +844,7 @@ fn appearance(doc: &NSObject, model: &Value) -> f64 {
                 });
             }
         }
-        y += 40.0;
+        y += 34.0;
     }
     y
 }
@@ -1053,23 +1136,22 @@ fn chrome_controls(doc: &NSObject, y: f64, state: &Settings, model: &Value) -> f
     let heading = label(doc, rect(30.0, y, 250.0, 22.0), "Import from Chrome", false);
     font(&heading, 13.0, 0.3);
     if state.profiles.as_ref().is_none_or(Vec::is_empty) {
-        if state.profiles.is_none() && !state.scanning {
-            start_scan();
-        }
-        let scanning = state.scanning || state.profiles.is_none();
-        label(
-            doc,
-            rect(30.0, y + 28.0, 430.0, 22.0),
-            if scanning {
-                "Looking for Chrome profiles…"
+        let hint = if state.scanning {
+            "Looking for Chrome profiles…"
+        } else if state.profiles.is_none() {
+            "Choose a profile to import bookmarks or history."
+        } else {
+            "No Chrome history or bookmarks found on this Mac."
+        };
+        label(doc, rect(30.0, y + 24.0, 390.0, 22.0), hint, true);
+        if !state.scanning {
+            let action = if state.profiles.is_none() {
+                "Choose Profile…"
             } else {
-                "No Chrome history or bookmarks found on this Mac."
-            },
-            true,
-        );
-        if !scanning {
-            button(doc, rect(462.0, y + 23.0, 112.0, 30.0), "Try Again", |_| {
-                STATE.with_borrow_mut(|s| s.profiles = None);
+                "Try Again"
+            };
+            button(doc, rect(428.0, y + 6.0, 144.0, 30.0), action, |_| {
+                start_scan();
                 render();
             });
         }
@@ -1154,7 +1236,7 @@ fn chrome_controls(doc: &NSObject, y: f64, state: &Settings, model: &Value) -> f
 }
 
 fn startup(doc: &NSObject, model: &Value, state: &Settings) -> f64 {
-    let mut y = 22.0;
+    let mut y = 12.0;
     for (key, name, description) in [
         (
             "restore",
@@ -1177,6 +1259,10 @@ fn startup(doc: &NSObject, model: &Value, state: &Settings) -> f64 {
             "Older idle pages may reload after a minute. Unsaved changes can be lost.",
         ),
     ] {
+        if key == "suspend" {
+            separator(doc, y + 2.0);
+            y += 14.0;
+        }
         checkbox(
             doc,
             rect(28.0, y, 550.0, 24.0),
@@ -1190,12 +1276,13 @@ fn startup(doc: &NSObject, model: &Value, state: &Settings) -> f64 {
                 send("edit", "startup", values, None);
             },
         );
-        label(doc, rect(49.0, y + 28.0, 540.0, 24.0), description, true);
-        y += 82.0;
+        label(doc, rect(49.0, y + 23.0, 540.0, 24.0), description, true);
+        y += 61.0;
     }
+    separator(doc, y + 2.0);
     label(
         doc,
-        rect(30.0, y + 10.0, 555.0, 23.0),
+        rect(30.0, y + 14.0, 555.0, 23.0),
         "Private windows always start fresh and discard their website data on quit.",
         true,
     );
@@ -1494,8 +1581,37 @@ pub(in crate::native) fn check_controls(path: &std::path::Path) -> bool {
         // SAFETY: The popup owns the action and its target lives throughout this fixture.
         unsafe { picker.sendAction_to(picker.action(), picker.target().as_deref()) }
     }
-    STATE.with_borrow_mut(|s| s.tab = 3);
-    render();
+    let Some(window) = window() else { return false };
+    let Some(toolbar) = window.toolbar() else {
+        return false;
+    };
+    let items = toolbar.items();
+    if items.count() != PANES.len() || window.title().to_string() != "General" {
+        return false;
+    }
+    for (item, (tag, name, _)) in items.iter().zip(PANES) {
+        if item.image().is_none() || item.label().to_string() != name {
+            return false;
+        }
+        let Some(action) = item.action() else {
+            return false;
+        };
+        // SAFETY: These items and their target are retained by the settings fixture.
+        let sent = unsafe {
+            objc2_app_kit::NSApplication::sharedApplication(mtm()).sendAction_to_from(
+                action,
+                item.target().as_deref(),
+                Some(&item),
+            )
+        };
+        if !sent
+            || STATE.with_borrow(|s| s.tab) != tag
+            || window.title().to_string() != name
+            || toolbar.selectedItemIdentifier().as_deref() != Some(&*ns(name))
+        {
+            return false;
+        }
+    }
     let changed = select("18") && terminal::config().contains("font-size = 18\n");
     terminal::reset();
     if !changed || !terminal::config().contains("font-size = 13\n") {
