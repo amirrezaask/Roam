@@ -12,8 +12,10 @@ unsafe extern "C" {
     fn roam_organize_tabs(
         titles: *const c_char,
         instructions: *const c_char,
+        min_pages: isize,
         max_pages: isize,
         max_topics: isize,
+        temperature: f64,
         token: usize,
         finish: extern "C" fn(usize, *const c_char),
     );
@@ -34,7 +36,18 @@ pub fn organize_tabs(titles: &str) -> Receiver<String> {
     if let Ok(input) = CString::new(titles) {
         let token = Box::into_raw(Box::new(sender)) as usize;
         // SAFETY: Swift copies the input synchronously and returns the token to finish.
-        unsafe { roam_organize_tabs(input.as_ptr(), INSTRUCTIONS.as_ptr(), 32, 12, token, finish) };
+        unsafe {
+            roam_organize_tabs(
+                input.as_ptr(),
+                INSTRUCTIONS.as_ptr(),
+                2,
+                32,
+                12,
+                0.1,
+                token,
+                finish,
+            )
+        };
     }
     receiver
 }

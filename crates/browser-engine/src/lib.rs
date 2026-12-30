@@ -13,6 +13,7 @@ mod extensions;
 mod external;
 pub use extensions::ExtensionPage;
 pub use external::local_file_url;
+mod native;
 mod navigation;
 mod topics;
 mod unload;

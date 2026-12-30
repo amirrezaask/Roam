@@ -8,8 +8,6 @@ fn main() {
         .expect("Run scripts/ghostty first");
     let archive = kit.join("libroamghostty.a");
     println!("cargo:rerun-if-changed={}", archive.display());
-    println!("cargo:rerun-if-changed=src/terminal.m");
-    println!("cargo:rerun-if-changed=src/terminal_settings.m");
     for framework in [
         "QuartzCore",
         "UniformTypeIdentifiers",
@@ -32,36 +30,8 @@ fn main() {
     println!("cargo:rustc-link-lib=z");
     println!("cargo:rustc-link-search=native={}", kit.display());
     println!("cargo:rustc-link-lib=static=roamghostty");
-    for file in [
-        "agent",
-        "agent_history",
-        "agent_composer",
-        "agent_approval",
-        "agent_timeline",
-        "agent_rich",
-        "agent_media",
-    ] {
-        println!("cargo:rerun-if-changed=src/{file}.m");
-    }
-    println!("cargo:rerun-if-changed=src/surfaces.m");
     println!("cargo:rustc-link-lib=framework=MetalKit");
     println!("cargo:rustc-link-lib=framework=Metal");
-    println!("cargo:rerun-if-changed=src/macos.m");
-    println!("cargo:rerun-if-changed=src/pane_wheel.m");
-    println!("cargo:rerun-if-changed=src/interface_font.m");
-    println!("cargo:rerun-if-changed=src/landscape.m");
-    println!("cargo:rerun-if-changed=src/settings.m");
-    println!("cargo:rerun-if-changed=src/chrome_profiles.m");
-    println!("cargo:rerun-if-changed=src/browser_menus.m");
-    println!("cargo:rerun-if-changed=src/toolbar.m");
-    println!("cargo:rerun-if-changed=src/tab_usage.m");
-    println!("cargo:rerun-if-changed=src/extension_toolbar.m");
-    println!("cargo:rerun-if-changed=src/find.m");
-    println!("cargo:rerun-if-changed=src/downloads.m");
-    println!("cargo:rerun-if-changed=src/permissions.m");
-    println!("cargo:rerun-if-changed=src/web_notifications.m");
-    println!("cargo:rerun-if-changed=src/shield.m");
-    println!("cargo:rerun-if-changed=src/git.m");
     println!("cargo:rerun-if-changed=src/topics.swift");
     let object = std::path::PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("topics.o");
     let sdk = std::process::Command::new("xcrun")
@@ -86,10 +56,5 @@ fn main() {
             .unwrap()
             .success()
     );
-    cc::Build::new()
-        .object(object)
-        .include(kit.join("Headers"))
-        .file("src/macos.m")
-        .flag("-fobjc-arc")
-        .compile("roam_host");
+    cc::Build::new().object(object).compile("roam_topics");
 }
