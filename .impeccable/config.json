@@ -1,0 +1,17 @@
+{
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "cramped-padding",
+        "value": "*",
+        "files": [
+          "docs/safari-motion.html"
+        ],
+        "createdAt": "2026-12-30T13:35:02.212Z",
+        "reason": "Codex review: line 17 is an edge-to-edge SVG measurement diagram. The 1920-point window outline is the coordinate origin for the sidebar and toolbar. Text is positioned inside the drawn controls."
+      }
+    ]
+  }
+}
