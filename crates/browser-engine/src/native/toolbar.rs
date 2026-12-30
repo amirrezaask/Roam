@@ -5,9 +5,10 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, Sel};
 use objc2::{ClassType, DefinedClass, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAutoresizingMaskOptions, NSBezierPath, NSButton, NSCellImagePosition, NSColor, NSCursor,
-    NSEvent, NSImage, NSImageScaling, NSImageSymbolConfiguration, NSSegmentDistribution,
-    NSSegmentStyle, NSSegmentSwitchTracking, NSSegmentedControl, NSTextField, NSView,
+    NSAutoresizingMaskOptions, NSBezelStyle, NSBezierPath, NSButton, NSCellImagePosition, NSColor,
+    NSControlBorderShape, NSControlSize, NSCursor, NSEvent, NSGlassEffectView, NSImage,
+    NSImageScaling, NSImageSymbolConfiguration, NSSegmentDistribution, NSSegmentStyle,
+    NSSegmentSwitchTracking, NSSegmentedControl, NSTextField, NSView,
 };
 use objc2_foundation::{NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
 use serde_json::Value;
@@ -36,6 +37,15 @@ define_class!(
         #[unsafe(method(toolbarAction:))]
         fn toolbar_action(&self, sender: &NSButton) {
             emit(sender.tag() as i32, 0.0, 0.0);
+        }
+
+        #[unsafe(method(navigateHistory:))]
+        fn navigate_history(&self, sender: &NSSegmentedControl) {
+            match sender.selectedSegment() {
+                0 => emit(2, 0.0, 0.0),
+                1 => emit(3, 0.0, 0.0),
+                _ => {}
+            }
         }
 
         #[unsafe(method(closeTab:))]
@@ -94,7 +104,8 @@ struct Ui {
     target: Option<Retained<ToolbarTarget>>,
     bar: Option<Retained<NSView>>,
     row: Option<Retained<NSView>>,
-    groups: BTreeMap<usize, Retained<NSView>>,
+    groups: BTreeMap<usize, Retained<NSGlassEffectView>>,
+    history: Option<Retained<NSSegmentedControl>>,
     tools: BTreeMap<usize, Retained<NSButton>>,
     tool_specs: BTreeMap<usize, (String, String)>,
     strip: Option<Retained<Tabs>>,
@@ -162,40 +173,86 @@ fn attach(parent: &NSView, child: &NSView) {
 fn capsule(ui: &mut Ui, tag: usize, x: f64, width: f64) -> Retained<NSView> {
     let bar = ui.bar.as_ref().unwrap();
     let group = ui.groups.entry(tag).or_insert_with(|| {
-        // NSGlassEffectView is available on macOS 26. Fall back to an ordinary
-        // view on older systems where the class is absent.
-        if let Some(cls) = objc2::runtime::AnyClass::get(c"NSGlassEffectView") {
-            // SAFETY: the glass effect view is an NSView subclass.
-            let glass: Retained<NSView> = unsafe { msg_send![cls, new] };
-            let content = view(rect(0.0, 0.0, width, 36.0));
-            // SAFETY: NSGlassEffectView exposes cornerRadius and contentView.
-            unsafe {
-                let _: () = msg_send![&*glass, setCornerRadius: 18.0_f64];
-                let _: () = msg_send![&*glass, setContentView: &*content];
-            }
-            bar.addSubview(&glass);
-            glass
-        } else {
-            let group = view(rect(x, 8.0, width, 36.0));
-            bar.addSubview(&group);
-            group
-        }
+        let glass = NSGlassEffectView::initWithFrame(NSGlassEffectView::alloc(mtm()), NSRect::ZERO);
+        glass.setCornerRadius(18.0);
+        glass.setContentView(Some(&view(NSRect::ZERO)));
+        bar.addSubview(&glass);
+        glass
     });
     group.setHidden(width <= 0.0);
     group.setFrame(rect(x, 8.0, width, 36.0));
-    let content: Option<Retained<NSView>> = if objc2::runtime::AnyClass::get(c"NSGlassEffectView")
-        .is_some_and(|c| group.isKindOfClass(c))
-    {
-        // SAFETY: The class check establishes the NSGlassEffectView contentView getter.
-        unsafe { msg_send![&**group, contentView] }
-    } else {
-        None
-    };
-    let content = content.unwrap_or_else(|| group.clone());
-    if !std::ptr::eq(&*content, &**group) {
-        content.setFrame(rect(0.0, 0.0, width, 36.0));
-    }
+    let content = group.contentView().expect("installed glass content");
+    content.setFrame(group.bounds());
     content
+}
+
+fn history_control(ui: &mut Ui, model: &Value, x: f64) {
+    let bar = ui.bar.as_ref().unwrap();
+    let target = ui.target.as_ref().unwrap();
+    let control = ui.history.get_or_insert_with(|| {
+        let control =
+            NSSegmentedControl::initWithFrame(NSSegmentedControl::alloc(mtm()), NSRect::ZERO);
+        control.setControlSize(NSControlSize::Large);
+        control.setBorderShape(NSControlBorderShape::Capsule);
+        control.setTrackingMode(NSSegmentSwitchTracking::Momentary);
+        control.setSegmentDistribution(NSSegmentDistribution::FillEqually);
+        control.setSegmentCount(2);
+        for (index, name, title) in [(0, "chevron.left", "Back"), (1, "chevron.right", "Forward")] {
+            let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
+                &string(name),
+                Some(&string(title)),
+            );
+            control.setImage_forSegment(image.as_deref(), index);
+            control.setToolTip_forSegment(Some(&string(title)), index);
+        }
+        // SAFETY: Ui retains the target implementing navigateHistory: for the control's lifetime.
+        unsafe {
+            control.setTarget(Some(target));
+            control.setAction(Some(sel!(navigateHistory:)));
+        }
+        bar.addSubview(&control);
+        control
+    });
+    control.setHidden(!flag(model, "browser"));
+    control.setFrame(rect(x, 8.0, 80.0, 36.0));
+    control.setEnabled_forSegment(flag(model, "back"), 0);
+    control.setEnabled_forSegment(flag(model, "forward"), 1);
+}
+
+fn glass_button(ui: &mut Ui, code: usize, icon: &str, title: &str, x: f64) {
+    let bar = ui.bar.as_ref().unwrap();
+    let target = ui.target.as_ref().unwrap();
+    let b = ui.tools.entry(code).or_insert_with(|| {
+        let b = NSButton::initWithFrame(NSButton::alloc(mtm()), NSRect::ZERO);
+        b.setTag(code as isize);
+        b.setTitle(&string(""));
+        b.setBezelStyle(NSBezelStyle::Glass);
+        b.setControlSize(NSControlSize::Large);
+        b.setBorderShape(NSControlBorderShape::Capsule);
+        b.setImagePosition(NSCellImagePosition::ImageOnly);
+        set_target(&b, target, sel!(toolbarAction:));
+        set_accessibility(&b, title);
+        bar.addSubview(&b);
+        b
+    });
+    b.setImage(symbol(icon).as_deref());
+    let tip = super::settings::browser_shortcut(code as i32)
+        .map_or_else(|| title.to_owned(), |key| format!("{title}  {key}"));
+    b.setToolTip(Some(&string(&tip)));
+    b.setFrame(rect(x, 8.0, 36.0, 36.0));
+    b.setHidden(false);
+}
+
+// Center on the page, then constrain the field between the actual control groups.
+fn address_frame(left: f64, right: f64, width: f64, rail: f64, right_sidebar: bool) -> (f64, f64) {
+    let page = width - rail;
+    let field = (page * 0.56)
+        .round()
+        .clamp(360.0, 720.0)
+        .min((right - left).max(0.0));
+    let center = page / 2.0 + if right_sidebar { 0.0 } else { rail };
+    let x = (center - field / 2.0).round().min(right - field).max(left);
+    (x, field)
 }
 
 fn tool(ui: &mut Ui, group: &NSView, code: usize, icon: &str, title: &str, x: f64, enabled: bool) {
@@ -941,54 +998,39 @@ fn apply(bytes: &[u8]) {
             + if active_agents { 36.0 } else { 0.0 }
             + if zoom { 36.0 } else { 0.0 }
             + if dev_tools { 36.0 } else { 0.0 };
-        let right = width - right_width - 18.0;
+        let right = width - right_width - 26.0;
         let private_mode = flag(&m, "private");
         private.setHidden(!private_mode);
-        let minimum = 74.0 + 16.0 + if private_mode { 66.0 } else { 0.0 } + 180.0;
-        let separate = browser
-            && !compact
-            && rail > 0.0
-            && right - rail >= minimum
-            && !flag(&m, "rightSidebar");
-        let history_x = if separate { rail + 8.0 } else { 96.0 };
-        let history = capsule(ui, 0, history_x, if browser { 74.0 } else { 0.0 });
-        if browser {
-            // The separator belongs to the history capsule and is created once.
-            if history.subviews().count() == 0 {
-                let separator: Retained<NSView> = unsafe {
-                    // SAFETY: NSBox is an NSView subclass.
-                    let b: Retained<NSView> = msg_send![objc2::class!(NSBox), new];
-                    let _: () = msg_send![&*b, setBoxType: 2isize];
-                    b
-                };
-                separator.setFrame(rect(36.0, 8.0, 1.0, 20.0));
-                history.addSubview(&separator);
-            }
-            tool(
+        // Reserve 36 points on either side of at least 96 points of editable text.
+        let sidebar = flag(&m, "canToggleSidebar")
+            && (!browser || right - 228.0 - if private_mode { 66.0 } else { 0.0 } >= 168.0);
+        if sidebar {
+            glass_button(
                 ui,
-                &history,
-                2,
-                "chevron.left",
-                "Back",
-                2.0,
-                flag(&m, "back"),
-            );
-            tool(
-                ui,
-                &history,
-                3,
-                "chevron.right",
-                "Forward",
-                40.0,
-                flag(&m, "forward"),
+                28,
+                if flag(&m, "rightSidebar") {
+                    "sidebar.right"
+                } else {
+                    "sidebar.left"
+                },
+                "Toggle Sidebar",
+                96.0,
             );
         }
-        let mut start = if browser { history_x + 82.0 } else { 96.0 };
+        let leading = if sidebar { 140.0 } else { 96.0 };
+        let minimum = 88.0 + if private_mode { 66.0 } else { 0.0 } + 184.0;
+        let history_x = if !compact && !flag(&m, "rightSidebar") && right - rail - 8.0 >= minimum {
+            f64::max(leading, rail + 8.0)
+        } else {
+            leading
+        };
+        history_control(ui, &m, history_x);
+        let mut start = if browser { history_x + 88.0 } else { leading };
         private.setFrame(rect(start, 17.0, 62.0, 18.0));
         if private_mode {
             start += 66.0;
         }
-        let room = right - start - 128.0;
+        let room = right - start - 174.0;
         let slots = if browser {
             super::widgets::extension_count()
                 .min(4)
@@ -1010,18 +1052,8 @@ fn apply(bytes: &[u8]) {
             36.0
         };
         if browser {
-            let space = right - start;
-            context_width = space
-                .min(320.0_f64.max(((width - rail) * 0.46).round()))
-                .max(0.0);
-            let center = (width
-                + if flag(&m, "rightSidebar") {
-                    -rail
-                } else {
-                    rail
-                })
-                / 2.0;
-            start = start.max((right - context_width).min((center - context_width / 2.0).round()));
+            (start, context_width) =
+                address_frame(start, right, width, rail, flag(&m, "rightSidebar"));
         }
         let extensions = capsule(ui, 5, start - extension_width, slots as f64 * 36.0);
         super::widgets::extension_buttons(&extensions, slots);
@@ -1104,7 +1136,10 @@ fn apply(bytes: &[u8]) {
             let b = ui
                 .location
                 .get_or_insert_with(|| {
-                    let b = button(rect(0.0, 0.0, 0.0, 0.0), &target, 1);
+                    let b = NSButton::initWithFrame(NSButton::alloc(mtm()), NSRect::ZERO);
+                    b.setBordered(false);
+                    b.setTag(1);
+                    set_target(&b, &target, sel!(toolbarAction:));
                     b.setImagePosition(NSCellImagePosition::NoImage);
                     b.setFont(Some(&font(13.0, 0.0)));
                     b.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByTruncatingMiddle);
@@ -1119,6 +1154,16 @@ fn apply(bytes: &[u8]) {
             } else {
                 &address
             };
+            if address.is_empty() {
+                b.setImage(symbol("magnifyingglass").as_deref());
+                b.setImagePosition(NSCellImagePosition::ImageLeft);
+                b.setSymbolConfiguration(Some(
+                    &NSImageSymbolConfiguration::configurationWithPointSize_weight(12.0, 0.0),
+                ));
+            } else {
+                b.setImage(None);
+                b.setImagePosition(NSCellImagePosition::NoImage);
+            }
             b.setTitle(&string(title));
             b.setToolTip(Some(&string(title)));
             let tint = if address.is_empty() {
@@ -1164,16 +1209,8 @@ fn apply(bytes: &[u8]) {
         } else {
             tool(ui, &context, 5, "xmark", "Close Developer Tools", 2.0, true);
         }
-        let actions = capsule(ui, 2, width - right_width - 10.0, right_width);
-        tool(
-            ui,
-            &actions,
-            33,
-            "plus",
-            "New Tab",
-            right_width - 34.0,
-            true,
-        );
+        glass_button(ui, 33, "plus", "New Tab", width - 46.0);
+        let actions = capsule(ui, 2, width - right_width - 18.0, right_width - 36.0);
         tool(
             ui,
             &actions,
@@ -1334,6 +1371,22 @@ pub(super) fn check_location_action() -> bool {
         eprintln!("Toolbar location probe failed: missing button");
         return false;
     };
+    let Some(history) = UI.with_borrow(|ui| ui.history.clone()) else {
+        return false;
+    };
+    let Some(model) = model() else {
+        return false;
+    };
+    if history.isHidden()
+        || history.segmentCount() != 2
+        || history.isEnabledForSegment(0) != flag(&model, "back")
+        || history.isEnabledForSegment(1) != flag(&model, "forward")
+        || history.trackingMode() != NSSegmentSwitchTracking::Momentary
+        || !tool_button(33).is_some_and(|b| b.bezelStyle() == NSBezelStyle::Glass && !b.isHidden())
+    {
+        eprintln!("Toolbar navigation controls out of sync");
+        return false;
+    }
     let valid = super::probes::check_action(&button, 1, 0);
     if !valid {
         eprintln!("Toolbar location probe failed: button action");
@@ -1413,4 +1466,22 @@ pub(super) fn check_crowded_strip() -> bool {
         eprintln!("Toolbar strip probe failed: track samples {checks:?}");
     }
     checks.into_iter().all(|ok| ok)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::address_frame;
+
+    #[test]
+    fn address_centers_on_the_page_and_respects_both_control_groups() {
+        for (rail, right_sidebar, center) in
+            [(0., false, 720.), (240., false, 840.), (240., true, 600.)]
+        {
+            let (x, w) = address_frame(228., 1234., 1440., rail, right_sidebar);
+            assert_eq!(x + w / 2., center);
+        }
+        assert_eq!(address_frame(228., 370., 540., 0., false), (228., 142.));
+        assert_eq!(address_frame(384., 850., 1100., 240., false), (384., 466.));
+        assert_eq!(address_frame(228., 2240., 2500., 0., false), (890., 720.));
+    }
 }

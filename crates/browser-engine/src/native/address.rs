@@ -10,7 +10,8 @@ use objc2_app_kit::{
     NSControl, NSControlTextEditingDelegate, NSEvent, NSEventModifierFlags, NSEventType,
     NSFocusRingType, NSImage, NSImageScaling, NSImageSymbolConfiguration, NSImageView,
     NSLineBreakMode, NSMenu, NSMenuItem, NSTextAlignment, NSTextField, NSTextFieldDelegate,
-    NSTextView, NSTrackingArea, NSTrackingAreaOptions, NSView,
+    NSTextView, NSTrackingArea, NSTrackingAreaOptions, NSView, NSVisualEffectBlendingMode,
+    NSVisualEffectMaterial, NSVisualEffectView,
 };
 use objc2_foundation::{
     NSAttributedString, NSDictionary, NSMutableAttributedString, NSNotification, NSNumber, NSPoint,
@@ -22,7 +23,41 @@ use objc2_quartz_core::{
 
 use super::{dark_ui, emit, font, mtm, root};
 
+// AppKit lends the window's field editor to other controls after editing ends.
+struct EditorSettings {
+    editor: Retained<NSTextView>,
+    quotes: bool,
+    dashes: bool,
+    spelling: bool,
+}
+
+impl EditorSettings {
+    fn for_address(editor: Retained<NSTextView>) -> Self {
+        let saved = Self {
+            quotes: editor.isAutomaticQuoteSubstitutionEnabled(),
+            dashes: editor.isAutomaticDashSubstitutionEnabled(),
+            spelling: editor.isAutomaticSpellingCorrectionEnabled(),
+            editor,
+        };
+        saved.editor.setAutomaticQuoteSubstitutionEnabled(false);
+        saved.editor.setAutomaticDashSubstitutionEnabled(false);
+        saved.editor.setAutomaticSpellingCorrectionEnabled(false);
+        saved
+    }
+}
+
+impl Drop for EditorSettings {
+    fn drop(&mut self) {
+        self.editor
+            .setAutomaticQuoteSubstitutionEnabled(self.quotes);
+        self.editor.setAutomaticDashSubstitutionEnabled(self.dashes);
+        self.editor
+            .setAutomaticSpellingCorrectionEnabled(self.spelling);
+    }
+}
+
 struct Address {
+    editor_settings: Cell<Option<EditorSettings>>,
     overlay: Retained<AddressOverlay>,
     panel: Retained<NSView>,
     field: Retained<NSTextField>,
@@ -176,6 +211,13 @@ define_class!(
     }
 
     unsafe impl NSControlTextEditingDelegate for AddressOverlay {
+        #[unsafe(method(controlTextDidEndEditing:))]
+        fn text_ended(&self, _: &NSNotification) {
+            if let Some(a) = current() {
+                a.editor_settings.set(None);
+            }
+        }
+
         #[unsafe(method(controlTextDidChange:))]
         fn text_changed(&self, _note: &NSNotification) {
             let Some(a) = current() else { return };
@@ -363,23 +405,27 @@ define_class!(
 fn highlight(a: &Address) {
     for (index, row) in a.rows.borrow().iter().enumerate() {
         let chosen = index == a.chosen.get();
-        let opacity = if chosen {
-            if dark_ui() { 0.16 } else { 0.10 }
+        let color = if chosen {
+            NSColor::controlAccentColor().colorWithAlphaComponent(if dark_ui() {
+                0.32
+            } else {
+                0.16
+            })
         } else if a.hovered.get() == Some(index) {
-            if dark_ui() { 0.09 } else { 0.05 }
+            NSColor::labelColor().colorWithAlphaComponent(0.08)
         } else {
-            0.0
+            NSColor::clearColor()
         };
-        layer_color(
-            row,
-            sel!(setBackgroundColor:),
-            &NSColor::colorWithWhite_alpha(if dark_ui() { 1.0 } else { 0.0 }, opacity),
-        );
+        layer_color(row, sel!(setBackgroundColor:), &color);
         // SAFETY: NSButton supports the accessibility selected property.
         unsafe {
             let _: () = msg_send![row, setAccessibilitySelected: Bool::new(chosen)];
         }
     }
+}
+
+fn row_height(a: &Address) -> f64 {
+    if a.anchored { 36.0 } else { 32.0 }
 }
 
 fn show_rows(a: &Address, labels: &[String]) {
@@ -393,7 +439,7 @@ fn show_rows(a: &Address, labels: &[String]) {
     let height = a.overlay.bounds().size.height;
     let mut rows = Vec::new();
     for (index, label) in labels.iter().enumerate() {
-        if 32.0 * (index + 1) as f64 > height - 104.0 {
+        if row_height(a) * (index + 1) as f64 > height - 104.0 {
             break;
         }
         // SAFETY: AddressRow is an NSButton subclass initialized with NSButton's initializer.
@@ -432,7 +478,11 @@ fn show_rows(a: &Address, labels: &[String]) {
 }
 
 fn style_suggestion(button: &NSButton, index: usize) {
-    let symbol = if index == 0 { "return" } else { "clock" };
+    let symbol = if index == 0 {
+        "magnifyingglass"
+    } else {
+        "clock.arrow.circlepath"
+    };
     let label = if index == 0 {
         "Open or search"
     } else {
@@ -518,7 +568,7 @@ fn layout(a: &Address) {
     let bounds = a.overlay.bounds();
     let width = bounds.size.width;
     let height = bounds.size.height;
-    let extra = a.rows.borrow().len() as f64 * 32.0;
+    let extra = a.rows.borrow().len() as f64 * row_height(a);
     let error = !a.error.isHidden();
     if a.anchored {
         let target = location()
@@ -551,11 +601,16 @@ fn layout(a: &Address) {
         let opening = a.panel.isHidden() && open;
         a.panel.setHidden(!open);
         let changed = a.covers.replace(open) != open;
-        a.panel.setFrame(rect(x, 51.0, w, h));
+        a.panel.setFrame(rect(x, 50.0, w, h));
         a.results
             .setFrame(rect(6.0, h - extra - 6.0, w - 12.0, extra));
         for (i, row) in a.rows.borrow().iter().enumerate() {
-            row.setFrame(rect(0.0, extra - 32.0 * (i + 1) as f64, w - 12.0, 31.0));
+            row.setFrame(rect(
+                0.0,
+                extra - row_height(a) * (i + 1) as f64,
+                w - 12.0,
+                row_height(a) - 1.0,
+            ));
         }
         a.error.setFrame(rect(14.0, 8.0, w - 28.0, 20.0));
         if opening {
@@ -630,24 +685,29 @@ pub(super) unsafe extern "C" fn roam_address_show(bytes: *const u8, n: usize, an
     }
     let panel = NSView::new(mtm());
     layer_style(&panel, 16.0, 1.0);
-    let background = if dark_ui() {
-        NSColor::colorWithSRGBRed_green_blue_alpha(0.15, 0.145, 0.19, 1.0)
+    if anchored {
+        // Keep the material clipped to the popover while the parent casts its shadow.
+        let material =
+            NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(mtm()), panel.bounds());
+        material.setMaterial(NSVisualEffectMaterial::Popover);
+        material.setBlendingMode(NSVisualEffectBlendingMode::WithinWindow);
+        material.setAutoresizingMask(
+            NSAutoresizingMaskOptions::ViewWidthSizable
+                | NSAutoresizingMaskOptions::ViewHeightSizable,
+        );
+        layer_style(&material, 16.0, 0.0);
+        if let Some(layer) = material.layer() {
+            layer.setMasksToBounds(true);
+        }
+        panel.addSubview(&material);
     } else {
-        NSColor::whiteColor()
-    };
-    layer_color(&panel, sel!(setBackgroundColor:), &background);
-    layer_color(
-        &panel,
-        sel!(setBorderColor:),
-        &NSColor::colorWithWhite_alpha(
-            if anchored && !dark_ui() { 0.0 } else { 1.0 },
-            if anchored {
-                if dark_ui() { 0.18 } else { 0.12 }
-            } else {
-                0.16
-            },
-        ),
-    );
+        layer_color(
+            &panel,
+            sel!(setBackgroundColor:),
+            &NSColor::windowBackgroundColor(),
+        );
+    }
+    layer_color(&panel, sel!(setBorderColor:), &NSColor::separatorColor());
     if let Some(layer) = panel.layer() {
         layer.setShadowOpacity(if anchored { 0.25 } else { 0.35 });
         layer.setShadowRadius(if anchored { 14.0 } else { 26.0 });
@@ -684,6 +744,8 @@ pub(super) unsafe extern "C" fn roam_address_show(bytes: *const u8, n: usize, an
     field.setDrawsBackground(false);
     field.setFocusRingType(NSFocusRingType::None);
     field.setUsesSingleLineMode(true);
+    // Roam supplies history completions and handles Tab, Return and marked text.
+    field.setAutomaticTextCompletionEnabled(false);
     field.setFont(Some(&font(if anchored { 13.0 } else { 18.0 }, 0.0)));
     field.setPlaceholderString(Some(&ns(if anchored {
         "Search or enter website name"
@@ -718,6 +780,7 @@ pub(super) unsafe extern "C" fn roam_address_show(bytes: *const u8, n: usize, an
         }
     }
     let a = Rc::new(Address {
+        editor_settings: Cell::new(None),
         overlay,
         panel,
         field,
@@ -742,6 +805,14 @@ pub(super) unsafe extern "C" fn roam_address_show(bytes: *const u8, n: usize, an
         a.field.selectText(None);
     }
     if anchored {
+        if let Some(editor) = a
+            .field
+            .currentEditor()
+            .and_then(|v| v.downcast::<NSTextView>().ok())
+        {
+            a.editor_settings
+                .set(Some(EditorSettings::for_address(editor)));
+        }
         a.field.setWantsLayer(true);
         animate_scalar(&a.field, "opacity", 0.0, 1.0, super::duration() * 0.35);
     } else {
@@ -776,6 +847,7 @@ pub(super) extern "C" fn roam_address_hide() {
                 let _: () = msg_send![&*location, setAccessibilityHidden: Bool::new(false)];
             }
         }
+        a.editor_settings.set(None);
         // SAFETY: Clearing the delegate releases the field's reference to the overlay.
         unsafe {
             a.field.setDelegate(None);
