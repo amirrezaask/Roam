@@ -4,17 +4,18 @@ Planning draft · Apple Silicon · macOS 26+ · baseline `8c11722`
 
 [Product contract](browser-spec.md) · [Architecture](architecture.md) · [Pane decisions](pane-interview.md) · [Native rendering evidence](m1.md)
 
-## Interview decisions pending
+## Decisions
 
-The following defaults are proposals. The current spec prohibits direct objc2 use. Once approved, amend that rule and the architecture before the first implementation commit.
+- Replace Rune directly on one migration branch in a dedicated worktree. Temporary gaps are acceptable there. Keep main usable, compare against its packaged baseline, and merge only after all gates pass. No dual shell, feature flag or compatibility renderer.
+- Move Roam-owned behavior to Rust, including AppKit controllers, delegates, command routing, drawing and interaction logic. Use [objc2-app-kit](https://docs.rs/objc2-app-kit/latest/objc2_app_kit/) and [define_class!](https://docs.rs/objc2/latest/objc2/macro.define_class.html) for native classes and protocol implementations. The Objective-C runtime and third-party frameworks remain. A test utility such as `scripts/check-chrome.m` is outside the shipped app.
+- Prefer standard macOS controls, menus, typography and accessibility. Preserve workflows and profile formats. Use native content hosts for Chromium, terminal and media. Avoid a general UI abstraction or a pixel-for-pixel Rune recreation.
+- At implementation kickoff amend the direct objc2 prohibition in the spec and architecture. Strip Rune from the production entry point in round 1. Its dependency can remain solely for the legacy probe until the replacement tests land.
 
-| Decision | Proposed default | Alternative and cost |
-| --- | --- | --- |
-| Native code boundary | Use objc2 for the replacement shell. Keep existing working Objective-C controls and engine glue. | Port all UI, or all Objective-C including engine glue. Each adds a separate lifetime and callback audit. |
-| Visual fidelity | Preserve layout, shortcuts and interaction details. Use native styling for standard controls. | Exact visual matching requires more custom drawing. A full redesign needs a separate interaction review. |
-| Rollout | Keep main shippable. Build the candidate in a separate worktree with its own bundle output and disposable data. Compare against main and cut over once. | Replace in place on a branch and accept gaps between rounds. Avoid shipping a runtime switch in either case. |
+## Questions to settle
 
-Keep profile formats, engine versions and window behavior stable. Avoid building a general-purpose UI abstraction. If the native sidebar cannot reproduce live insertion gaps, prototype a custom AppKit row and drag overlay before changing the interaction.
+- Can a thin Swift adapter invoke Foundation Models for automatic topics? Move instructions, schema policy, validation, fallback and application of results to Rust. Preserve on-device operation. If Swift is excluded, prove an alternative before removing the existing feature.
+- Keep the New Pane dial as native NSButton subclasses in Rust or adopt a standard menu?
+- If standard tab dragging lacks a live insertion gap, keep the gap with a custom AppKit overlay or accept native feedback?
 
 ## Why this order
 
@@ -59,7 +60,22 @@ Keep drag feedback synchronized to display refresh. Persist the final order on d
 
 **Gate** — Compare the baseline interaction recordings and accessibility tree. Test regular and private windows, restored sessions and fresh profiles. Review intentional visual changes before accepting them.
 
-### 4 · Replace the probe and remove the dependency
+### 4 · Finish the existing native port
+
+Port the following groups incrementally, starting each alongside its first use in rounds 1–3. Existing Objective-C implementations may serve as temporary bridges. Replace each callback path once, delete the superseded source and build rules in the same commit, and test the packaged result before proceeding.
+
+| Native source group under crates/browser-engine/src | Regression gate |
+| --- | --- |
+| macos, surfaces, terminal | Application subclass, CEF event guards, close ordering, Metal rendering, terminal input and teardown |
+| browser_menus, toolbar, pane_wheel, landscape, interface_font, tab_usage | Menu validation, shortcuts, address editing, start page, font changes and tab indicators |
+| chrome_profiles, settings, terminal_settings, git | Import from disposable profiles, preferences round trip and sync against a local test remote |
+| extension_toolbar, find, downloads, permissions, web_notifications, shield | Popup, search, cancellation, origin checks and private isolation |
+| agent, agent_approval, agent_composer, agent_history, agent_media, agent_rich, agent_timeline | Streaming, selection, IME, media, history and approval identity across pane switches |
+| topics.swift | Test request construction, unavailable model, malformed responses, stale results and duplicate page IDs |
+
+Audit the 26 production .m files against the table at kickoff. Check build.rs, included implementation fragments, exported symbols and linker arguments. Require zero remaining app logic in foreign-language sources. Record any approved API-only bridge and its ownership and lifetime contract. Test repeated open and close for delegate leaks and callbacks after destruction.
+
+### 5 · Replace the probe and remove the dependency
 
 Move `scripts/check-extensions` off `ROAM_M0` first. Preserve content-script injection, popup execution and shutdown with the extension manager open. Replace useful M0 native smoke checks with production-path fixtures. Retire the offscreen comparison, probe-only flags, dead engine paths and scripts after checking all callers. Keep historical results labeled with their revision.
 
