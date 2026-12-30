@@ -94,6 +94,9 @@ fn domain(nav: &Navigation) -> String {
         .unwrap_or_else(|| "New pane".into())
 }
 impl Workspace {
+    pub(super) fn tracking(&self) -> bool {
+        self.drag.is_some() || self.side.tracking()
+    }
     pub(super) fn mark_session_changed(&mut self, changed: bool) {
         self.side.session_dirty |= changed;
     }

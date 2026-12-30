@@ -26,6 +26,20 @@ impl Window {
             assert_eq!(self.ws.side.library.width, None);
             assert_eq!(self.ws.active, current);
         }
+        let y = self.ws.row_y(0) + 10.;
+        let step = self.ws.prefs.row();
+        let before = self.ws.rows();
+        self.side_input(81, 44., y, tx);
+        assert!(self.ws.tracking());
+        for delta in [step, 1., 0., -1.] {
+            self.side_input(83, 44., y + delta, tx);
+            assert_eq!(self.ws.side.delta, Some((y + delta) - y));
+            assert_eq!(self.ws.rows(), before);
+        }
+        self.side_input(84, 44., y, tx);
+        assert!(!self.ws.tracking());
+        assert_eq!(self.ws.rows(), before);
+        self.activate(current, tx);
         self.ws.prefs.look.tabs = "Horizontal".into();
         menu(self, Row::Picker, 2, tx);
         assert_eq!(self.ws.active, 0);

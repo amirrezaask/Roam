@@ -126,7 +126,7 @@ impl Window {
             return Some(steps != 0.);
         }
         if code == 31 || matches!(code,1..=79|100..=108) {
-            self.ws.side.delta = 0.;
+            self.ws.side.delta = None;
             self.ws.side.drag = None;
             self.ws.side.target = None;
         }
@@ -167,12 +167,9 @@ impl Window {
         if matches!(code, 83 | 84) {
             let (src, sy) = self.ws.side.drag?;
             if code == 83 {
-                if (y - sy).abs() > 4. {
-                    self.ws.side.target = hit;
-                    self.ws.side.delta = y - sy;
-                }
+                return Some(self.ws.side.track_row(y - sy, hit));
             } else {
-                self.ws.side.delta = 0.;
+                self.ws.side.delta = None;
                 self.ws.side.drag = None;
                 self.ws.side.target = None;
                 if let Some(dst) = hit {
@@ -188,8 +185,9 @@ impl Window {
             }
             return Some(true);
         }
-        self.ws.side.delta = 0.;
+        self.ws.side.delta = None;
         self.ws.side.drag = None;
+        self.ws.side.target = None;
         if code == 88 {
             // AppKit only sends this event for a context click inside the rail.
             self.show_menu(match hit {

@@ -153,13 +153,6 @@ fn poll_delay(interactive: bool) -> Duration {
 }
 
 fn poll(s: &mut Window, _: f64, tx: &mut Tx) -> bool {
-    tx.wake_after(poll_delay(
-        s.initial.is_some()
-            || s.editing
-            || s.check.is_some()
-            || s.nav.loading
-            || s.engine.agent_count() > 0,
-    ));
     s.engine.pump();
     let mut dirty = s.preferences(tx);
     dirty |= s.update_pages(tx);
@@ -190,12 +183,31 @@ fn poll(s: &mut Window, _: f64, tx: &mut Tx) -> bool {
             tx.quit();
         }
     }
+    let mut session_changed = dirty;
     while let Some(input) = s.engine.input() {
         if s.check.is_none() || matches!(input.code, 30 | 75 | 76 | 127..=131) {
-            dirty |= s.input(input, tx);
+            // Motion and scrolling only update presentation. Mouse-up commits
+            // the final order or geometry, even for a batch of pointer events.
+            let transient = matches!(input.code, 83 | 87);
+            let changed = s.input(input, tx);
+            session_changed |= changed && !transient;
+            dirty |= changed;
         }
     }
-    s.ws.mark_session_changed(dirty);
+    // Schedule after input so mouse-down starts display-link pacing immediately.
+    // Bound the fast path even if a native control consumes mouse-up.
+    if s.ws.tracking() && s.engine.primary_button_down() {
+        tx.wake_after(Duration::ZERO);
+    } else {
+        tx.wake_after(poll_delay(
+            s.initial.is_some()
+                || s.editing
+                || s.check.is_some()
+                || s.nav.loading
+                || s.engine.agent_count() > 0,
+        ));
+    }
+    s.ws.mark_session_changed(session_changed);
     s.poll_completion();
     dirty
 }

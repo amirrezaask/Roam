@@ -160,6 +160,7 @@ static void emit(int code, float x, float y) {
     RoamEvent e = {code, x, y};
     [commands addObject:[NSValue valueWithBytes:&e objCType:@encode(RoamEvent)]];
 }
+bool roam_primary_button_down(void) { return (NSEvent.pressedMouseButtons & 1) != 0; }
 int roam_command(RoamEvent *output) {
     NSValue *first = commands.firstObject;
     if (!first)

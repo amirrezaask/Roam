@@ -176,7 +176,7 @@ pub(super) struct Sidebar {
     resize_offset: Option<f32>,
     pub(super) measured: Cell<f32>,
     pub(super) icons: BTreeMap<Id, Favicon>,
-    delta: f32,
+    delta: Option<f32>,
     preview: Option<(Id, bool)>,
     recent: Vec<Id>,
     drag: Option<(Row, f32)>,
@@ -226,7 +226,7 @@ impl Sidebar {
             resize_offset: None,
             measured: Cell::new(0.),
             icons: BTreeMap::new(),
-            delta: 0.,
+            delta: None,
             preview: None,
             recent: vec![0],
             drag: None,
@@ -257,8 +257,41 @@ impl Sidebar {
     pub(super) fn right(&self) -> bool {
         self.library.right
     }
+    pub(super) fn tracking(&self) -> bool {
+        self.resizing() || self.drag.is_some()
+    }
+    fn track_row(&mut self, delta: f32, hit: Option<Row>) -> bool {
+        // The threshold only starts a drag. Crossing the origin must not freeze it.
+        if self.delta.is_none() && delta.abs() <= 4. {
+            return false;
+        }
+        let changed = self.delta != Some(delta) || self.target != hit;
+        self.delta = Some(delta);
+        self.target = hit;
+        changed
+    }
+
+    // Move neighbors into the opening without changing hit testing or saved order.
+    fn preview_order(&self, rows: &mut [Row]) -> Option<(Row, usize, f32)> {
+        let (source, _) = self.drag?;
+        let delta = self.delta?;
+        let from = rows.iter().position(|&r| r == source)?;
+        if let (Row::Tab(_), Some(target @ Row::Tab(_))) = (source, self.target)
+            && let Some(to) = rows.iter().position(|&r| r == target)
+        {
+            let span = &mut rows[from.min(to)..=from.max(to)];
+            if span.iter().all(|r| matches!(r, Row::Tab(_))) {
+                if from < to {
+                    span.rotate_left(1);
+                } else {
+                    span.rotate_right(1);
+                }
+            }
+        }
+        Some((source, from, delta))
+    }
     pub(super) fn busy(&self) -> bool {
-        self.resizing() || self.drag.is_some() || self.preview.is_some()
+        self.tracking() || self.preview.is_some()
     }
     pub(super) fn hover(&self) -> bool {
         self.library.mode == Mode::Hover
@@ -1027,6 +1060,27 @@ mod tests {
             }),
         );
         assert_eq!(ws.link(&ws.tabs[0]).unwrap().url, HOME);
+    }
+    #[test]
+    fn drag_follows_reversals_and_only_previews_order() {
+        let mut ws = workspace();
+        let original = ws.rows();
+        let side = &mut ws.side;
+        side.drag = Some((Row::Tab(1), 100.));
+        assert!(side.tracking());
+        assert!(!side.track_row(3., Some(Row::Tab(1))));
+        for (delta, to, order) in [
+            (80., 3, [0, 2, 3, 1]),
+            (0., 1, [0, 1, 2, 3]),
+            (-2., 1, [0, 1, 2, 3]),
+            (-40., 0, [1, 0, 2, 3]),
+        ] {
+            assert!(side.track_row(delta, Some(Row::Tab(to))));
+            let mut rows = original.clone();
+            assert_eq!(side.preview_order(&mut rows), Some((Row::Tab(1), 1, delta)));
+            assert_eq!(rows, order.map(Row::Tab));
+        }
+        assert_eq!(ws.rows(), original);
     }
     #[test]
     fn sidebar_hits_follow_density_and_scroll() {

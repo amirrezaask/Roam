@@ -146,6 +146,7 @@ unsafe extern "C" {
     fn roam_toolbar(bytes: *const u8, n: usize);
     fn roam_menu(bytes: *const u8, n: usize);
     fn roam_presentation_width(handle: *mut c_void) -> f32;
+    fn roam_primary_button_down() -> bool;
     fn roam_reduce_motion() -> bool;
     fn roam_depart(handle: *mut c_void);
     fn roam_command(output: *mut Input) -> i32;
@@ -870,6 +871,10 @@ impl Engine {
         let handle = self.handle(id)?;
         // SAFETY: sample an attached live wrapper synchronously on the main thread.
         Some(unsafe { roam_presentation_width(handle) })
+    }
+    pub fn primary_button_down(&self) -> bool {
+        // SAFETY: AppKit is queried on the engine main thread.
+        unsafe { roam_primary_button_down() }
     }
     pub fn reduce_motion(&self) -> bool {
         // SAFETY: the Rune shell queries NSWorkspace on the main thread.

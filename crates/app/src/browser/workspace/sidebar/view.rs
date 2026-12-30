@@ -96,7 +96,7 @@ impl Workspace {
                 .transition(rune::Transition::opacity())
                 .transition_motion(ease(d), ease(d * 0.65)),
         );
-        let rows = self.rows();
+        let mut rows = self.rows();
         let limit = self.capacity();
         let offset = self.side.offset.get().min(rows.len().saturating_sub(limit));
         self.side.offset.set(offset);
@@ -118,7 +118,10 @@ impl Workspace {
                 .transition_motion(ease(d), ease(d * 0.65))
                 .frame_motion(ease(d * 0.86))
         };
-        for (i, &r) in rows.iter().skip(offset).take(limit).enumerate() {
+        let end = rows.len().min(offset + limit);
+        let visible = &mut rows[offset..end];
+        let drag = self.side.preview_order(visible);
+        for (i, &r) in visible.iter().enumerate() {
             let y = self.row_y(i);
             let mut indent = 10.;
             let mut favicon = None;
@@ -206,7 +209,7 @@ impl Workspace {
                 _ => format!("rail-{r:?}"),
             };
             let fill = |hover: bool| {
-                if self.side.target == Some(r) {
+                if self.side.target == Some(r) && !(drag.is_some() && matches!(r, Row::Tab(_))) {
                     self.prefs.accent().alpha(0.24)
                 } else if active_row {
                     if self.prefs.dark {
@@ -349,11 +352,15 @@ impl Workspace {
                         .color(theme.text_secondary),
                 );
             }
-            if self.side.drag.is_some_and(|(source, _)| source == r) && self.side.delta != 0. {
-                let top = (y + self.side.delta).clamp(self.area.get().y, h - RAIL_PADDING - height);
+            if let Some((source, from, delta)) = drag
+                && source == r
+            {
+                let min = self.area.get().y;
+                let top =
+                    (self.row_y(from) + delta).clamp(min, (h - RAIL_PADDING - height).max(min));
                 lifted = Some(
-                    item.absolute(x + ROW_INSET + 3., top)
-                        .frame_motion(ease(0.))
+                    item.absolute(x + ROW_INSET, top)
+                        .frame_motion(rune::Curve::Instant)
                         .scale(0.98)
                         .scale_motion(ease(d * 0.55))
                         .fill(theme.control_off)
