@@ -62,7 +62,7 @@ See the [M0 rendering decision and evidence](m0.md).
 
 ## M0 decision record
 
-- Demonstrate a responsive Rune event loop with CEF helpers, safe shutdown and repeated open/close. Keep the Chromium sandbox enabled. Test keyboard composition, scrolling, focus, Retina scaling and resize.
+- Demonstrate a responsive AppKit event loop with CEF helpers, safe shutdown and repeated open/close. Keep the Chromium sandbox enabled. Test keyboard composition, scrolling, focus, Retina scaling and resize.
 - Display two live pages and a non-web GPU test surface. Exercise clipping during canvas movement, a floating palette, overview and zoom. Verify focus does not change under a stationary pointer.
 - Compare rendering paths with the same workload. Capture input latency, frame pacing, resident memory and startup time on documented hardware. Set measurable budgets from these results in the agreed priority order.
 - Probe official Bitwarden support early. Capture failures separately. They do not block release.

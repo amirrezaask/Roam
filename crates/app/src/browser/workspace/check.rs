@@ -2,6 +2,10 @@
 use super::*;
 use std::time::Instant;
 
+#[cfg(debug_assertions)]
+#[path = "check_native.rs"]
+mod check_native;
+
 pub(crate) struct Check {
     url: String,
     pub(super) step: usize,
@@ -18,10 +22,14 @@ pub(crate) struct Check {
 }
 impl Check {
     pub(crate) fn new() -> Option<Self> {
-        let url = std::env::var("ROAM_CHECK_URL").ok()?;
-        (std::env::var("ROAM_CHECK_M2").as_deref() == Ok("1")
-            && url.starts_with("http://127.0.0.1:"))
-        .then(|| Self {
+        let url = std::env::var("ROAM_CHECK_URL")
+            .or_else(|_| std::env::var("ROAM_CHECK_M5_URL"))
+            .ok()?;
+        let enabled = std::env::var("ROAM_CHECK_M2").as_deref() == Ok("1")
+            || cfg!(debug_assertions)
+                && (std::env::var("ROAM_CHECK_NATIVE_SMOKE").as_deref() == Ok("1")
+                    || std::env::var("ROAM_CHECK_EXTENSIONS").as_deref() == Ok("1"));
+        (enabled && url.starts_with("http://127.0.0.1:")).then(|| Self {
             url,
             step: 0,
             after: Instant::now(),
@@ -310,6 +318,15 @@ impl Check {
         }
         if s.initial.is_some() || Instant::now() < self.after {
             return false;
+        }
+        #[cfg(debug_assertions)]
+        {
+            if std::env::var("ROAM_CHECK_EXTENSIONS").as_deref() == Ok("1") {
+                return self.check_extensions(s, tx);
+            }
+            if std::env::var("ROAM_CHECK_NATIVE_SMOKE").as_deref() == Ok("1") {
+                return self.check_native_smoke(s, tx);
+            }
         }
         if s.engine.checking_tabs() {
             match self.step {

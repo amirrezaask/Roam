@@ -1,4 +1,0 @@
-#!/bin/bash
-set -euo pipefail
-export ROAM_M0=1
-exec "$(dirname "$0")/roam" "$@"

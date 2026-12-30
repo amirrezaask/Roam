@@ -1,4 +1,4 @@
-// The transparent sky leaves Rune's favorites interactive.
+// The transparent sky leaves AppKit’s favorites interactive.
 @interface RoamLandscape : NSView
 @property BOOL night, moving;
 @end

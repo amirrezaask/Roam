@@ -153,8 +153,11 @@ impl Toolbar {
     pub(super) fn watching(&self) -> bool {
         self.observer.is_some()
     }
+    pub(super) fn fixture_ready(&self, id: &str) -> bool {
+        self.items.first().is_some_and(|item| item.id == id)
+    }
     pub(super) fn probe(&self, close: bool) {
-        // SAFETY: M0 drives the native toolbar on the main thread.
+        // SAFETY: the isolated UI checks drive the native toolbar on the main thread.
         unsafe {
             if close {
                 assert!(self.popup.is_some() && roam_extension_visible());

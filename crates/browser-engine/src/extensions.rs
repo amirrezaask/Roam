@@ -60,7 +60,30 @@ pub(super) fn disable_password_saving(context: &RequestContext) {
 #[derive(Clone, Default)]
 pub(super) struct Windows(Rc<RefCell<Vec<Browser>>>);
 
+// Chrome can open windows outside the Alloy pane tree, including first-run
+// extension tabs. CEF requires those browsers to close before shutdown too.
+thread_local! {
+    static CHROME_WINDOWS: Windows = Windows::default();
+}
+
+wrap_browser_process_handler! {
+    struct BrowserProcess {}
+    impl BrowserProcessHandler {
+        fn default_client(&self) -> Option<Client> {
+            Some(WindowClient::new(Windows::current()))
+        }
+    }
+}
+
+pub(super) fn process_handler() -> BrowserProcessHandler {
+    BrowserProcess::new()
+}
+
 impl Windows {
+    pub(super) fn current() -> Self {
+        CHROME_WINDOWS.with(Clone::clone)
+    }
+
     pub(super) fn close(&self) {
         // Closing may synchronously remove a tab from the list.
         let tabs = self.0.borrow().clone();

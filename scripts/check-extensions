@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise a local MV3 popup and content script in Alloy alongside the Chrome manager."""
+"""Exercise a local MV3 extension in the regular AppKit workspace."""
 import hashlib
 from http.server import BaseHTTPRequestHandler, HTTPServer
 import json
@@ -8,13 +8,17 @@ from pathlib import Path
 import subprocess
 import tempfile
 import threading
+
 from local_fixture import launch
 
 
 class Site(BaseHTTPRequestHandler):
     def do_GET(self):
-        if self.path.startswith("/popup/"):
+        if self.path == "/popup/ready":
             popup_seen.set()
+            self.send_response(204)
+            self.end_headers()
+            return
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
         self.end_headers()
@@ -29,6 +33,7 @@ with tempfile.TemporaryDirectory() as temp, HTTPServer(("127.0.0.1", 0), Site) a
     root = Path(temp).resolve()
     ext = root / "extension"
     (ext / "popup").mkdir(parents=True)
+    (root / "startup.toml").write_text("remember = true\n")
     (ext / "manifest.json").write_text(json.dumps({
         "name": "Roam fixture", "manifest_version": 3, "version": "1.0",
         "host_permissions": ["http://127.0.0.1/*"],
@@ -37,17 +42,19 @@ with tempfile.TemporaryDirectory() as temp, HTTPServer(("127.0.0.1", 0), Site) a
     }))
     (ext / "popup/index.html").write_text('<title>MV3 popup</title><script src="test.js"></script>')
     (ext / "popup/test.js").write_text(
-        f"fetch('http://127.0.0.1:{server.server_port}/popup/ready');")
+        f"fetch('http://127.0.0.1:{server.server_port}/popup/ready');"
+    )
     (ext / "fixture.js").write_text("document.title = 'Roam local fixture';")
     # Chromium derives the unpacked extension ID from the absolute directory.
     digest = hashlib.sha256(os.fsencode(ext)).hexdigest()[:32]
     identifier = "".join(chr(ord("a") + int(char, 16)) for char in digest)
-    os.environ.update(ROAM_M0="1", ROAM_VIEW="native", ROAM_SMOKE="1",
-                      ROAM_EXTENSION_ID=identifier, ROAM_EXTENSION_FIXTURE=str(server.server_port))
+    os.environ.pop("ROAM_CHECK_URL", None)
+    os.environ.update(ROAM_CHECK_EXTENSIONS="1", ROAM_EXTENSION_ID=identifier)
+    url = f"http://127.0.0.1:{server.server_port}/"
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        launch(exe, root, "", f"--load-extension={ext}", marker="Roam local fixture")
+        launch(exe, root, url, url, marker="Roam extension fixture verified")
         assert popup_seen.is_set(), "The toolbar popup did not run"
     finally:
         server.shutdown()
-print("Verified MV3 toolbar popup, content script and shutdown with the extension manager open")
+print("Verified MV3 content script, toolbar popup and manager shutdown")
