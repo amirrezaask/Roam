@@ -1,12 +1,16 @@
 use super::*;
 use objc2::{
-    AnyThread, MainThreadMarker, MainThreadOnly, define_class, msg_send, rc::Retained, sel,
+    AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
+    rc::Retained, runtime::ProtocolObject, sel,
 };
 use objc2_app_kit::{
-    NSBitmapFormat, NSBitmapImageRep, NSBox, NSBoxType, NSButton, NSCellImagePosition, NSColor,
-    NSDeviceRGBColorSpace, NSFont, NSImage, NSTextAlignment, NSTextField, NSTitlePosition, NSView,
+    NSAutoresizingMaskOptions, NSBitmapFormat, NSBitmapImageRep, NSBox, NSBoxType, NSButton,
+    NSCellImagePosition, NSColor, NSControlTextEditingDelegate, NSDeviceRGBColorSpace, NSFont,
+    NSImage, NSLineBreakMode, NSTableCellView, NSTableColumn, NSTableView, NSTableViewDataSource,
+    NSTableViewDelegate, NSTableViewStyle, NSTextAlignment, NSTextField, NSTitlePosition, NSView,
+    NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectView,
 };
-use objc2_foundation::{NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{NSIndexSet, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
 use std::cell::RefCell;
 
 pub(super) const ICONS: [&str; 4] = [
@@ -133,6 +137,110 @@ impl Favicon {
     }
 }
 
+// The workspace owns scrolling, reordering and tab identity. The source list
+// presents its visible slice, using the same row pitch as the drag hit tests.
+#[derive(Default)]
+struct SourceRows {
+    cells: Vec<(Retained<NSView>, Option<Id>)>,
+    selected: Option<usize>,
+}
+
+define_class!(
+    // SAFETY: The table owns its visible cells on the AppKit thread. AppKit's
+    // delegate and data source references are weak.
+    #[unsafe(super(NSTableView))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = SourceRows]
+    struct TabList;
+
+    // SAFETY: NSTableView inherits NSObject's protocol implementation.
+    unsafe impl NSObjectProtocol for TabList {}
+    // SAFETY: The list has no editable text and uses the default callbacks.
+    unsafe impl NSControlTextEditingDelegate for TabList {}
+    // SAFETY: Both callbacks read the same immutable snapshot of rows.
+    unsafe impl NSTableViewDataSource for TabList {
+        #[unsafe(method(numberOfRowsInTableView:))]
+        fn row_count(&self, _: &NSTableView) -> isize {
+            self.ivars().cells.len() as isize
+        }
+    }
+    // SAFETY: AppKit receives a retained view for each valid row.
+    unsafe impl NSTableViewDelegate for TabList {
+        #[unsafe(method_id(tableView:viewForTableColumn:row:))]
+        fn cell(
+            &self,
+            _: &NSTableView,
+            _: Option<&NSTableColumn>,
+            row: isize,
+        ) -> Option<Retained<NSView>> {
+            self.ivars()
+                .cells
+                .get(row as usize)
+                .map(|(view, _)| view.clone())
+        }
+        #[unsafe(method(tableView:shouldSelectRow:))]
+        fn selectable(&self, _: &NSTableView, row: isize) -> bool {
+            self.ivars()
+                .cells
+                .get(row as usize)
+                .is_some_and(|(_, tab)| tab.is_some())
+        }
+
+        #[unsafe(method(tableViewSelectionDidChange:))]
+        fn selection_changed(&self, _: &objc2_foundation::NSNotification) {
+            let Ok(index) = usize::try_from(self.selectedRow()) else {
+                return;
+            };
+            // Restoring the active tab during rendering must not trigger navigation.
+            if Some(index) != self.ivars().selected
+                && let Some((_, Some(id))) = self.ivars().cells.get(index)
+            {
+                ACTIONS.with(|q| q.borrow_mut().push(SidebarAction::Tab(*id)));
+            }
+        }
+    }
+);
+
+impl SourceRows {
+    fn install(self, parent: &NSView, frame: NSRect, pitch: f64, mtm: MainThreadMarker) {
+        let selected = self.selected;
+        let alloc = TabList::alloc(mtm).set_ivars(self);
+        // SAFETY: Initialize the allocated NSTableView subclass with the visible sidebar bounds.
+        let table: Retained<TabList> = unsafe { msg_send![super(alloc), initWithFrame: frame] };
+        table.setStyle(NSTableViewStyle::SourceList);
+        table.setBackgroundColor(&NSColor::clearColor());
+        table.setUsesAutomaticRowHeights(false);
+        table.setIntercellSpacing(NSSize::ZERO);
+        table.setRowHeight(pitch);
+        table.setAllowsMultipleSelection(false);
+        table.setAllowsEmptySelection(true);
+        let column = NSTableColumn::initWithIdentifier(
+            NSTableColumn::alloc(mtm),
+            &NSString::from_str("Tabs"),
+        );
+        column.setWidth(frame.size.width - 16.);
+        table.addTableColumn(&column);
+        // SAFETY: The delegate and data source are the table itself and cannot
+        // disappear before it. The table has a single, headerless column.
+        unsafe {
+            let _: () = msg_send![&*table, setHeaderView: None::<&NSObject>];
+            table.setDataSource(Some(ProtocolObject::from_ref(&*table)));
+            table.setDelegate(Some(ProtocolObject::from_ref(&*table)));
+        }
+        parent.addSubview(&table);
+        table.reloadData();
+        table.sizeLastColumnToFit();
+        debug_assert_eq!(table.numberOfRows() as usize, table.ivars().cells.len());
+        if let Some(index) = selected {
+            table.selectRowIndexes_byExtendingSelection(
+                &NSIndexSet::indexSetWithIndex(index),
+                false,
+            );
+            debug_assert_eq!(table.selectedRow(), index as isize);
+        }
+    }
+}
+
 fn plate(root: &NSView, mtm: MainThreadMarker, frame: NSRect, color: &NSColor, radius: f64) {
     let box_view = NSBox::new(mtm);
     box_view.setBoxType(NSBoxType::Custom);
@@ -145,20 +253,21 @@ fn plate(root: &NSView, mtm: MainThreadMarker, frame: NSRect, color: &NSColor, r
 }
 
 fn button(
-    root: &NSView,
     mtm: MainThreadMarker,
     frame: NSRect,
     title: &str,
     font: &NSFont,
     icon: Option<&NSImage>,
     action: SidebarAction,
-) {
+) -> Retained<NSButton> {
     let view = NSButton::new(mtm);
     view.setFrame(frame);
     view.setBordered(false);
     view.setTitle(&NSString::from_str(title));
     view.setFont(Some(font));
     view.setAlignment(NSTextAlignment::Left);
+    view.setToolTip(Some(&NSString::from_str(title)));
+    view.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
     if let Some(icon) = icon {
         view.setImage(Some(icon));
         view.setImagePosition(NSCellImagePosition::ImageLeading);
@@ -175,7 +284,7 @@ fn button(
         view.setTarget(Some(target));
         view.setAction(Some(selector));
     });
-    root.addSubview(&view);
+    view
 }
 
 impl Window {
@@ -219,7 +328,14 @@ impl Window {
             let x = if ws.side.right() { w - width } else { 0. };
             let area = ws.area.get();
             let tint = theme.text.alpha(f32::from(ws.prefs.look.tint) / 100.);
-            plate(root, mtm, rect(x, area.y, width, area.h), &tint.ns(), 0.);
+            let bounds = rect(x, area.y, width, area.h);
+            let material =
+                NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(mtm), bounds);
+            material.setMaterial(NSVisualEffectMaterial::Sidebar);
+            material.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
+            root.addSubview(&material);
+            plate(root, mtm, bounds, &tint.ns(), 0.);
+            let mut list = SourceRows::default();
             let mut rows = ws.rows();
             let limit = ws.capacity();
             let offset = ws.side.offset.get().min(rows.len().saturating_sub(limit));
@@ -227,21 +343,16 @@ impl Window {
             let end = rows.len().min(offset + limit);
             let visible = &mut rows[offset..end];
             let _ = ws.side.preview_order(visible);
-            let height = ws.prefs.row().min(37.);
+            let height = ws.prefs.row();
             for (i, &row) in visible.iter().enumerate() {
-                let y = ws.row_y(i);
+                let cell = rect(0., 0., width - 2. * ROW_INSET, height);
                 let (title, icon, selected, action) = match row {
                     Row::Heading(name) => {
-                        let label = NSTextField::new(mtm);
-                        label.setFrame(rect(x + 17., y + 5., width - 34., height - 8.));
-                        label.setStringValue(&NSString::from_str(name));
-                        label.setEditable(false);
-                        label.setSelectable(false);
-                        label.setBordered(false);
-                        label.setDrawsBackground(false);
-                        label.setFont(Some(&NSFont::boldSystemFontOfSize(11.5)));
+                        let label = NSTextField::labelWithString(&NSString::from_str(name), mtm);
+                        label.setFrame(cell);
+                        label.setFont(Some(&NSFont::systemFontOfSize_weight(11.5, 0.3)));
                         label.setTextColor(Some(&theme.text_secondary.ns()));
-                        root.addSubview(&label);
+                        list.cells.push((label.into_super().into_super(), None));
                         continue;
                     }
                     Row::Tab(k) => {
@@ -284,39 +395,42 @@ impl Window {
                         )
                     }
                     Row::Add => ("New Group".into(), symbol("plus"), false, None),
-                    _ => continue,
+                    _ => {
+                        list.cells.push((NSView::new(mtm), None));
+                        continue;
+                    }
                 };
-                if selected || matches!(row, Row::Topic(_)) {
-                    plate(
-                        root,
-                        mtm,
-                        rect(x + ROW_INSET, y, width - 2. * ROW_INSET, height),
-                        &theme.text.alpha(if selected { 0.13 } else { 0.08 }).ns(),
-                        f64::from(height / 2.),
-                    );
+                if selected {
+                    list.selected = Some(i);
                 }
                 if let Some(action) = action {
-                    button(
-                        root,
-                        mtm,
-                        rect(x + 16., y, width - 32., height),
-                        &title,
-                        &font,
-                        icon.as_deref(),
-                        action,
-                    );
+                    let container =
+                        NSTableCellView::initWithFrame(NSTableCellView::alloc(mtm), cell);
+                    let content = rect(4., 0., width - 2. * ROW_INSET - 34., height);
+                    let control = button(mtm, content, &title, &font, icon.as_deref(), action);
+                    control.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
+                    container.addSubview(&control);
+                    if matches!(row, Row::Topic(_)) {
+                        control.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
+                    }
+                    let tab = if let SidebarAction::Tab(id) = action {
+                        Some(id)
+                    } else {
+                        None
+                    };
+                    list.cells.push((container.into_super(), tab));
                 } else {
-                    let label = NSTextField::new(mtm);
-                    label.setFrame(rect(x + 30., y + 5., width - 45., height - 8.));
-                    label.setStringValue(&NSString::from_str(&title));
-                    label.setEditable(false);
-                    label.setSelectable(false);
-                    label.setBordered(false);
-                    label.setDrawsBackground(false);
+                    let label = NSTextField::labelWithString(&NSString::from_str(&title), mtm);
                     label.setFont(Some(&font));
-                    root.addSubview(&label);
+                    list.cells.push((label.into_super().into_super(), None));
                 }
             }
+            list.install(
+                root,
+                rect(x, ws.row_y(0), width, height * visible.len() as f32),
+                f64::from(height),
+                mtm,
+            );
         }
 
         if start {
@@ -381,8 +495,7 @@ impl Window {
                         .unwrap_or('★')
                         .to_uppercase()
                         .collect::<String>();
-                    button(
-                        root,
+                    let favorite = button(
                         mtm,
                         rect(x + 11., top, 72., 72.),
                         &initial,
@@ -390,6 +503,7 @@ impl Window {
                         None,
                         SidebarAction::Favorite(key),
                     );
+                    root.addSubview(&favorite);
                     let caption = NSTextField::new(mtm);
                     caption.setFrame(rect(x + 3., top + 78., 88., 18.));
                     caption.setStringValue(&NSString::from_str(&label));

@@ -441,14 +441,6 @@ pub(super) fn retain_closes(ids: &BTreeSet<i64>) {
     }
 }
 
-pub(super) fn tab_hovered(id: i64) -> bool {
-    STATE.with_borrow(|s| {
-        s.closes.get(&id).is_some_and(|c|
-        // SAFETY: AppKit's visibility state is read on the main thread.
-        !c.button.isHiddenOrHasHiddenAncestor())
-    })
-}
-
 pub(super) fn extension_count() -> usize {
     STATE.with_borrow(|s| s.actions.len())
 }

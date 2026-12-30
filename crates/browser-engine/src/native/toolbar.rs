@@ -393,11 +393,6 @@ define_class!(
     struct Tabs;
 
     impl Tabs {
-        #[unsafe(method(drawRect:))]
-        fn draw_tabs(&self, dirty: NSRect) {
-            self.draw_tracks(dirty);
-        }
-
         #[unsafe(method(rightMouseDown:))]
         fn right_click(&self, event: &NSEvent) {
             let p = self.convertPoint_fromView(event.locationInWindow(), None);
@@ -414,14 +409,6 @@ define_class!(
         }
     }
 );
-
-fn color(r: f64, g: f64, b: f64, a: f64) -> Retained<NSColor> {
-    NSColor::colorWithSRGBRed_green_blue_alpha(r, g, b, a)
-}
-
-fn rounded(r: NSRect, radius: f64) -> Retained<NSBezierPath> {
-    NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(r, radius, radius)
-}
 
 fn text_attrs(
     weight: f64,
@@ -453,16 +440,6 @@ fn text_width(s: &str, attrs: &objc2_foundation::NSDictionary<NSString, AnyObjec
     }
 }
 
-fn draw_text(s: &str, frame: NSRect, attrs: &objc2_foundation::NSDictionary<NSString, AnyObject>) {
-    if frame.size.width <= 0.0 {
-        return;
-    }
-    // SAFETY: AppKit's NSString drawing category accepts this attributes dictionary.
-    unsafe {
-        let _: () = msg_send![&*string(s), drawInRect: frame, withAttributes: attrs];
-    }
-}
-
 impl Tabs {
     fn new(frame: NSRect, target: &ToolbarTarget) -> Retained<Self> {
         let this = Self::alloc(mtm()).set_ivars(TabsIvars::default());
@@ -470,7 +447,11 @@ impl Tabs {
         let tabs: Retained<Self> = unsafe { msg_send![super(this), initWithFrame: frame] };
         tabs.setTrackingMode(NSSegmentSwitchTracking::SelectOne);
         tabs.setSegmentDistribution(NSSegmentDistribution::Fill);
-        tabs.setSegmentStyle(NSSegmentStyle::Separated);
+        tabs.setSegmentStyle(NSSegmentStyle::Automatic);
+        tabs.setControlSize(NSControlSize::Large);
+        tabs.setBorderShape(NSControlBorderShape::Capsule);
+        tabs.setFont(Some(&font(13., 0.)));
+        tabs.setLineBreakMode(objc2_app_kit::NSLineBreakMode::ByTruncatingTail);
         // SAFETY: ToolbarTarget implements selectTab: and is retained by Ui.
         unsafe {
             tabs.setTarget(Some(target));
@@ -481,6 +462,21 @@ impl Tabs {
 
     fn set_items(&self, items: Vec<Value>) {
         self.setSegmentCount(items.len() as isize);
+        for (i, tab) in items.iter().enumerate() {
+            let index = i as isize;
+            let title = txt(tab, 1);
+            let count = num(tab, 7) as i64;
+            let label = if count > 0 {
+                string(&format!("{title}  {count}"))
+            } else {
+                string(title)
+            };
+            self.setLabel_forSegment(&label, index);
+            self.setToolTip_forSegment(Some(&label), index);
+            if tab[2].as_bool().unwrap_or(false) {
+                self.setSelectedSegment(index);
+            }
+        }
         *self.ivars().items.borrow_mut() = items;
         self.size_topics();
     }
@@ -543,114 +539,6 @@ impl Tabs {
             .get(i)
             .copied()
             .unwrap_or_default()
-    }
-
-    fn draw_tracks(&self, dirty: NSRect) {
-        let items = self.ivars().items.borrow();
-        let frames = self.ivars().frames.borrow();
-        if items.len() != frames.len() {
-            return;
-        }
-        let dark = dark_ui();
-        let track = if dark {
-            color(0.235, 0.235, 0.235, 1.0)
-        } else {
-            color(219. / 255., 219. / 255., 222. / 255., 1.0)
-        };
-        let mut start = 0;
-        while start < items.len() {
-            let mut end = start;
-            while end + 1 < items.len() && items[end][6] == items[end + 1][6] {
-                end += 1;
-            }
-            let left = frames[start].origin.x + if start > 0 { 3.0 } else { 0.0 };
-            let right = frames[end].origin.x + frames[end].size.width
-                - if end + 1 < items.len() { 3.0 } else { 0.0 };
-            track.setFill();
-            rounded(
-                rect(left, 0.0, right - left, self.bounds().size.height),
-                16.0,
-            )
-            .fill();
-            start = end + 1;
-        }
-        let attrs = text_attrs(if dark { 0.23 } else { 0.0 }, &NSColor::labelColor());
-        let bold = text_attrs(0.3, &NSColor::labelColor());
-        for (i, item) in items.iter().enumerate() {
-            let f = frames[i];
-            if f.origin.x + f.size.width < dirty.origin.x
-                || f.origin.x > dirty.origin.x + dirty.size.width
-            {
-                continue;
-            }
-            let starts = i > 0 && item[6] != items[i - 1][6];
-            let ends = i + 1 < items.len() && item[6] != items[i + 1][6];
-            let left = f.origin.x + if starts { 3.0 } else { 0.0 };
-            let width =
-                f.size.width - if starts { 3.0 } else { 0.0 } - if ends { 3.0 } else { 0.0 };
-            let active = self.selectedSegment() == i as isize;
-            let hovered = num(item, 7) == 0.0 && super::widgets::tab_hovered(num(item, 0) as i64);
-            let pill = rounded(rect(left + 2.0, 2.0, width - 4.0, 28.0), 14.0);
-            if active {
-                if dark {
-                    color(0.27, 0.27, 0.27, 1.0)
-                } else {
-                    color(245. / 255., 246. / 255., 249. / 255., 1.0)
-                }
-                .setFill();
-                pill.fill();
-                NSColor::whiteColor()
-                    .colorWithAlphaComponent(if dark { 0.08 } else { 0.85 })
-                    .setStroke();
-                pill.stroke();
-            } else if hovered {
-                NSColor::whiteColor()
-                    .colorWithAlphaComponent(if dark { 0.08 } else { 0.33 })
-                    .setFill();
-                pill.fill();
-            }
-            if num(item, 7) > 0.0 {
-                let count = (num(item, 7) as i64).to_string();
-                let count_width = text_width(&count, &attrs);
-                let label_width =
-                    text_width(txt(item, 1), &bold).min((width - count_width - 44.0).max(0.0));
-                let x = (left + width / 2.0 - (label_width + count_width + 22.0) / 2.0).round();
-                draw_text(txt(item, 1), rect(x, 8.0, label_width, 17.0), &bold);
-                draw_text(
-                    &count,
-                    rect(x + label_width + 6.0, 8.0, count_width, 17.0),
-                    &attrs,
-                );
-                if let Some(icon) = symbol(txt(item, 3)) {
-                    icon.drawInRect(rect(x + label_width + count_width + 11.0, 11.0, 10.0, 10.0));
-                }
-                continue;
-            }
-            if i > 0
-                && !starts
-                && num(&items[i - 1], 7) == 0.0
-                && !active
-                && self.selectedSegment() != i as isize - 1
-            {
-                NSColor::labelColor()
-                    .colorWithAlphaComponent(if dark { 0.12 } else { 0.05 })
-                    .setFill();
-                NSBezierPath::fillRect(rect(left, 8.0, 1.0, 16.0));
-            }
-            let label_width = text_width(txt(item, 1), &attrs).min((width - 48.0).max(0.0));
-            let x = (left + width / 2.0 - (label_width + 20.0) / 2.0).round();
-            if !hovered || x >= left + 26.0 {
-                let icon_rect = rect(x, 8.0, 16.0, 16.0);
-                if dark && item[5].as_bool().unwrap_or(false) {
-                    NSColor::whiteColor().setFill();
-                    rounded(rect(x - 1.0, 7.0, 18.0, 18.0), 3.0).fill();
-                }
-                if let Some(icon) = self.imageForSegment(i as isize) {
-                    icon.drawInRect(icon_rect);
-                }
-            }
-            draw_text(txt(item, 1), rect(x + 20.0, 7.0, label_width, 19.0), &attrs);
-        }
     }
 }
 
@@ -920,10 +808,7 @@ fn update_tabs(ui: &mut Ui, parent: &NSView, m: &Value) {
     for (i, tab) in tabs.iter().enumerate() {
         let index = i as isize;
         if num(tab, 7) > 0.0 {
-            let name = format!("{}, {} tabs", txt(tab, 1), num(tab, 7) as i64);
-            strip.setLabel_forSegment(&string(&name), index);
-            strip.setToolTip_forSegment(Some(&string(&name)), index);
-            strip.setImage_forSegment(None, index);
+            strip.setImage_forSegment(symbol(txt(tab, 3)).as_deref(), index);
         } else {
             let frame = strip.convertRect_toView(strip.tab_rect(i), Some(&row));
             super::widgets::place_close(&row, frame, tab, &m["usage"]);
@@ -933,11 +818,6 @@ fn update_tabs(ui: &mut Ui, parent: &NSView, m: &Value) {
                 .or_else(|| symbol(txt(tab, 3)));
             strip.setImage_forSegment(icon.as_deref(), index);
             strip.setImageScaling_forSegment(NSImageScaling::ScaleProportionallyDown, index);
-            strip.setLabel_forSegment(&string(txt(tab, 1)), index);
-            strip.setToolTip_forSegment(None, index);
-        }
-        if tab[2].as_bool().unwrap_or(false) {
-            strip.setSelectedSegment(index);
         }
     }
 }
@@ -1433,7 +1313,14 @@ pub(super) fn check_crowded_strip() -> bool {
     tabs[6] = serde_json::json!([-8, "Research", false, "chevron.down", null, false, -8, 2]);
     tabs[7] = serde_json::json!([-8, "Example", false, "globe", null, false, -8, 0]);
     test.set_items(tabs);
-    test.setSelectedSegment(4);
+    if test.selectedSegment() != 4
+        || test.segmentCount() != 8
+        || test.toolTipForSegment(1).as_deref()
+            != Some(&*string("A long tab title that needs truncation"))
+        || test.labelForSegment(6).as_deref() != Some(&*string("Research  2"))
+    {
+        return false;
+    }
     let last = test.tab_rect(7);
     if last.origin.x + last.size.width != 1181.0 || test.tab_rect(6).size.width == last.size.width {
         eprintln!(
@@ -1450,22 +1337,20 @@ pub(super) fn check_crowded_strip() -> bool {
     };
     test.cacheDisplayInRect_toBitmapImageRep(bounds, &image);
     let scale = image.pixelsWide() as f64 / bounds.size.width;
-    let sample = |i: usize, inset: f64| {
-        let x = ((test.tab_rect(i).origin.x + inset) * scale).floor() as isize;
-        image.colorAtX_y(x, image.pixelsHigh() / 2)
+    test.setSelectedSegment(2);
+    let Some(next) = test.bitmapImageRepForCachingDisplayInRect(bounds) else {
+        return false;
     };
-    let track = sample(1, 5.0);
-    let checks = [
-        !equal_color(track.clone(), sample(1, 0.0)),
-        !equal_color(track.clone(), sample(6, 0.0)),
-        equal_color(track.clone(), sample(7, 0.0)),
-        equal_color(track.clone(), sample(5, 0.0)),
-        !equal_color(track, sample(4, 6.0)),
-    ];
-    if checks.contains(&false) {
-        eprintln!("Toolbar strip probe failed: track samples {checks:?}");
-    }
-    checks.into_iter().all(|ok| ok)
+    test.cacheDisplayInRect_toBitmapImageRep(bounds, &next);
+    // Compare the old and new selections without assuming a specific system tint.
+    [2, 4].into_iter().all(|i| {
+        let frame = test.tab_rect(i);
+        let y = image.pixelsHigh() / 2;
+        (5..frame.size.width as usize - 5).any(|dx| {
+            let x = ((frame.origin.x + dx as f64) * scale) as isize;
+            !equal_color(image.colorAtX_y(x, y), next.colorAtX_y(x, y))
+        })
+    })
 }
 
 #[cfg(test)]
