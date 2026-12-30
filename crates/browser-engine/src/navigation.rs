@@ -119,6 +119,7 @@ unsafe extern "C" {
     fn roam_check_tab_close() -> bool;
     fn roam_click_blank(pane: i32, action: i32) -> bool;
     fn roam_check_address() -> bool;
+    fn roam_chrome_in_flight() -> bool;
     fn roam_check_browser_menus() -> bool;
     fn roam_check_suggestions() -> bool;
     fn roam_find_show(pane: i32);
@@ -559,6 +560,10 @@ impl Engine {
     pub fn click_blank(&self, id: usize, code: i32) {
         // SAFETY: the isolated UI check runs on the main thread with a live window.
         assert!(unsafe { roam_click_blank(id as i32, code) });
+    }
+    pub fn chrome_in_flight(&self) -> bool {
+        // SAFETY: The fixture samples live AppKit presentation layers on the main thread.
+        unsafe { roam_chrome_in_flight() }
     }
     pub fn check_address(&self) {
         // SAFETY: the isolated browser fixture owns the live AppKit window on the main thread.

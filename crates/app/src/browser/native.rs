@@ -224,6 +224,7 @@ fn menus(app: &NSApplication) {
 }
 
 unsafe extern "C" {
+    fn roam_chrome_layers(rail: &NSView, home: &NSView);
     fn roam_set_root(view: *const NSView);
 }
 
@@ -272,7 +273,10 @@ pub(super) fn run(s: &mut Window) {
         roam_set_root(Retained::as_ptr(&root));
     }
     let tiles = canvas(&root);
+    let home = canvas(&root);
     let sidebar = canvas(&root);
+    home.setWantsLayer(true);
+    sidebar.setWantsLayer(true);
     let alert = NSTextField::labelWithString(ns_string!(""), mtm);
     root.addSubview(&alert);
     app.finishLaunching();
@@ -322,9 +326,14 @@ pub(super) fn run(s: &mut Window) {
                         .is_some_and(|first| !first.is_empty() || s.ws.restoring_web_page());
                 window.setBackgroundColor(Some(&s.ws.prefs.theme().bg.ns()));
                 s.tiles(&tiles, w, h, top);
-                s.render_sidebar(&sidebar, w, h, start);
-                s.engine
-                    .landscape(start, s.ws.prefs.dark, s.duration() > 0.);
+                s.render_sidebar(&sidebar, &home, w, h, start);
+                // SAFETY: Both canvases live on the main thread for the window lifetime.
+                unsafe { roam_chrome_layers(&sidebar, &home) };
+                s.engine.landscape(
+                    start && s.ws.prefs.look.start_page == "Mountains",
+                    s.ws.prefs.dark,
+                    s.duration() > 0.,
+                );
                 s.toolbar(w);
                 align_controls(&window, &root);
             }

@@ -13,6 +13,7 @@ pub(crate) struct Check {
     token: String,
     count: u32,
     midflight: bool,
+    chrome_midflight: bool,
     find_step: i32,
     first_match: i32,
     mixed: usize,
@@ -36,6 +37,7 @@ impl Check {
             token: String::new(),
             count: 0,
             midflight: false,
+            chrome_midflight: false,
             find_step: 0,
             first_match: 0,
             mixed: 0,
@@ -308,6 +310,9 @@ impl Check {
         assert_eq!(s.ws.id(), 1);
     }
     pub(crate) fn run(&mut self, s: &mut Window, tx: &mut Tx) -> bool {
+        if self.step == 29 && self.find_step == 0 {
+            self.chrome_midflight |= s.engine.chrome_in_flight();
+        }
         if self.step == 8
             && let Some(width) = s.engine.presentation_width(0)
         {
@@ -375,14 +380,9 @@ impl Check {
                 14 => s.engine.probe_toolbar(true),
                 15 => s.command(33, tx),
                 _ => {
-                    let tabs = s.ws.tabs.len();
-                    s.engine.click_blank(s.ws.id(), 71);
-                    let event = std::iter::from_fn(|| s.engine.input())
-                        .find(|e| e.code == 132 && e.y == 71.)
-                        .expect("new tab dial action");
-                    s.input(event, tx);
-                    assert_eq!(s.focused_kind(), PaneKind::Metal);
-                    assert_eq!(s.ws.tabs.len(), tabs);
+                    assert!(s.uses_start_page() && s.editing);
+                    assert_eq!(s.focused_kind(), PaneKind::Browser);
+                    s.engine.check_address();
                     assert_eq!(s.ws.tab().ids().count(), 1);
                     println!("Tab probe complete");
                     tx.quit();
@@ -626,6 +626,7 @@ impl Check {
                 if std::env::var_os("ROAM_CHECK_M3").is_some() {
                     s.command(33, tx);
                     assert_eq!(s.ws.active, 1);
+                    assert!(s.uses_start_page());
                     assert!(s.editing);
                     assert_eq!(s.engine.address_text().as_deref(), Some(""));
                     assert!(s.nav.url.is_empty() || s.nav.url == HOME);
@@ -658,6 +659,16 @@ impl Check {
                 assert!(s.nav.url.ends_with("?links"));
                 let id = s.ws.id();
                 if self.find_step == 0 {
+                    assert_eq!(
+                        self.chrome_midflight,
+                        s.duration() > 0.,
+                        "sidebar and address presentation"
+                    );
+                    assert!(!s.engine.chrome_in_flight(), "chrome did not settle");
+                    println!(
+                        "Verified sidebar and address transition, intermediate frame = {}",
+                        self.chrome_midflight
+                    );
                     s.command(139, tx);
                     assert_eq!(s.engine.find_probe(id, 0), 0);
                     s.command(140, tx);

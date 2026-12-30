@@ -274,7 +274,8 @@ static RoamSettings *prefs;
              @[ @"Organize tabs", @"topics", @[ @"Automatically Create Topics", @"Show Related Tabs", @"Never" ] ],
              @[ @"Accent", @"accent" ],
              @[ @"Background", @"background" ],
-             @[ @"Interface font", @"font", @[ @"Anthropic Sans", @"System", @"Monospaced" ] ],
+             @[ @"Start page", @"start_page", @[ @"Plain", @"Mountains" ] ],
+             @[ @"Interface font", @"font", @[ @"System", @"Anthropic Sans", @"Monospaced" ] ],
              @[ @"Text size", @"size", @11, @17 ],
              @[ @"Sidebar density", @"density", @[ @"Compact", @"Regular", @"Relaxed" ] ],
              @[ @"Sidebar tint (%)", @"tint", @0, @20 ], @[ @"Sidebar blur", @"blur", @0, @32 ],
@@ -766,7 +767,7 @@ void roam_settings_sync(const unsigned char *bytes, size_t len) {
     darkUI = [snapshot[@"dark"] boolValue];
     accent = hexColor(snapshot[@"look"][@"accent"]);
     textSize = [snapshot[@"look"][@"size"] doubleValue];
-    interfaceFont = snapshot[@"look"][@"font"] ?: @"Anthropic Sans";
+    interfaceFont = snapshot[@"look"][@"font"] ?: @"System";
     NSAppearance *style =
         [NSAppearance appearanceNamed:darkUI ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
     root().window.appearance = style;

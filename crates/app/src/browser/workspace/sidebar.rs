@@ -53,7 +53,6 @@ pub(super) enum Closed {
 pub(super) struct Tab {
     key: Id,
     canvas: Canvas,
-    pub(super) dial_pane: Option<Id>,
     name: String,
     group: Option<Id>,
     pub(super) pinned: bool,
@@ -73,7 +72,6 @@ impl Tab {
         Self {
             key,
             canvas: Canvas::new(pane),
-            dial_pane: None,
             name: String::new(),
             group: None,
             pinned: false,
@@ -247,7 +245,7 @@ impl Sidebar {
     }
     pub(super) fn width(&self, w: f32) -> f32 {
         if self.visible {
-            Self::bounded_width(w, self.library.width.unwrap_or(w * 400. / 1920.))
+            Self::bounded_width(w, self.library.width.unwrap_or(244.))
         } else {
             0.
         }
@@ -396,7 +394,7 @@ impl Workspace {
             return n.title.clone();
         }
         if n.url.is_empty() || n.url == HOME {
-            "New Tab".into()
+            "Start Page".into()
         } else {
             domain(n)
         }
@@ -724,7 +722,6 @@ impl Window {
             .create_pane(Pane::browser(Navigation::default()))
             .expect("browser creation");
         let mut tab = Tab::new(self.ws.side.key(), pane);
-        tab.dial_pane = (url == HOME).then_some(pane);
         tab.name = name;
         tab.group = group;
         if TAB_GROUPS && let Some(g) = self.ws.side.groups.iter_mut().find(|g| Some(g.id) == group)
@@ -955,7 +952,7 @@ mod tests {
             );
             assert_eq!(
                 ws.sidebar_width(1180.),
-                if layout == "Vertical" { 246. } else { 0. }
+                if layout == "Vertical" { 244. } else { 0. }
             );
             ws.active = 1;
             assert!(ws.remove(2));
@@ -1120,11 +1117,18 @@ mod tests {
         assert_eq!(Sidebar::bounded_width(1180., 600.), 400.);
     }
     #[test]
+    fn start_page_has_its_own_tab_title_and_icon() {
+        let ws = workspace();
+        let tab = &ws.tabs[0];
+        assert_eq!(ws.label(tab), "Start Page");
+        assert_eq!(ws.tab_icon(tab).symbol, "star");
+    }
+    #[test]
     fn right_rail_and_left_rail_hit_same_rows() {
         let mut ws = workspace();
-        assert_eq!(ws.side.width(1920.), 400.);
-        assert_eq!(ws.side.width(1180.), 246.);
-        assert_eq!(ws.side.width(540.), 180.);
+        assert_eq!(ws.side.width(1920.), 244.);
+        assert_eq!(ws.side.width(1180.), 244.);
+        assert_eq!(ws.side.width(540.), 243.);
         assert_eq!(ws.row_y(0), 60.);
         assert_eq!(ws.hit_row(44., 78.), Some(Row::Tab(0)));
         assert_eq!(ws.hit_row(220., 750.), None);

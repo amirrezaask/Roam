@@ -1,0 +1,72 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Roam · Sidebar motion study</title>
+<style>
+*{box-sizing:border-box}body{margin:0 auto;padding:clamp(18px,5vw,70px) 5%;max-width:1180px;background:#fafafa;color:#202124;font:16px/1.5 system-ui,sans-serif}
+h1{font-size:clamp(28px,5vw,50px);line-height:1.04;letter-spacing:-.04em;margin:.35em 0}p{max-width:70ch;color:#53565b}small{font-weight:600;letter-spacing:.07em;color:#526179}svg{display:block;width:100%;margin:1rem 0;border-radius:14px;box-shadow:0 2px 14px #0001;border:1px solid #0002;background:#e1e1e1}
+nav,section{display:flex;align-items:center;gap:12px;flex-wrap:wrap}nav{margin-top:32px}button,select{font:inherit;border:1px solid #0002;border-radius:10px;padding:8px 14px;background:white;color:inherit;cursor:pointer}button{background:#0868d9;color:white;font-weight:600}input{flex:1;min-width:110px;accent-color:#0868d9}output,td{font-variant-numeric:tabular-nums}table{width:100%;border-collapse:collapse;margin:2rem 0;font-size:clamp(13px,1.6vw,16px)}td,th{padding:10px 6px;border-bottom:1px solid #ddd;text-align:right}td:first-child,th:first-child{text-align:left}output{min-width:110px;text-align:right}#live{color:#0868d9}a{color:#0868d9}
+</style>
+<small>ROAM &nbsp; / &nbsp; SAFARI 27.3</small>
+<h1>Opening the sidebar</h1>
+<p>Scrub through Roam’s motion at a window width of 1,920 points. The diagram models the private toolbar. The dashed line marks Safari’s observed final search center. Safari’s intermediate frames were not measured.</p>
+<nav><button id="play">Replay</button>
+<select aria-label="Motion speed" id="speed"><option value="235">Normal</option><option value="125">Fast</option><option value="0">Off</option></select>
+<label><input type="checkbox" id="slow" checked> 5× slower playback</label></nav>
+<svg viewBox="0 0 1920 350" role="img" aria-label="Schematic of the toolbar, sidebar and address field during opening">
+<rect width="1920" height="52" fill="#e9e9ed"/>
+<g id="rail"><rect y="52" width="244" height="298" fill="#f1f1f4"/><rect x="8" y="97" width="228" height="37" rx="18.5" fill="white" stroke="#ddd"/>
+<g font-size="15" fill="#444"><text x="20" y="84">☆　Start Page</text><text x="20" y="121">☆　Start Page</text><text x="211" y="121">⊗</text></g></g>
+<g fill="#f6f6f8" stroke="#ccc"><rect x="96" y="8" width="92" height="36" rx="18"/><rect x="1800" y="8" width="112" height="36" rx="18"/><rect id="history" y="8" width="74" height="36" rx="18"/></g>
+<text x="114" y="32" fill="#555">Private</text><text x="1814" y="34" font-size="23">↑　+　▢</text>
+<text id="arrows" y="33" font-size="24" fill="#888">‹　›</text>
+<g id="field"><rect x="-392" y="7" width="784" height="38" rx="19" fill="#666" stroke="#3986ed" stroke-width="3"/><text x="-366" y="32" fill="#fff">Search or enter website name</text><line y1="53" y2="265" stroke="#0868d9" stroke-width="3"/><text id="position" text-anchor="middle" y="304" font-size="28" fill="#0756af"/></g>
+<line x1="1081" x2="1081" y1="53" y2="263" stroke="#333" stroke-width="2" stroke-dasharray="7 7"/>
+</svg>
+<section><label for="time">Elapsed</label><input id="time" type="range" min="0" max="235" value="235"><output id="clock"></output></section>
+<table><thead><tr><th>Position in points</th><th>Sidebar</th><th>History left</th><th>Search center</th></tr></thead>
+<tbody><tr><td>Safari · closed</td><td>0</td><td>≈194</td><td>≈958</td></tr>
+<tr id="live"><td>Roam · current</td><td></td><td></td><td></td></tr>
+<tr><td>Safari · open</td><td>244</td><td>≈252</td><td>≈1,081</td></tr></tbody></table>
+<p>Roam uses a cubic Bézier curve with control points (0.19, 0.84) and (0.26, 1). The address field stays 784 points wide. The system’s Reduce Motion setting disables automatic playback in this study.</p>
+<script>
+const el = id => document.getElementById(id);
+const slider=el('time'), speed=el('speed'), reduce=matchMedia('(prefers-reduced-motion: reduce)');
+let frame;
+function ease(x){
+  const at=(t,a,b)=>3*(1-t)**2*t*a+3*(1-t)*t*t*b+t**3;
+  let lo=0,hi=1;
+  for(let i=0;i<24;i++){let t=(lo+hi)/2;if(at(t,.19,.26)<x)lo=t;else hi=t}
+  return at(hi,.84,1)
+}
+function draw(){
+  const ms=+slider.value,duration=+speed.value,p=duration?ease(ms/duration):1;
+  const width=244*p,left=194+58*p,center=960+122*p;
+  el('rail').setAttribute('transform','translate('+(width-244)+' 0)');
+  el('rail').style.opacity=duration?ease(Math.min(1,ms/(duration*.65))):1;
+  el('history').setAttribute('x',left);el('arrows').setAttribute('x',left+15);
+  el('field').setAttribute('transform','translate('+center+' 0)');
+  el('position').textContent=center.toFixed(1)+' pt';
+  el('clock').value=ms+' / '+duration+' ms';
+  [width,left,center].forEach((v,i)=>el('live').cells[i+1].textContent=v.toFixed(1))
+}
+function reset(){
+  cancelAnimationFrame(frame);
+  slider.max=speed.value;slider.value=speed.value;slider.disabled=!+speed.value;
+  el('play').disabled=reduce.matches||!+speed.value;
+  draw()
+}
+el('play').onclick=()=>{
+  cancelAnimationFrame(frame);
+  const start=performance.now(),factor=el('slow').checked?5:1;
+  function tick(now){
+    slider.value=Math.min(+speed.value,Math.max(0,now-start)/factor);draw();
+    if(+slider.value<+speed.value)frame=requestAnimationFrame(tick)
+  }
+  tick(start)
+};
+slider.oninput=()=>{cancelAnimationFrame(frame);draw()};
+speed.onchange=reset;reduce.onchange=reset;reset();
+</script>
+</html>

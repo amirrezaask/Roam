@@ -263,9 +263,69 @@ static RoamTabClose *closeAtPoint(NSPoint windowPoint) {
 @end
 
 static NSMutableDictionary<NSNumber *, NSButton *> *tools;
-static NSTextField *privateLabel;
+// These actions stay in AppKit. Sharing opens the native picker and never
+// sends a URL directly. Overview buttons return stable tab IDs to Rust.
+enum { RoamShare = -101, RoamOverview = -102 };
+@interface RoamPageActions : NSObject
+@property NSPopover *overview;
+@property NSSharingServicePicker *picker;
+@end
+static RoamPageActions *pageActions;
+@implementation RoamPageActions
+- (void)share:(NSButton *)sender {
+    NSString *url = browserMenus.state[@"shareUrl"];
+    if (![url isKindOfClass:NSString.class]) return;
+    self.picker = [[NSSharingServicePicker alloc] initWithItems:@[[NSURL URLWithString:url]]];
+    [self.picker showRelativeToRect:sender.bounds ofView:sender preferredEdge:NSMinYEdge];
+}
+- (void)select:(NSButton *)sender {
+    [self.overview close];
+    emit(96, sender.tag, 0);
+}
+- (void)showTabs:(NSButton *)sender {
+    if (self.overview.shown) { [self.overview close]; return; }
+    NSArray *tabs = browserMenus.state[@"overview"];
+    NSUInteger columns = MIN(tabs.count, sender.window.frame.size.width < 720 ? 2 : 3);
+    if (!columns) return;
+    CGFloat width = 16 + columns * 196, height = 16 + ceil((double)tabs.count / columns) * 96;
+    NSView *grid = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, width, height)];
+    for (NSUInteger i = 0; i < tabs.count; i++) {
+        NSArray *tab = tabs[i];
+        NSButton *item = [NSButton buttonWithTitle:tab[1] image:symbol(tab[3]) target:self action:@selector(select:)];
+        item.frame = NSMakeRect(12 + (i % columns)*196, height - 100 - (i/columns)*96, 188, 88);
+        item.tag = [tab[0] integerValue];
+        item.bezelStyle = NSBezelStyleFlexiblePush;
+        item.imagePosition = NSImageAbove;
+        item.symbolConfiguration = [NSImageSymbolConfiguration configurationWithPointSize:25 weight:NSFontWeightRegular];
+        item.font = roamFont(13, NSFontWeightRegular);
+        item.cell.lineBreakMode = NSLineBreakByTruncatingTail;
+        item.toolTip = tab[1];
+        item.accessibilitySelected = [tab[2] boolValue];
+        if (item.accessibilitySelected) {
+            item.bezelColor = NSColor.controlAccentColor;
+            item.contentTintColor = NSColor.whiteColor;
+        }
+        [grid addSubview:item];
+    }
+    NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:NSMakeRect(0,0,width,MIN(height, sender.window.frame.size.height * .65))];
+    scroll.drawsBackground = NO;
+    scroll.hasVerticalScroller = height > NSHeight(scroll.bounds);
+    scroll.documentView = grid;
+    [grid scrollPoint:NSMakePoint(0, height - NSHeight(scroll.bounds))];
+    NSViewController *controller = [NSViewController new];
+    controller.view = scroll;
+    self.overview = [NSPopover new];
+    self.overview.behavior = NSPopoverBehaviorTransient;
+    self.overview.animates = duration > 0;
+    self.overview.contentViewController = controller;
+    [self.overview showRelativeToRect:sender.bounds ofView:sender preferredEdge:NSMinYEdge];
+}
+@end
 static NSView *bar, *tabRow;
+static NSImageView *searchIcon;
 static NSDictionary *lastSnapshot;
+static BOOL railToggled;
+static __weak NSView *locationGlass;
 // Keep controls in shared glass surfaces. A separate bezel per symbol
 // produces hard seams and loses the system toolbar's continuous highlight.
 static NSView *capsule(NSInteger tag, CGFloat x, CGFloat width) {
@@ -281,9 +341,24 @@ static NSView *capsule(NSInteger tag, CGFloat x, CGFloat width) {
             [bar addSubview:glass];
             groups[@(tag)] = glass;
         }
+        NSRect previous = glass.frame;
+        BOOL move = railToggled && !glass.hidden && NSWidth(previous) > 0 && width > 0;
         glass.hidden = width <= 0;
         glass.frame = NSMakeRect(x, 8, MAX(0, width), 36);
         glass.contentView.frame = glass.bounds;
+        CGFloat delta = move ? NSMidX(previous) - NSMidX(glass.frame) : 0;
+        double seconds = bar.inLiveResize || glass.hidden ? 0 : duration;
+        shiftChrome(glass, delta, seconds);
+        if (tag == 1) {
+            locationGlass = glass;
+            if (address.anchored && (delta || !seconds)) {
+                // A fresh editor has no prior presentation of its own.
+                NSString *key = @"roam.transform.translation.x";
+                CAAnimation *move = [glass.layer animationForKey:key];
+                if (move) [address.layer addAnimation:move forKey:key];
+                else [address.layer removeAnimationForKey:key];
+            }
+        }
         return glass.contentView;
     }
     return bar;
@@ -402,11 +477,7 @@ void roam_toolbar(const unsigned char *bytes, size_t n) {
         tabStrip.controlSize = NSControlSizeLarge;
         tabStrip.autoresizingMask = view.isFlipped ? NSViewMaxYMargin : NSViewMinYMargin;
         tabStrip.segmentStyle = NSSegmentStyleSeparated;
-        privateLabel = [NSTextField labelWithString:@"Private"];
-        privateLabel.textColor = NSColor.systemPurpleColor;
-        privateLabel.font = roamFont(12, NSFontWeightSemibold);
-        privateLabel.autoresizingMask = tabStrip.autoresizingMask;
-        [view addSubview:privateLabel];
+        pageActions = [RoamPageActions new];
     }
     NSArray *tabs = m[@"tabs"];
     BOOL horizontal = tabs.count > 0, browser = [m[@"browser"] boolValue];
@@ -457,20 +528,28 @@ void roam_toolbar(const unsigned char *bytes, size_t n) {
     for (NSButton *button in tools.allValues)
         button.hidden = YES;
     CGFloat rail = [m[@"sidebar"] doubleValue];
+    static CGFloat lastWidth, lastRail;
+    railToggled = w == lastWidth && (rail > 0) != (lastRail > 0);
+    lastWidth = w;
+    lastRail = rail;
     BOOL isTerminal=[m[@"terminal"] boolValue];
     BOOL agent=[m[@"agent"] boolValue];
-    BOOL activeAgents=!agent && [m[@"working"] intValue]>0;
-    CGFloat rightWidth = (activeAgents?36:0) + (compact ? 72 : 144) + (zoom ? 36 : 0);
-    BOOL devTools = browser && !compact && w >= 900;
-    if (devTools) rightWidth += 36;
-    CGFloat right = w - rightWidth - 18;
-    privateLabel.hidden = ![m[@"private"] boolValue];
-    // Move history above a wide sidebar before it squeezes the address field.
-    // Safari leaves 17 points after the green button (right edge at 79).
+    BOOL private = [m[@"private"] boolValue];
+    CGFloat rightWidth = browser ? 112 : 40;
+    CGFloat right = w - rightWidth - 16 - (browser && private && !compact ? 44 : 0);
     const CGFloat leading = 96, historyWidth = 74;
-    CGFloat minimum = historyWidth + 16 + (privateLabel.hidden ? 0 : 66) + 180;
-    BOOL separate = browser && !compact && rail > 0 && right - rail >= minimum && ![m[@"rightSidebar"] boolValue];
-    CGFloat historyX = separate ? rail + 8 : leading;
+    NSView *badge = capsule(3, leading, private ? 92 : 0);
+    if (private) {
+        tool(badge, 28, @"sidebar.left", @"Private Browsing", 2, YES);
+        NSButton *button = tools[@28];
+        button.frame = NSMakeRect(2, 2, 88, 32);
+        button.title = @" Private";
+        button.imagePosition = NSImageLeft;
+        button.font = roamFont(13, NSFontWeightMedium);
+    }
+    CGFloat origin = leading + (private ? 98 : 0);
+    BOOL separate = browser && !compact && rail > 0 && right - rail >= historyWidth + 196 && ![m[@"rightSidebar"] boolValue];
+    CGFloat historyX = separate ? MAX(origin, rail + 8) : origin;
     NSView *history = capsule(0, historyX, browser ? historyWidth : 0);
     if (browser) {
         static NSBox *divider;
@@ -483,25 +562,32 @@ void roam_toolbar(const unsigned char *bytes, size_t n) {
         tool(history, 2, @"chevron.left", @"Back", 2, [m[@"back"] boolValue]);
         tool(history, 3, @"chevron.right", @"Forward", 40, [m[@"forward"] boolValue]);
     }
-    CGFloat start = browser ? historyX + historyWidth + 8 : leading;
-    privateLabel.frame = NSMakeRect(start, 17, 62, 18);
-    if (!privateLabel.hidden) start += 66;
+    CGFloat start = browser ? historyX + historyWidth + 8 : origin;
+
     // Reserve room for the focused location before allocating action slots.
-    CGFloat room = right - start - 128;
+    CGFloat room = right - start - 172;
     NSUInteger slots = browser ? MIN(extensionActions.count, MIN(4, floor(MAX(0, room - 8) / 36))) : 0;
     CGFloat extensionWidth = slots ? slots * 36 + 8 : 0;
     start += extensionWidth;
     CGFloat contextWidth = agent ? 108 : isTerminal ? (w>820 ? 268 : 108) : 36;
     if (browser) {
         CGFloat space = right - start;
-        contextWidth = MIN(space, MAX(320, round((w - rail) * 0.46)));
+        contextWidth = MIN(space, MIN(784, MAX(320, round(w * 0.46))));
         CGFloat center = (w + ([m[@"rightSidebar"] boolValue] ? -rail : rail)) / 2;
         start = MAX(start, MIN(right - contextWidth, round(center - contextWidth / 2)));
     }
     extensionButtons(capsule(5, start - extensionWidth, slots * 36), slots);
     NSView *context = capsule(1, start, contextWidth);
+    context.appearance = browser && private ? [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua] : nil;
+    context.wantsLayer = YES;
+    context.layer.cornerRadius = 18;
+    context.layer.backgroundColor = browser && private ? [NSColor colorWithWhite:.25 alpha:.8].CGColor : nil;
+    NSView *shield = capsule(4, start + contextWidth + 6, browser && private && !compact ? 36 : 0);
+    if (browser && private && !compact)
+        tool(shield, 65, @"shield.lefthalf.filled", @"Privacy", 2, YES);
     updateProgress(context, m);
     location.hidden = !browser;
+    searchIcon.hidden = !browser;
     if (agent) {
         tool(context,134,@"square.and.pencil",@"New Conversation",2,YES);
         tool(context,135,@"clock",@"Conversation History",38,YES);
@@ -524,21 +610,28 @@ void roam_toolbar(const unsigned char *bytes, size_t n) {
             location.action = @selector(sidebarAction:);
             location.bordered = NO;
             location.tag = 1;
-            location.font = roamFont(13, NSFontWeightRegular);
             location.cell.lineBreakMode = NSLineBreakByTruncatingMiddle;
             location.accessibilityLabel = @"Search or enter an address";
         }
         if (location.superview != context) [context addSubview:location];
         NSString *host = m[@"address"];
         BOOL empty = !host.length;
+        location.font = roamFont(13, NSFontWeightRegular);
         location.title = empty ? @"Search or enter website name" : host;
         location.toolTip = empty ? location.title : host;
         location.contentTintColor = empty ? NSColor.secondaryLabelColor : NSColor.labelColor;
-        location.frame = NSMakeRect(36, 2, contextWidth - 72, 32);
-        tool(context, 65, @"shield.lefthalf.filled", @"Privacy", 2, YES);
+        location.frame = NSMakeRect(26, 2, contextWidth - 52, 32);
+
+        if (!searchIcon) {
+            searchIcon = addressSymbol(@"magnifyingglass");
+            searchIcon.frame = NSMakeRect(11, 11, 14, 14);
+            [context addSubview:searchIcon];
+        }
+        searchIcon.hidden = !empty;
+        searchIcon.contentTintColor = private ? NSColor.lightGrayColor : NSColor.secondaryLabelColor;
         if ([m[@"loading"] boolValue])
             tool(context, 67, @"xmark", @"Stop", contextWidth-34, YES);
-        else
+        else if (!empty)
             tool(context, 4, @"arrow.clockwise", @"Reload", contextWidth-34, !empty);
         location.alphaValue = address.anchored ? 0 : 1;
         location.accessibilityHidden = address.anchored;
@@ -548,18 +641,24 @@ void roam_toolbar(const unsigned char *bytes, size_t n) {
     } else {
         tool(context, 5, @"xmark", @"Close Developer Tools", 2, YES);
     }
-    NSView *actions = capsule(2, w - rightWidth - 10, rightWidth);
-    tool(actions, 33, @"plus", @"New Tab", rightWidth - 34, YES);
-    tool(actions, 13, @"rectangle.split.2x1", @"Split Right", rightWidth - 70, YES);
-    if (!compact) {
-        tool(actions, 14, @"rectangle.split.1x2", @"Split Down", rightWidth - 106, YES);
-        tool(actions, 61, @"arrow.down.circle", @"Downloads", rightWidth - 142, YES);
+    NSView *actions = capsule(2, w - rightWidth - 8, rightWidth);
+    tool(actions, 33, @"plus", @"New Tab", browser ? 40 : 4, YES);
+    if (browser) {
+        tool(actions, RoamShare, @"square.and.arrow.up", @"Share", 4,
+             [m[@"shareUrl"] isKindOfClass:NSString.class]);
+        tools[@(RoamShare)].target = pageActions;
+        tools[@(RoamShare)].action = @selector(share:);
+        tool(actions, RoamOverview, @"square.on.square", @"Tab Overview", 76, YES);
+        tools[@(RoamOverview)].target = pageActions;
+        tools[@(RoamOverview)].action = @selector(showTabs:);
     }
-    if (devTools) tool(actions, 5, @"chevron.left.forwardslash.chevron.right", @"Developer Tools", rightWidth-178, YES);
-    if (activeAgents) tool(actions,136,@"waveform.circle.fill",@"Agent Activity",zoom?38:2,YES);
-    if (zoom)
-        tool(actions, 16, @"arrow.down.right.and.arrow.up.left", @"Unzoom Pane (toolbar)", 2, YES);
+    BOOL revealing = horizontal && tabRow.hidden;
     tabRow.hidden = !horizontal;
+    if (revealing || !duration) {
+        animate(tabRow.layer, @"opacity", @0, @1, duration * .65);
+        animate(tabRow.layer, @"transform.translation.y",
+                @(parent.isFlipped ? -12 : 12), @0, duration);
+    }
     NSArray *rows = horizontal ? tabs : m[@"rail"];
     NSMutableSet *unused = [NSMutableSet setWithArray:closers.allKeys];
     for (NSArray *tab in rows)
@@ -577,6 +676,8 @@ void roam_toolbar(const unsigned char *bytes, size_t n) {
             CGFloat y = [tab[4] doubleValue], h = [tab[6] doubleValue];
             if (!parent.isFlipped) y = NSHeight(parent.bounds) - y - h;
             placeClose(parent, NSMakeRect([tab[3] doubleValue], y, [tab[5] doubleValue], h), tab, m[@"usage"]);
+            shiftChrome(closers[tab[0]], railToggled ? ([m[@"rightSidebar"] boolValue] ? rail : -rail) : 0,
+                        duration);
         }
         return;
     }
@@ -586,6 +687,15 @@ void roam_toolbar(const unsigned char *bytes, size_t n) {
     if (tabStrip.superview != tabRow) [tabRow addSubview:tabStrip];
     tabStrip.frame = NSMakeRect(8, height - 32, w - 16, 32);
     tabStrip.needsDisplay = YES;
+    // A changed title or loading progress must never restart the tab transition.
+    if (!duration || revealing || tabRow.inLiveResize) {
+        [tabStrip.layer removeAnimationForKey:@"roam.tabs"];
+    } else if (tabs.count != tabStrip.items.count) {
+        CATransition *transition = [CATransition animation];
+        transition.type = kCATransitionFade;
+        transition.duration = duration * .65;
+        [tabStrip.layer addAnimation:transition forKey:@"roam.tabs"];
+    }
     tabStrip.items = tabs;
     tabStrip.segmentCount = tabs.count;
     [tabStrip sizeTopics];

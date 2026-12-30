@@ -92,7 +92,7 @@ static void dispatchBrowserCommand(int code) {
 - (void)install:(NSMenu *)bar edit:(NSMenuItem *)edit {
     self.items = [NSMutableArray array];
     // Preserve AppKit’s text editing selectors and window management.
-    for (NSString *name in @[@"File", @"View", @"History", @"Bookmarks", @"Extensions"]) {
+    for (NSString *name in @[@"File", @"View", @"History", @"Bookmarks", @"Panes", @"Extensions"]) {
         NSMenuItem *before = [name isEqual:@"File"] ? edit : [bar itemWithTitle:@"Window"];
         NSInteger index = before ? [bar indexOfItem:before] : bar.numberOfItems;
         NSMenuItem *item = [bar insertItemWithTitle:name action:nil keyEquivalent:@"" atIndex:index];
@@ -100,7 +100,8 @@ static void dispatchBrowserCommand(int code) {
     }
     [self addItems:@[@33, @60, @68, @0, @1, @63, @0, @15, @29] to:[bar itemWithTitle:@"File"].submenu];
     [self addItems:@[@0, @139, @141, @142] to:edit.submenu];
-    [self addItems:@[@28, @61, @0, @67, @4, @0, @79, @77, @78, @0, @5] to:[bar itemWithTitle:@"View"].submenu];
+    [self addItems:@[@13, @14, @16, @0, @68, @110, @133, @136] to:[bar itemWithTitle:@"Panes"].submenu];
+    [self addItems:@[@28, @61, @65, @0, @26, @27, @0, @67, @4, @0, @79, @77, @78, @0, @5] to:[bar itemWithTitle:@"View"].submenu];
     [self addItems:@[@2, @3, @0, @17, @59] to:[bar itemWithTitle:@"History"].submenu];
     [self addItems:@[@145, @146, @0, @147] to:[bar itemWithTitle:@"Extensions"].submenu];
     [self addItems:@[@58, @0, @57] to:[bar itemWithTitle:@"Bookmarks"].submenu];

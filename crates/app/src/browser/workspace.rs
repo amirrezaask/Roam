@@ -1070,7 +1070,7 @@ impl Window {
     }
     pub(super) fn uses_start_page(&self) -> bool {
         let tab = &self.ws.tabs[self.ws.active];
-        tab.dial_pane != Some(tab.focused()) && (tab.zoom || tab.ids().nth(1).is_none())
+        tab.zoom || tab.ids().nth(1).is_none()
     }
 }
 

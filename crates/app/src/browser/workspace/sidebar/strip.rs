@@ -39,12 +39,23 @@ pub(super) struct Toolbar {
     browser: bool,
     zoom: bool,
     address: String,
+    share_url: Option<String>,
+    overview: Vec<(Id, String, bool, &'static str)>,
     sidebar: f32,
     right_sidebar: bool,
     back: bool,
     forward: bool,
     loading: bool,
     progress: u8,
+}
+
+fn share_url(kind: PaneKind, value: &str) -> Option<String> {
+    let url = Url::parse(value).ok()?;
+    (kind == PaneKind::Browser
+        && matches!(url.scheme(), "https" | "http")
+        && url.username().is_empty()
+        && url.password().is_none())
+    .then(|| url.into())
 }
 
 // Keep the origin legible at rest. The native editor receives the full URL.
@@ -326,6 +337,20 @@ impl Window {
             browser: kind == PaneKind::Browser,
             zoom: self.zoomed(),
             address: address_label(&self.nav.url),
+            share_url: share_url(kind, &self.nav.url),
+            overview: ws
+                .order()
+                .into_iter()
+                .map(|i| {
+                    let tab = &ws.tabs[i];
+                    (
+                        tab.key,
+                        ws.label(tab),
+                        i == ws.active,
+                        ws.tab_icon(tab).symbol,
+                    )
+                })
+                .collect(),
             sidebar: ws.sidebar_width(w),
             right_sidebar: ws.side.right(),
             back: self.nav.back,
@@ -356,6 +381,22 @@ impl Window {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn share_only_the_focused_web_page() {
+        let page = "https://example.org/article?q=one#section";
+        assert_eq!(share_url(PaneKind::Browser, page).as_deref(), Some(page));
+        assert_eq!(share_url(PaneKind::Terminal, page), None);
+        for value in [
+            HOME,
+            "",
+            "https://user:pass@example.org/",
+            "file:///tmp/foo",
+            "chrome://settings",
+        ] {
+            assert_eq!(share_url(PaneKind::Browser, value), None);
+        }
+    }
 
     #[test]
     fn resting_address_distinguishes_origins_and_omits_credentials() {

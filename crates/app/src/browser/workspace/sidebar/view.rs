@@ -11,7 +11,11 @@ use objc2_app_kit::{
 };
 use objc2_foundation::NSArray;
 use objc2_foundation::{NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+
+unsafe extern "C" {
+    fn roam_present_row(rail: &NSView, first: usize, delta: f64, age: f64, inserting: bool);
+}
 
 pub(super) const ICONS: [&str; 4] = [
     "folder",
@@ -35,6 +39,13 @@ impl Workspace {
             PaneKind::Inspector => "chevron.left.forwardslash.chevron.right",
             _ if tab.favorite => "star",
             _ if tab.pinned => "pin.fill",
+            PaneKind::Browser
+                if self.panes[&id]
+                    .navigation()
+                    .is_some_and(|nav| nav.url.is_empty() || nav.url == HOME) =>
+            {
+                "star"
+            }
             _ => "globe",
         };
         let favicon =
@@ -43,11 +54,20 @@ impl Workspace {
     }
 }
 
+// Only resolve a built-in destination when the user presses its tile.
+const START_LINKS: [(&str, &str, u32); 4] = [
+    ("Apple", "https://www.apple.com/", 0xf2f2f2),
+    ("Bing", "https://www.bing.com/", 0x228ff2),
+    ("Google", "https://www.google.com/", 0x4285f4),
+    ("Yahoo", "https://www.yahoo.com/", 0x7733ff),
+];
+
 #[derive(Clone, Copy)]
 enum SidebarAction {
     Tab(Id),
     Topic(Id),
     Favorite(Id),
+    Builtin(usize),
 }
 
 #[derive(Clone, Copy)]
@@ -78,6 +98,11 @@ define_class!(
         #[unsafe(method(roamTopic:))]
         fn topic(&self, sender: &NSButton) {
             ACTIONS.with(|q| q.borrow_mut().push(SidebarCommand::Press(SidebarAction::Topic(sender.tag() as Id))));
+        }
+
+        #[unsafe(method(roamBuiltin:))]
+        fn builtin(&self, sender: &NSButton) {
+            ACTIONS.with_borrow_mut(|q| q.push(SidebarCommand::Press(SidebarAction::Builtin(sender.tag() as usize))));
         }
 
         #[unsafe(method(roamFavorite:))]
@@ -300,6 +325,7 @@ fn button(root: &NSView, frame: NSRect, title: &str, action: SidebarAction, sele
     let (key, selector) = match action {
         SidebarAction::Tab(k) => (k, sel!(roamTab:)),
         SidebarAction::Topic(k) => (k, sel!(roamTopic:)),
+        SidebarAction::Builtin(i) => (i, sel!(roamBuiltin:)),
         SidebarAction::Favorite(k) => (k, sel!(roamFavorite:)),
     };
     view.setTag(key as isize);
@@ -324,6 +350,11 @@ impl Window {
                 SidebarCommand::Options => self.show_menu(Row::Options),
                 SidebarCommand::Press(SidebarAction::Tab(key)) => self.tab_action(96, key, tx),
                 SidebarCommand::Press(SidebarAction::Topic(key)) => self.ws.side.topics.toggle(key),
+                SidebarCommand::Press(SidebarAction::Builtin(i)) => {
+                    if let Some((_, url, _)) = START_LINKS.get(i) {
+                        self.submit(url, tx);
+                    }
+                }
                 SidebarCommand::Press(SidebarAction::Favorite(key)) => {
                     if let Some(url) = self
                         .ws
@@ -340,11 +371,18 @@ impl Window {
     }
 
     /// The root is a flipped, dedicated AppKit view below the native pane hosts.
-    pub(in crate::browser) fn render_sidebar(&self, root: &NSView, w: f32, h: f32, start: bool) {
+    pub(in crate::browser) fn render_sidebar(
+        &self,
+        root: &NSView,
+        home: &NSView,
+        w: f32,
+        h: f32,
+        start: bool,
+    ) {
         let mtm = MainThreadMarker::new().expect("sidebar is on the main thread");
-        HOVER.with_borrow_mut(Vec::clear);
-        let old = root.subviews();
-        for view in old.iter() {
+        // Preserve the easing phase through title, favicon and progress updates.
+        let mut previous = HOVER.take();
+        for view in home.subviews().iter() {
             view.removeFromSuperview();
         }
         let ws = &self.ws;
@@ -352,7 +390,12 @@ impl Window {
 
         let active = ws.displayed().key;
 
-        if ws.vertical_tabs() && ws.side.visible {
+        let visible_rail = ws.vertical_tabs() && ws.side.visible;
+        let old_offset = LAST_OFFSET.replace(visible_rail.then_some(ws.side.offset.get()));
+        if visible_rail {
+            for view in root.subviews().iter() {
+                view.removeFromSuperview();
+            }
             let width = ws.side.width(w);
             let x = if ws.side.right() { w - width } else { 0. };
             let area = ws.area.get();
@@ -365,6 +408,11 @@ impl Window {
             let end = rows.len().min(offset + limit);
             let visible = &mut rows[offset..end];
             let drag = ws.side.preview_order(visible);
+            // Scrolling and dragging stay attached to the pointer.
+            let reflow = old_offset == Some(offset)
+                && !ws.side.tracking()
+                && self.duration() > 0.
+                && !root.inLiveResize();
             let height = ws.prefs.row().min(37.);
             let mut rows: Vec<_> = visible.iter().copied().enumerate().collect();
             rows.sort_by_key(|(_, r)| drag.is_some_and(|(source, _, _)| source == *r));
@@ -441,6 +489,7 @@ impl Window {
                     Row::Add => ("New Group".into(), symbol("plus"), false, None),
                     _ => continue,
                 };
+                let first = if reflow { root.subviews().count() } else { 0 };
                 let frame = rect(left, y, width - 2. * ROW_INSET, height);
                 let fill = |hover| {
                     if lifted.is_some() {
@@ -483,7 +532,14 @@ impl Window {
                                 .ns(),
                         );
                     }
-                    track(bg, fill(false), fill(true));
+                    track(
+                        &mut previous,
+                        HoverKey::Rail(row),
+                        bg,
+                        fill(false),
+                        fill(true),
+                        reflow,
+                    );
                 }
                 if let Some(image) = icon {
                     let size = if topic {
@@ -577,82 +633,175 @@ impl Window {
                 if let Some(action) = action {
                     button(root, frame, &title, action, selected);
                 }
+                if reflow && !heading {
+                    HOVER.with_borrow(|views| {
+                        if let Some(motion) = views.last().and_then(|v| v.motion.as_ref()) {
+                            let age = motion.start.elapsed().as_secs_f64();
+                            if age < f64::from(self.duration()) {
+                                // SAFETY: The entire row was added to this main-thread view above.
+                                unsafe {
+                                    roam_present_row(
+                                        root,
+                                        first,
+                                        motion.delta,
+                                        age,
+                                        motion.inserting,
+                                    )
+                                };
+                            }
+                        }
+                    });
+                }
             }
         }
         if start {
+            let root = home;
             let (left, width) = ws.home_rect(w);
-            let center = (h - ws.chrome_height()) * 0.39 + ws.chrome_height();
-            let columns = ((width - 40.) / 94.).floor().clamp(1., 8.) as usize;
-            let favorites: Vec<_> = ws
+            let top = ws.chrome_height();
+            let private = browser_engine::private_window();
+            if ws.prefs.look.start_page == "Plain" {
+                let bg = Color::srgb(if ws.prefs.dark { 0x262626 } else { 0xe1e1e1 });
+                plate(root, mtm, rect(left, top, width, h - top), &bg.ns(), 0.);
+                plate(
+                    root,
+                    mtm,
+                    rect(left, top, width, 1.),
+                    &theme.text.alpha(0.10).ns(),
+                    0.,
+                );
+            }
+            let content = (width - 48.).min(1096.);
+            let x = left + ((width - content) / 2.).round();
+            let columns = ((content + 21.) / 93.).floor().max(1.) as usize;
+            let mut favorites: Vec<_> = ws
                 .tabs
                 .iter()
                 .filter(|t| t.favorite && t.key != active)
-                .filter_map(|t| Some((t.key, ws.label(t), ws.link(t)?.url)))
-                .filter(|(_, _, url)| url != HOME)
-                .take(columns)
+                .filter_map(|t| {
+                    let url = ws.link(t)?.url;
+                    (url != HOME).then(|| {
+                        (
+                            ws.label(t),
+                            url,
+                            ws.prefs.tile_color(t.key),
+                            SidebarAction::Favorite(t.key),
+                            HoverKey::Favorite(t.key),
+                        )
+                    })
+                })
+                .take(columns * 2)
                 .collect();
             if favorites.is_empty() {
-                let private = browser_engine::private_window();
+                favorites.extend(START_LINKS.iter().enumerate().map(
+                    |(i, &(title, url, color))| {
+                        (
+                            title.to_owned(),
+                            url.to_owned(),
+                            Color::srgb(color),
+                            SidebarAction::Builtin(i),
+                            HoverKey::Builtin(i),
+                        )
+                    },
+                ));
+            }
+            let rows = favorites.len().div_ceil(columns);
+            let banner = private && h - top >= 300. + (rows - 1) as f32 * 112.;
+            let block_height = 142. + (rows - 1) as f32 * 112. + if banner { 166. } else { 0. };
+            let mut y = top + ((h - top - block_height) / 2.).round().max(8.);
+            if banner {
+                plate(
+                    root,
+                    mtm,
+                    rect(x, y, content, 130.),
+                    &Color::srgb(0x1f1f1f).ns(),
+                    20.,
+                );
                 label(
                     root,
-                    rect(left, center - 28., width, 60.),
-                    if private { "Private Browsing" } else { "Roam" },
-                    &ws.prefs.shell_font(if private { 27. } else { 42. }, 600),
+                    rect(x, y + 17., content, 36.),
+                    "Private Browsing",
+                    &ws.prefs.shell_font(26., 600),
+                    Color::srgb(0xf4f4f4),
+                    NSTextAlignment::Center,
+                );
+                for (i, line) in [
+                    "Roam uses temporary website storage.",
+                    "Downloaded files stay on your Mac.",
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    label(
+                        root,
+                        rect(x, y + 60. + i as f32 * 17., content, 18.),
+                        line,
+                        &ws.prefs.shell_font(13., 400),
+                        Color::srgb(0xbcbcbc),
+                        NSTextAlignment::Center,
+                    );
+                }
+                y += 166.;
+            }
+            label(
+                root,
+                rect(x, y, content, 30.),
+                "Favorites",
+                &ws.prefs.shell_font(22., 600),
+                theme.text.alpha(0.76),
+                NSTextAlignment::Left,
+            );
+            for (i, (title, url, color, action, key)) in favorites.into_iter().enumerate() {
+                let x = x + (i % columns) as f32 * 93.;
+                let y = y + 42. + (i / columns) as f32 * 112.;
+                if y + 96. > h {
+                    break;
+                }
+                let bg = plate(root, mtm, rect(x, y, 72., 72.), &color.ns(), 18.);
+                track(&mut previous, key, bg, color, color.alpha(0.8), false);
+                if matches!(action, SidebarAction::Builtin(0))
+                    && let Some(image) = symbol("apple.logo")
+                {
+                    let view = NSImageView::new(mtm);
+                    view.setFrame(rect(x + 11., y + 10., 50., 50.));
+                    view.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
+                    view.setImage(Some(&image));
+                    view.setContentTintColor(Some(&Color::srgb(0x696969).ns()));
+                    root.addSubview(&view);
+                } else {
+                    let initial = if matches!(action, SidebarAction::Builtin(3)) {
+                        "!".into()
+                    } else {
+                        title
+                            .chars()
+                            .find(|c| c.is_alphanumeric())
+                            .unwrap_or('★')
+                            .to_uppercase()
+                            .collect::<String>()
+                    };
+                    label(
+                        root,
+                        rect(x, y + 8., 72., 56.),
+                        &initial,
+                        &ws.prefs.shell_font(44., 400),
+                        Color::srgb(0xffffff),
+                        NSTextAlignment::Center,
+                    );
+                }
+                label(
+                    root,
+                    rect(x - 8., y + 79., 88., 18.),
+                    &title,
+                    &ws.prefs.shell_font(11., 400),
                     theme.text,
                     NSTextAlignment::Center,
                 );
-            } else {
-                let x = left + ((width - favorites.len() as f32 * 94.) / 2.).round();
-                let top = (center - 48.).max(ws.chrome_height() + 40.);
-                label(
+                button(
                     root,
-                    rect(x + 9., top - 35., width.min(200.), 30.),
-                    "Favorites",
-                    &ws.prefs.shell_font(21., 600),
-                    theme.text,
-                    NSTextAlignment::Left,
+                    rect(x - 8., y, 88., 100.),
+                    &format!("{title} · {url}"),
+                    action,
+                    false,
                 );
-                for (i, (key, title, url)) in favorites.into_iter().enumerate() {
-                    let x = x + i as f32 * 94.;
-                    let color = ws.prefs.tile_color(key);
-                    let bg = plate(
-                        root,
-                        mtm,
-                        rect(x + 11., top, 72., 72.),
-                        &color.alpha(0.16).ns(),
-                        17.,
-                    );
-                    track(bg, color.alpha(0.16), color.alpha(0.25));
-                    let initial = title
-                        .chars()
-                        .find(|c| c.is_alphanumeric())
-                        .unwrap_or('★')
-                        .to_uppercase()
-                        .collect::<String>();
-                    label(
-                        root,
-                        rect(x, top + 14., 94., 48.),
-                        &initial,
-                        &ws.prefs.shell_font(34., 500),
-                        color,
-                        NSTextAlignment::Center,
-                    );
-                    label(
-                        root,
-                        rect(x + 3., top + 78., 88., 18.),
-                        &title,
-                        &ws.prefs.shell_font(12., 400),
-                        theme.text,
-                        NSTextAlignment::Center,
-                    );
-                    button(
-                        root,
-                        rect(x, top, 94., 100.),
-                        &format!("{title} · {url}"),
-                        SidebarAction::Favorite(key),
-                        false,
-                    );
-                }
             }
         }
     }
@@ -674,7 +823,22 @@ impl Window {
     }
 }
 
+#[derive(PartialEq)]
+enum HoverKey {
+    Rail(Row),
+    Favorite(Id),
+    Builtin(usize),
+}
+
+struct RowMotion {
+    start: Instant,
+    delta: f64,
+    inserting: bool,
+}
+
 struct Hover {
+    motion: Option<RowMotion>,
+    key: HoverKey,
     view: Retained<NSBox>,
     idle: Color,
     over: Color,
@@ -702,6 +866,10 @@ impl Hover {
             1.
         };
         self.progress = target + (self.from - target) * (1. - fraction).powi(3);
+        self.paint();
+    }
+
+    fn paint(&self) {
         let color = self
             .idle
             .ns()
@@ -712,11 +880,52 @@ impl Hover {
     }
 }
 thread_local! {
-    static HOVER:RefCell<Vec<Hover>>=const{RefCell::new(Vec::new())};
+    static HOVER: RefCell<Vec<Hover>> = const { RefCell::new(Vec::new()) };
+    static LAST_OFFSET: Cell<Option<usize>> = const { Cell::new(None) };
 }
-fn track(view: Retained<NSBox>, idle: Color, over: Color) {
+fn track(
+    previous: &mut Vec<Hover>,
+    key: HoverKey,
+    view: Retained<NSBox>,
+    idle: Color,
+    over: Color,
+    reflow: bool,
+) {
+    if let Some(i) = previous.iter().position(|old| old.key == key) {
+        let old = previous.swap_remove(i);
+        let delta = old.view.frame().origin.y - view.frame().origin.y;
+        let motion = if !reflow {
+            None
+        } else if delta.abs() > 0.5 {
+            Some(RowMotion {
+                start: Instant::now(),
+                delta,
+                inserting: false,
+            })
+        } else {
+            old.motion
+        };
+        let hover = Hover {
+            motion,
+            view,
+            idle,
+            over,
+            ..old
+        };
+        if hover.progress > 0. {
+            hover.paint();
+        }
+        HOVER.with_borrow_mut(|v| v.push(hover));
+        return;
+    }
     HOVER.with_borrow_mut(|v| {
         v.push(Hover {
+            motion: reflow.then(|| RowMotion {
+                start: Instant::now(),
+                delta: -8.,
+                inserting: true,
+            }),
+            key,
             view,
             idle,
             over,

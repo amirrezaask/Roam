@@ -1,5 +1,5 @@
-// Use the bundled family for app text. Leave code and terminal fonts independent.
-static NSString *interfaceFont = @"Anthropic Sans";
+// Use the system family by default. Leave code and terminal fonts independent.
+static NSString *interfaceFont = @"System";
 
 static NSFont *roamFont(CGFloat size, NSFontWeight weight) {
     if ([interfaceFont isEqual:@"Monospaced"])

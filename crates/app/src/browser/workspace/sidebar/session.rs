@@ -366,7 +366,6 @@ impl Workspace {
             self.tabs.push(Tab::new(self.side.key(), id));
         }
         let current = self.tabs.last_mut().unwrap();
-        current.dial_pane = (!first && tab.link.url == HOME).then_some(id);
         current.name = tab.link.name;
         current.group = group;
         current.pinned = tab.pinned;

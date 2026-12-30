@@ -483,6 +483,83 @@ void roam_canvas(float width, float top, bool right, bool hover, float seconds) 
     if (!NSEqualRects(frame, canvas.frame))
         canvas.frame = frame;
 }
+// Layout and hit testing use the final coordinates immediately. Only translate
+// the presentation so the text and symbols stay at their native resolution.
+static void shiftChrome(NSView *view, CGFloat delta, double seconds) {
+    CALayer *layer = view.layer;
+    NSString *key = @"transform.translation.x";
+    if (!seconds) {
+        [layer removeAnimationForKey:@"roam.transform.translation.x"];
+        return;
+    }
+    if (!delta) return;
+    CGFloat offset = layer.presentationLayer.transform.m41;
+    animate(layer, key, @(offset + delta), @0, seconds);
+}
+
+// Recreated labels, icons and plates inherit a shared animation clock. Keep
+// hit targets at their final positions, including during rapid title updates.
+void roam_present_row(NSView *rail, NSUInteger first, double delta, double age, bool inserting) {
+    if (!duration || age >= duration) return;
+    NSArray<NSView *> *children = rail.subviews;
+    CFTimeInterval start = CACurrentMediaTime() - age;
+    for (NSUInteger i = first; i < children.count; ++i) {
+        CALayer *layer = children[i].layer;
+        CABasicAnimation *move = [CABasicAnimation animationWithKeyPath:@"transform.translation.y"];
+        move.fromValue = @(delta);
+        move.toValue = @0;
+        move.beginTime = start;
+        move.duration = duration;
+        move.timingFunction = [CAMediaTimingFunction functionWithControlPoints:0.19:0.84:0.26:1];
+        [layer addAnimation:move forKey:@"roam.row"];
+        if (inserting && age < duration * .65) {
+            CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
+            fade.fromValue = @0;
+            fade.toValue = @1;
+            fade.beginTime = start;
+            fade.duration = duration * .65;
+            [layer addAnimation:fade forKey:@"roam.rowFade"];
+        }
+    }
+}
+
+static __weak NSView *sidebarRail;
+void roam_chrome_layers(NSView *rail, NSView *home) {
+    sidebarRail = rail;
+    static CGFloat previousWidth, previousCenter;
+    static BOOL previousRight;
+    CGFloat width = NSWidth(rail.bounds);
+    CGFloat center = (width + (railRight ? -railWidth : railWidth)) / 2;
+    BOOL visible = railWidth > 0;
+    BOOL toggled = visible != (previousWidth > 0);
+    double seconds = previousCenter && !rail.inLiveResize ? duration : 0;
+    if (toggled || !seconds) {
+        CGFloat outside = visible ? (railRight ? railWidth : -railWidth)
+                                  : (previousRight ? previousWidth : -previousWidth);
+        CALayer *layer = rail.layer;
+        BOOL reversing = [layer animationForKey:@"roam.transform.translation.x"] != nil;
+        CGFloat x = reversing ? layer.presentationLayer.transform.m41 : visible ? outside : 0;
+        CGFloat alpha = reversing ? layer.presentationLayer.opacity : visible ? 0 : 1;
+        rail.alphaValue = visible ? 1 : 0;
+        rail.accessibilityHidden = !visible;
+        [CATransaction begin];
+        if (!visible && rail.subviews.count) {
+            // A reversal can replace these rows before the animation completes.
+            NSArray *outgoing = rail.subviews;
+            [CATransaction setCompletionBlock:^{
+                for (NSView *child in outgoing) [child removeFromSuperview];
+            }];
+        }
+        animate(layer, @"transform.translation.x", @(x), @(visible ? 0 : outside), seconds);
+        animate(layer, @"opacity", @(alpha), @(rail.alphaValue), seconds * (visible ? .65 : 1));
+        [CATransaction commit];
+    }
+    shiftChrome(home, toggled ? previousCenter - center : 0, seconds);
+    previousCenter = center;
+    previousWidth = railWidth;
+    previousRight = railRight;
+}
+
 void *roam_tile(int pane) {
     if (!canvas) {
         canvas = [[RoamCanvas alloc] initWithFrame:root().bounds];
@@ -896,9 +973,9 @@ static void showDirect(NSString *value);
     if (self.anchored) {
         NSRect target = location && !location.hidden
             ? [self convertRect:location.bounds fromView:location] : NSMakeRect(100, 10, self.bounds.size.width-200, 32);
-        self.ring.frame = NSMakeRect(NSMinX(target)-37, 7, NSWidth(target)+74, 38);
-        self.field.frame = NSMakeRect(NSMinX(target)+3, 17, NSWidth(target)-6, 19);
-        w = MIN(self.bounds.size.width-20, MAX(390, NSWidth(target)+72));
+        self.ring.frame = NSMakeRect(NSMinX(target)-28, 6, NSWidth(target)+56, 40);
+        self.field.frame = NSMakeRect(NSMinX(target)+1, 17, NSWidth(target)-11, 19);
+        w = MIN(self.bounds.size.width-20, MAX(390, NSWidth(target)+52));
         CGFloat x = MAX(10, MIN(self.bounds.size.width-w-10, round(NSMidX(target)-w/2)));
         CGFloat h = extra + (self.error.hidden ? 12 : 40);
         BOOL opening = self.panel.hidden && (extra || !self.error.hidden);
@@ -916,7 +993,10 @@ static void showDirect(NSString *value);
         self.error.frame = NSMakeRect(14, 8, w-28, 20);
         self.panel.layer.shadowPath = [NSBezierPath bezierPathWithRoundedRect:self.panel.bounds
             xRadius:16 yRadius:16].CGPath;
-        if (opening) animate(self.panel.layer, @"opacity", @0, @1, duration * 0.45);
+        if (opening) {
+            animate(self.panel.layer, @"opacity", @0, @1, duration * 0.45);
+            animate(self.panel.layer, @"transform.translation.y", @(-5), @0, duration * 0.68);
+        }
         return;
     }
     CGFloat h = (self.error.hidden ? 60 : 88) + extra;
@@ -936,7 +1016,7 @@ static void showDirect(NSString *value);
     NSView *hit = [super hitTest:point];
     if (self.anchored && hit == self.ring) {
         NSPoint local = [self convertPoint:point fromView:self.superview];
-        return NSPointInRect(local, NSInsetRect(self.ring.frame, 37, 0)) ? self : nil;
+        return NSPointInRect(local, NSInsetRect(self.ring.frame, 28, 0)) ? self : nil;
     }
     return self.anchored && hit == self ? nil : hit;
 }
@@ -1062,8 +1142,8 @@ void roam_address_show(const uint8_t *bytes, size_t n, bool anchored) {
     if (anchored) {
         NSView *ring = overlay.ring = [NSView new];
         ring.wantsLayer = YES;
-        ring.layer.cornerRadius = 19;
-        ring.layer.borderWidth = 2;
+        ring.layer.cornerRadius = 20;
+        ring.layer.borderWidth = 3;
         ring.layer.borderColor = [NSColor.keyboardFocusIndicatorColor colorWithAlphaComponent:0.72].CGColor;
         [overlay addSubview:ring];
         animate(ring.layer, @"opacity", @0, @1, duration * 0.45);
@@ -1076,6 +1156,8 @@ void roam_address_show(const uint8_t *bytes, size_t n, bool anchored) {
     field.focusRingType = NSFocusRingTypeNone;
     field.usesSingleLineMode = YES;
     field.font = roamFont(anchored ? 13 : 18, NSFontWeightRegular);
+    if (anchored && location.superview.appearance)
+        field.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     field.placeholderString = anchored ? @"Search or enter website name" : @"Search Google or enter an address";
     field.accessibilityLabel = @"Address or search";
     field.stringValue = [[NSString alloc] initWithBytes:bytes
@@ -1098,6 +1180,7 @@ void roam_address_show(const uint8_t *bytes, size_t n, bool anchored) {
         panel.layer.shadowOpacity = darkUI ? 0.32 : 0.18;
         panel.layer.shadowRadius = 14;
         panel.layer.shadowOffset = CGSizeMake(0, -5);
+        [location.layer removeAnimationForKey:@"roam.opacity"];
         location.alphaValue = 0;
         location.accessibilityHidden = YES;
     }
@@ -1232,6 +1315,7 @@ void roam_menu(const uint8_t *bytes, size_t n) {
 void roam_address_hide(void) {
     if (!address)
         return;
+    if (address.anchored) animate(location.layer, @"opacity", @0, @1, duration * 0.35);
     location.alphaValue = 1;
     location.accessibilityHidden = NO;
     [address removeFromSuperview];
@@ -1757,8 +1841,16 @@ bool roam_click_blank(int pane, int action) {
     }
     return false;
 }
+// Sample the actual compositor, independent of the model frames used for input.
+bool roam_chrome_in_flight(void) {
+    CGFloat dx = sidebarRail.layer.presentationLayer.transform.m41;
+    CGFloat field = locationGlass.layer.presentationLayer.transform.m41;
+    return railWidth > 0 && fabs(dx) > 0.5 && fabs(dx) < railWidth &&
+           fabs(field) > 0.1 && dx * field > 0;
+}
+
 bool roam_check_address(void) {
-    if (tools[@28]) return false;
+    if (!tools[@(RoamOverview)].enabled || tools[@33].hidden || tools[@13] || tools[@14]) return false;
     NSView *shell = root();
     [shell layoutSubtreeIfNeeded];
     [address layoutSubtreeIfNeeded];
@@ -1776,9 +1868,22 @@ bool roam_check_address(void) {
         }
         x += 23;
     }
+    if (railToggled) {
+        NSString *key = @"roam.transform.translation.x";
+        CABasicAnimation *glass = (CABasicAnimation *)[locationGlass.layer animationForKey:key];
+        CABasicAnimation *editor = (CABasicAnimation *)[address.layer animationForKey:key];
+        if ((glass != nil) != (editor != nil) || glass.duration != editor.duration ||
+            fabs([glass.fromValue doubleValue] - [editor.fromValue doubleValue]) > 1) {
+            NSLog(@"Address motion mismatch %@ / %@", glass, editor);
+            return false;
+        }
+    }
     NSRect field = address.field.frame;
     if (NSWidth(field) < 90 || !NSContainsRect(target, field) ||
-        NSMinY(field) < 0 || NSMaxY(field) > 52) return false;
+        NSMinY(field) < 0 || NSMaxY(field) > 52) {
+        NSLog(@"Invalid editor %@ in %@", NSStringFromRect(field), NSStringFromRect(target));
+        return false;
+    }
     NSDictionary *model = [NSJSONSerialization JSONObjectWithData:lastToolbar options:0 error:nil];
     if ([model[@"singleTab"] boolValue] && (!tabStrip.hidden || !tabRow.hidden || closers.count ||
         [model[@"sidebar"] doubleValue] != 0 || [model[@"chromeHeight"] doubleValue] != 52)) return false;
@@ -1791,7 +1896,10 @@ bool roam_check_address(void) {
     for (NSButton *button in tools.allValues) {
         if (button.hiddenOrHasHiddenAncestor) continue;
         NSRect rect = [address convertRect:button.bounds fromView:button];
-        if (NSIntersectsRect(rect, field)) return false;
+        if (NSIntersectsRect(rect, field)) {
+            NSLog(@"%@ intersects editor %@ / %@", button.accessibilityLabel, NSStringFromRect(rect), NSStringFromRect(field));
+            return false;
+        }
     }
     NSPoint middle = NSMakePoint(NSMidX(field), NSMidY(field));
     NSView *hit = [shell hitTest:[address convertPoint:middle toView:shell.superview]];
@@ -1836,6 +1944,9 @@ bool roam_check_browser_menus(void) {
     NSMenu *bar = NSApp.mainMenu;
     for (NSString *name in @[@"File", @"Edit", @"View", @"History", @"Bookmarks", @"Window"])
         if (![bar itemWithTitle:name].submenu) return false;
+    NSMenu *panes = [bar itemWithTitle:@"Panes"].submenu;
+    for (NSNumber *tag in @[@13, @14, @16, @68, @110, @133, @136])
+        if (![panes itemWithTag:tag.integerValue].target) return false;
     NSMenu *extensions = [bar itemWithTitle:@"Extensions"].submenu;
     for (NSInteger tag = 145; tag <= 147; tag++)
         if (![extensions itemWithTag:tag].target) return false;
@@ -1927,14 +2038,14 @@ bool roam_check_restore(void) {
     NSView *shell = root();
     [shell layoutSubtreeIfNeeded];
     NSButton *button = restoreGlass.contentView.subviews.firstObject;
-    if (!button || restoreGlass.hidden || button.tag != 16 || tools[@16].hidden) return false;
+    if (!button || restoreGlass.hidden || button.tag != 16) return false;
     NSPoint center = [button convertPoint:NSMakePoint(NSMidX(button.bounds),NSMidY(button.bounds))
                                   toView:shell.superview];
     return [shell hitTest:center] == button && [button.accessibilityLabel isEqual:@"Unzoom Pane (floating control)"];
 }
 bool roam_check_hover(void) {
-    RoamToolButton *download = (RoamToolButton *)tools[@61];
-    if (!checkHover(download.hover))
+    RoamToolButton *newTab = (RoamToolButton *)tools[@33];
+    if (!checkHover(newTab.hover))
         return false;
     for (RoamTile *tile in canvas.subviews) {
         if (tile.header && !tile.concealed && tile.controls.count == 3) {

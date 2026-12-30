@@ -130,8 +130,8 @@ fn commands() -> Vec<Command> {
                 ("New Group", 34, "⇧⌘G"),
                 ("Rename Tab", 35, "⌥⌘L"),
                 ("Toggle Sidebar", 28, "⌘S"),
-                ("Next Tab", 27, "⌥⌘]"),
-                ("Previous Tab", 26, "⌥⌘["),
+                ("Next Tab", 27, "⇧⌘]"),
+                ("Previous Tab", 26, "⇧⌘["),
                 ("Close Tab", 29, "⇧⌘W"),
                 ("Find Tab", 37, ""),
                 ("Find Group", 38, ""),
@@ -235,6 +235,7 @@ pub struct Appearance {
     background: String,
     #[serde(alias = "mono", deserialize_with = "interface_font")]
     pub font: String,
+    pub start_page: String,
     pub size: u8,
     pub density: String,
     pub tint: u8,
@@ -252,7 +253,8 @@ impl Default for Appearance {
             topics: "Automatically Create Topics".into(),
             accent: "#0A84FF".into(),
             background: String::new(),
-            font: "Anthropic Sans".into(),
+            font: "System".into(),
+            start_page: "Plain".into(),
             size: 13,
             density: "Regular".into(),
             tint: 2,
@@ -306,6 +308,7 @@ impl Appearance {
                 self.font.as_str(),
                 "Anthropic Sans" | "System" | "Monospaced"
             )
+            || !matches!(self.start_page.as_str(), "Plain" | "Mountains")
             || !matches!(self.motion.as_str(), "Normal" | "Fast" | "Off")
             || !matches!(self.density.as_str(), "Compact" | "Regular" | "Relaxed")
             || rgb(&self.accent).is_none()
@@ -763,9 +766,22 @@ mod tests {
     }
 
     #[test]
+    fn start_page_defaults_to_plain_and_keeps_mountains_optional() {
+        let mut look = Appearance::default();
+        assert_eq!(look.start_page, "Plain");
+        look.start_page = "Mountains".into();
+        look.validate().unwrap();
+        let saved = toml::to_string(&look).unwrap();
+        assert_eq!(toml::from_str::<Appearance>(&saved).unwrap(), look);
+        look.start_page = "unknown".into();
+        assert!(look.validate().is_err());
+    }
+
+    #[test]
     fn interface_font_defaults_and_migration() {
         for (saved, expected) in [
-            ("", "Anthropic Sans"),
+            ("", "System"),
+            ("font = 'Anthropic Sans'", "Anthropic Sans"),
             ("mono = false", "Anthropic Sans"),
             ("mono = true", "Monospaced"),
             ("font = 'System'", "System"),

@@ -57,9 +57,6 @@ impl Workspace {
         let new = self.next;
         self.next += 1;
         tab.replace_focused(new);
-        if tab.dial_pane == Some(old) {
-            tab.dial_pane = Some(new);
-        }
         let pane = self.panes.remove(&old).unwrap();
         self.panes.insert(new, pane);
         if let Some(icon) = self.side.icons.remove(&old) {
