@@ -95,7 +95,7 @@ static void placeClose(NSView *parent, NSRect row, NSArray *tab, NSDictionary *u
 }
 
 // A mouse-down can precede the tracking area's enter notification. Reveal
-// the real control before AppKit dispatches the event and Rune selects a row.
+// the real control before AppKit dispatches the event and AppKit selects a row.
 static RoamTabClose *closeAtPoint(NSPoint windowPoint) {
     for (RoamTabClose *button in closers.allValues) {
         NSView *parent = button.superview;

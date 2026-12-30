@@ -1,4 +1,4 @@
-// Rune owns the event loop. AppKit owns native controls and CEF hosts.
+// Rust drives the AppKit event loop. AppKit owns native controls and CEF hosts.
 #import <AppKit/AppKit.h>
 #include "web_notifications.m"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -53,7 +53,7 @@ static BOOL pumping;
     emit((int)item.tag, 0, 0);
 }
 - (void)closeWorkspace:(id)sender {
-    // Defer teardown to Rune's poll, outside AppKit's button tracking loop.
+    // Defer teardown to the shell's poll, outside AppKit's button tracking loop.
     emit(30, 0, 0);
 }
 - (void)sendEvent:(NSEvent *)event {
@@ -72,7 +72,7 @@ bool roam_begin_pump(void) {
     if (pumping || [(RoamApplication *)NSApp isHandlingSendEvent] ||
         [NSRunLoop.currentRunLoop.currentMode isEqual:NSEventTrackingRunLoopMode])
         return false;
-    // Let AppKit dispatch pending input outside Rune's mutable poll. CEF's
+    // Let AppKit dispatch pending input outside the shell's mutable poll. CEF's
     // external pump otherwise takes native clicks before control tracking starts.
     NSEventMask input = NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp |
                         NSEventMaskRightMouseDown | NSEventMaskRightMouseUp | NSEventMaskKeyDown;
@@ -111,28 +111,11 @@ void roam_bootstrap(bool regular) {
         andEventID:kAEGetURL];
 }
 
-static NSView *root(void) {
-    for (NSWindow *window in NSApp.windows) {
-        if ([window.title isEqualToString:@"Roam"])
-            return window.contentView;
-    }
-    return nil;
-}
+static __weak NSView *workspaceRoot;
+void roam_set_root(NSView *view) { workspaceRoot = view; }
+static NSView *root(void) { return workspaceRoot; }
 
 void *roam_parent(void) { return (__bridge void *)root(); }
-double roam_scale(void) { return root().window.backingScaleFactor; }
-
-void roam_place(void *handle, int x, int y, int w, int h, bool hidden) {
-    NSView *view = (__bridge NSView *)handle;
-    NSView *parent = view.superview;
-    view.wantsLayer = YES;
-    view.layer.zPosition = 10;
-    CGFloat top = parent.isFlipped ? y : parent.bounds.size.height - y - h;
-    NSRect frame = NSMakeRect(x, top, w, h);
-    if (!NSEqualRects(frame, view.frame))
-        view.frame = frame;
-    view.hidden = hidden;
-}
 void roam_insert(const unsigned char *bytes, size_t length) {
     NSString *text = [[NSString alloc] initWithBytes:bytes
                                               length:length
@@ -148,7 +131,6 @@ void roam_detach(void *handle) {
     }
 }
 
-long roam_number(void) { return root().window.windowNumber; }
 // Chromium receives native scroll, trackpad, IME and accessibility events directly.
 // Intercept shell shortcuts only in our own window, including when a page has focus.
 typedef struct {
@@ -398,7 +380,7 @@ static NSImage *symbol(NSString *name) {
 @end
 @implementation RoamCanvas
 - (NSView *)hitTest:(NSPoint)point {
-    // Let Rune own start-page controls in the space without a native child.
+    // Let Rust own start-page controls in the space without a native child.
     NSView *hit = [super hitTest:point];
     return hit == self ? nil : hit;
 }
@@ -698,7 +680,7 @@ void roam_layout(void *handle, const float *r, int flags, int radius, int hint) 
         return;
     }
     if (flags & 1) {
-        // The start page is drawn by Rune. Keep its concealed Chromium view
+        // The start page is drawn by AppKit. Keep its concealed Chromium view
         // sized for navigation without resizing inactive tabs to zero.
         if ((flags & 4) && r[2] > 0 && r[3] > 0) {
             NSSize size = NSMakeSize(round(r[2]), round(r[3]));
@@ -1260,7 +1242,7 @@ void roam_menu(const uint8_t *bytes, size_t n) {
         item.state = checked ? NSControlStateValueOn : NSControlStateValueOff;
         item.tag = tag++;
     }
-    // Start tracking outside Rune's poll and the main dispatch queue.
+    // Start tracking outside the shell's poll and the main dispatch queue.
     [NSApp performSelector:@selector(showSidebarMenu:) withObject:menu afterDelay:0];
 }
 void roam_address_hide(void) {
@@ -1620,8 +1602,12 @@ void roam_monitor(bool persistent) {
               if (y < 52 && p.x < 80) return event;
               if (y < chromeHeight)
                   roam_focus_shell();
-              else
+              else {
                   emit(event.clickCount == 2 ? 82 : 81, p.x, y);
+                  // Rust owns rail clicks and drag tracking. Avoid starting
+                  // NSButton's mouse tracking for the same press.
+                  if (inRail) return nil;
+              }
           } else
               emit(event.type == NSEventTypeLeftMouseDragged ? 83 : 84, p.x, y);
           return event;

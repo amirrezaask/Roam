@@ -2,7 +2,7 @@
 
 [Product specification](browser-spec.md) · [Milestones](implementation-plan.md)
 
-Rust workspace for Apple Silicon on macOS 26+. Rune owns the shell. The browser-engine crate owns Chromium Embedded Framework integration. Keep direct objc2 use out of application code. Transitive dependencies may use it. The boundaries below are an implementation proposal. Create crates as their responsibilities become substantial.
+Rust workspace for Apple Silicon on macOS 26+. Rust owns the shell through AppKit. The browser-engine crate owns Chromium Embedded Framework integration. Keep objc2 UI objects on the main thread. See the [migration plan](appkit-migration.md). The boundaries below are an implementation proposal. Create crates as their responsibilities become substantial.
 
 See the [M0 rendering decision and evidence](m0.md).
 
@@ -11,7 +11,7 @@ See the [M0 rendering decision and evidence](m0.md).
 | Crate | Responsibility |
 | --- | --- |
 | app | Startup, windows, session lifetime, dispatch and coordinating services |
-| ui | Rune views, Rex-inspired styling, animations, settings window and accessibility |
+| ui | AppKit views, Rex-inspired styling, animations, settings window and accessibility |
 | browser-engine | CEF startup and shutdown, helper processes, browser instances, rendering bridge, navigation callbacks, request contexts, DevTools and downloads |
 | panes | Identifiers, lifecycle, input and rendering contracts for first-party pane types |
 | multiplexer | Columns, vertical stacks, focus, proportional sizing, zoom, overview and geometry |
@@ -49,14 +49,14 @@ A window contains tabs, optionally organized into groups. A tab owns an ordered 
 
 1. Map a keyboard, pointer, menu or palette event to a command with an explicit target. Resolve modal focus before browser accelerators. Forward unhandled input to the focused pane.
 2. Apply layout operations to the model. Remove empty columns and close a tab after its final pane closes. Do not select a new target solely because animation moved content under a stationary cursor.
-3. Compute rectangles and clipping independently of web content. Rune animates transitions. Send viewport size, scale and visibility changes through the pane interface.
+3. Compute rectangles and clipping independently of web content. AppKit animates transitions. Send viewport size, scale and visibility changes through the pane interface.
 4. Route browser events by pane ID. Ignore stale callbacks after closure. Keep CEF handles inside browser-engine and avoid blocking input on disk or Git operations.
 
 [M2 layout convention](m2.md) — left/right inserts a neighboring column and up/down splits the current stack. Closing the last item in a column removes the column. Remaining columns share the available width in proportion to their weights.
 
 ## Rendering decision for M0
 
-Compare embedding native CEF views with offscreen rendering into a composited Rune surface. Test both against the same scrolling, clipping, overlap and input cases. Record whether each path can keep a floating palette above web content and move multiple surfaces without visible tearing. Measure copies, latency, frame times and memory. Do not assume GPU sharing or native view hosting works until demonstrated.
+Host native CEF child views inside AppKit wrappers. Preserve clipping, focus and hit testing when moving panes. See [M1](m1.md) for the original comparison.
 
 A first-party pane needs lifecycle, focus, input, sizing, drawing or surface attachment, title and available actions. Verify the abstraction with a small GPU test surface. M2 supports browser panes and their attached DevTools inspectors. The shell selects toolbar actions by focused pane kind. Keep shared window and layout commands stable, and gate pane-specific shortcuts with the same focus rules. Avoid DOM assumptions in the multiplexer. Defer the third-party Wasm runtime and public interface.
 

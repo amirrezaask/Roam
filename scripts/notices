@@ -229,7 +229,6 @@ def collect(meta):
     if errors:
         raise ValueError("dependency license audit failed:\n  " + "\n  ".join(errors))
 
-    # Rune's accesskit/Chromium adaptations carry notices in its checkout.
     # Supply the corresponding standard license texts alongside those notices.
     for name in ("MIT-SPDX.txt", "flatbuffers-Apache-2.0.txt", "BSD-3-Clause-SPDX.txt"):
         reference(f"Standard license {name}", supplement(name))

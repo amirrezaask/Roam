@@ -1,4 +1,4 @@
-// The canvas owns the view. Only immutable event copies cross the Rune poll boundary.
+// The canvas owns the view. Only immutable event copies cross the AppKit poll boundary.
 #import <UserNotifications/UserNotifications.h>
 // Desktop thread defaults in logical points. Keep all pane surfaces on one grid.
 static const CGFloat roamChatWidth = 768;
@@ -550,7 +550,7 @@ static BOOL roamCheckComposerLayouts(NSDictionary *model) {
     return YES;
 }
 
-// Measure synchronous native work separately from Rune presentation.
+// Measure synchronous native work separately from AppKit presentation.
 static BOOL roamCheckRichUpdates(void) {
     RoamRichText *view = [RoamRichText new];
     NSString *body = @"**Example**\n```rust\nlet value = 42;\n```\n\n| Type | Meaning |\n| --- | --- |\n| i32 | Signed |\n";

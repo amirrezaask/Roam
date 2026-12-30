@@ -91,7 +91,7 @@ static void dispatchBrowserCommand(int code) {
 }
 - (void)install:(NSMenu *)bar edit:(NSMenuItem *)edit {
     self.items = [NSMutableArray array];
-    // Preserve Rune's text editing selectors and window management.
+    // Preserve AppKit’s text editing selectors and window management.
     for (NSString *name in @[@"File", @"View", @"History", @"Bookmarks", @"Extensions"]) {
         NSMenuItem *before = [name isEqual:@"File"] ? edit : [bar itemWithTitle:@"Window"];
         NSInteger index = before ? [bar indexOfItem:before] : bar.numberOfItems;

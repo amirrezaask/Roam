@@ -42,7 +42,7 @@ You'll need an Apple Silicon Mac running macOS 26 or later, Rust, Xcode Command 
 scripts/roam
 ```
 
-The first build fetches Rune, the Chromium Embedded Framework SDK and GhosttyKit. To open a specific page, run `scripts/roam https://rust-lang.org`.
+The first build fetches the Chromium Embedded Framework SDK and GhosttyKit. To open a specific page, run `scripts/roam https://rust-lang.org`.
 
 **Use test data only while Roam is in development.** Regular windows keep local history, bookmarks and download records. New profiles keep website logins and include [Bitwarden](docs/extensions.md). Sign in and unlock your vault to save passwords. Existing profiles keep their storage settings. Change website storage in **Settings → Startup** and restart Roam.
 

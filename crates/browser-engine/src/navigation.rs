@@ -440,7 +440,7 @@ wrap_context_menu_handler! {
             _params:Option<&mut ContextMenuParams>,command_id:i32,_flags:EventFlags)->i32 {
             for (code,_) in menu_actions(self.pane,self.web) {
                 if command_id==PANE_MENU_BASE+code {
-                    // SAFETY: Queue IDs only. Rune verifies membership before dispatch.
+                    // SAFETY: Queue IDs only. AppKit verifies membership before dispatch.
                     unsafe { roam_dispatch_pane(self.pane,code) }
                     return 1;
                 }
@@ -672,7 +672,7 @@ impl Engine {
             let dock = unsafe { roam_dock(host.window_handle(), id as i32, true) };
             (browser, Some(dock))
         } else {
-            // SAFETY: the live Rune root retains this new wrapper on the main thread.
+            // SAFETY: the live AppKit root retains this new wrapper on the main thread.
             let parent = unsafe { roam_tile(id as i32) };
             let info = tile_info(parent);
             let browser = browser_host_create_browser_sync(
@@ -695,7 +695,7 @@ impl Engine {
         if self.pages.len() > 1 {
             return;
         }
-        // SAFETY: install once on the main thread after the Rune window exists.
+        // SAFETY: install once on the main thread after the AppKit window exists.
         unsafe { roam_monitor(!self.runtime.profile.temporary()) };
     }
 
@@ -877,7 +877,7 @@ impl Engine {
         unsafe { roam_primary_button_down() }
     }
     pub fn reduce_motion(&self) -> bool {
-        // SAFETY: the Rune shell queries NSWorkspace on the main thread.
+        // SAFETY: the AppKit shell queries NSWorkspace on the main thread.
         unsafe { roam_reduce_motion() }
     }
     pub fn depart(&self, id: usize) {
@@ -887,11 +887,11 @@ impl Engine {
         }
     }
     pub fn canvas(&self, width: f32, top: f32, right: bool, hover: bool, duration: f32) {
-        // SAFETY: the Rune view calls this on the main thread.
+        // SAFETY: the AppKit view calls this on the main thread.
         unsafe { roam_canvas(width, top, right, hover, duration) }
     }
     pub fn landscape(&self, visible: bool, night: bool, moving: bool) {
-        // SAFETY: the Rune view calls this after laying out the canvas on the UI thread.
+        // SAFETY: the AppKit view calls this after laying out the canvas on the UI thread.
         unsafe { roam_landscape(visible, night, moving) }
     }
     pub fn arrange(&self, id: usize, t: &Tile) {
@@ -1090,7 +1090,7 @@ impl Engine {
         match action {
             Action::Address => {
                 host.set_focus(0);
-                // SAFETY: parent and native child live on the Rune main thread.
+                // SAFETY: parent and native child live on the AppKit main thread.
                 unsafe { roam_focus_shell() };
             }
             Action::Page => {
