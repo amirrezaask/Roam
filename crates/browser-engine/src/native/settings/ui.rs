@@ -32,11 +32,6 @@ macro_rules! message {
     }};
 }
 
-#[path = "layout.rs"]
-mod layout;
-#[path = "shortcuts.rs"]
-mod shortcuts;
-
 type Object = Retained<NSObject>;
 type Action = Rc<dyn Fn(&NSObject)>;
 
@@ -49,14 +44,11 @@ struct Settings {
     scroll: Option<Object>,
     status: Option<Object>,
     transfer: Vec<Object>,
-    reset: Option<Object>,
-    footer_line: Option<Object>,
     tab: usize,
     inspector: bool,
     query: String,
     recording: Option<(String, Option<String>)>,
     record_button: Option<Object>,
-    shortcut_controller: Option<Retained<shortcuts::Controller>>,
     scanning: bool,
     look: Value,
     profiles: Option<Vec<profiles::ChromeProfile>>,
@@ -74,11 +66,10 @@ thread_local! {
 }
 
 // Keep the existing section indices used by the preference store.
-const PANES: [(usize, &str, &str); 5] = [
+const PANES: [(usize, &str, &str); 4] = [
     (2, "General", "gearshape"),
     (0, "Appearance", "circle.lefthalf.filled"),
     (1, "Shortcuts", "keyboard"),
-    (4, "Privacy", "hand.raised"),
     (3, "Terminal", "terminal"),
 ];
 
@@ -129,15 +120,10 @@ define_class!(
             if let Some(action) = action { action(sender); }
         }
 
-        #[unsafe(method(performShortcut:))]
-        fn perform_shortcut(&self, sender: &NSObject) {
-            shortcuts::perform(sender);
-        }
-
         #[unsafe(method(selectSettingsTab:))]
         fn select_tab(&self, sender: &NSToolbarItem) {
             let index = sender.tag();
-            if !(0..5).contains(&index) { return; }
+            if !(0..4).contains(&index) { return; }
             STATE.with_borrow_mut(|s| s.tab = index as usize);
             reset_scroll();
             show_selection();
@@ -171,14 +157,6 @@ define_class!(
         #[unsafe(method(windowDidResignKey:))]
         fn resign_key(&self, _notification: &NSObject) {
             if is_recording() { render(); }
-        }
-
-        #[unsafe(method(windowDidResize:))]
-        fn resized(&self, _notification: &NSObject) {
-            if window().is_some() {
-                layout_window();
-                render();
-            }
         }
     }
 );
@@ -310,11 +288,10 @@ fn fixed_button(parent: &NSObject, r: NSRect, text: &str, id: isize) -> Object {
     add(parent, &b);
     b
 }
-fn separator(parent: &NSObject, y: f64) -> Object {
+fn separator(parent: &NSObject, y: f64) {
     let line = make(class!(NSBox), rect(28.0, y, 564.0, 1.0));
     let _: () = message![&*line, setBoxType: objc2_app_kit::NSBoxType::Separator];
     add(parent, &line);
-    line
 }
 
 fn label(parent: &NSObject, r: NSRect, text: &str, muted: bool) -> Object {
@@ -471,7 +448,6 @@ fn create_window() -> Retained<NSWindow> {
                 rect(0.0, 0.0, 620.0, 552.0),
                 NSWindowStyleMask::Titled
                     | NSWindowStyleMask::Closable
-                    | NSWindowStyleMask::Resizable
                     | NSWindowStyleMask::Miniaturizable,
                 NSBackingStoreType::Buffered,
                 false,
@@ -479,7 +455,6 @@ fn create_window() -> Retained<NSWindow> {
         }
     };
     window.setTitle(&ns("General"));
-    window.setContentMinSize(NSSize::new(560.0, 440.0));
     window.setToolbarStyle(NSWindowToolbarStyle::Preference);
     let toolbar = NSToolbar::initWithIdentifier(NSToolbar::alloc(mtm()), &ns("RoamSettings"));
     toolbar.setDisplayMode(NSToolbarDisplayMode::IconAndLabel);
@@ -512,9 +487,9 @@ fn create_window() -> Retained<NSWindow> {
     let _: () = message![&*scroll, setHasVerticalScroller: true];
     let _: () = message![&*scroll, setAutohidesScrollers: true];
     add(&view, &scroll);
-    let footer_line = separator(&view, 458.0);
+    separator(&view, 458.0);
     let status = label(&view, rect(28.0, 468.0, 563.0, 22.0), "", true);
-    let reset = fixed_button(
+    fixed_button(
         &view,
         rect(20.0, 502.0, 166.0, 32.0),
         "Restore Defaults…",
@@ -528,8 +503,6 @@ fn create_window() -> Retained<NSWindow> {
         s.search = Some(search);
         s.scroll = Some(scroll);
         s.status = Some(status);
-        s.reset = Some(reset);
-        s.footer_line = Some(footer_line);
         s.transfer = vec![import, export];
     });
     window.center();
@@ -544,58 +517,7 @@ fn set_appearance(window: &NSWindow) {
     }
 }
 
-fn layout_window() {
-    let state = STATE.with_borrow(Clone::clone);
-    let Some(content) = state
-        .window
-        .as_ref()
-        .and_then(|window| window.contentView())
-    else {
-        return;
-    };
-    let bounds = content.bounds();
-    let (width, height) = (bounds.size.width, bounds.size.height);
-    if width <= 0.0 || height <= 0.0 {
-        return;
-    }
-    if let Some(search) = state.search {
-        let search_width = (width - 264.0).min(300.0);
-        frame(
-            &search,
-            rect(width - search_width - 24.0, 14.0, search_width, 26.0),
-        );
-    }
-    if let Some(scroll) = state.scroll {
-        let top = if state.tab == 1 { 52.0 } else { 8.0 };
-        frame(
-            &scroll,
-            rect(0.0, top, width, (height - 96.0 - top).max(1.0)),
-        );
-    }
-    if let Some(line) = state.footer_line {
-        frame(&line, rect(28.0, height - 94.0, width - 56.0, 1.0));
-    }
-    if let Some(status) = state.status {
-        frame(&status, rect(28.0, height - 84.0, width - 56.0, 22.0));
-    }
-    if let Some(reset) = state.reset {
-        frame(&reset, rect(20.0, height - 50.0, 166.0, 32.0));
-    }
-    if let [import, export] = state.transfer.as_slice() {
-        frame(import, rect(width - 246.0, height - 50.0, 105.0, 32.0));
-        frame(export, rect(width - 131.0, height - 50.0, 110.0, 32.0));
-    }
-}
-
 pub(super) fn sync() {
-    fn active_color_well(view: &NSObject) -> bool {
-        let is_well: bool = message![view, isKindOfClass: class!(NSColorWell)];
-        if is_well {
-            return message![view, isActive];
-        }
-        let children: Retained<NSArray<NSView>> = message![view, subviews];
-        children.iter().any(|child| active_color_well(&child))
-    }
     let Some(window) = window() else { return };
     set_appearance(&window);
     if !window.isVisible() {
@@ -608,8 +530,18 @@ pub(super) fn sync() {
         && let Some(scroll) = state.scroll
     {
         let doc: Option<Object> = message![&*scroll, documentView];
-        if doc.is_some_and(|doc| active_color_well(&doc)) {
-            return;
+        if let Some(doc) = doc {
+            let children: Retained<objc2_foundation::NSArray<NSObject>> = message![&*doc, subviews];
+            for i in 0..children.count() {
+                let child = children.objectAtIndex(i);
+                let is_well: bool = message![&*child, isKindOfClass: class!(NSColorWell)];
+                if is_well {
+                    let active: bool = message![&*child, isActive];
+                    if active {
+                        return;
+                    }
+                }
+            }
         }
     }
     render();
@@ -657,7 +589,6 @@ fn render() {
     let Some(scroll) = state.scroll.clone() else {
         return;
     };
-    layout_window();
     let model = snapshot();
     STATE.with_borrow_mut(|s| s.look = model["look"].clone());
     ACTIONS.with_borrow_mut(Vec::clear);
@@ -680,40 +611,36 @@ fn render() {
     for button in &state.transfer {
         hidden(button, state.tab >= 2);
     }
-    if let Some(reset) = &state.reset {
-        hidden(reset, state.tab == 4);
-    }
+    frame(
+        &scroll,
+        if keyboard {
+            rect(0.0, 52.0, 620.0, 404.0)
+        } else {
+            rect(0.0, 8.0, 620.0, 448.0)
+        },
+    );
     let clip: Object = message![&*scroll, contentView];
     let bounds: NSRect = message![&*clip, bounds];
-    if keyboard {
-        let (table, controller) = shortcuts::table(&model, &state);
-        table.setFrame(rect(0.0, 0.0, bounds.size.width, bounds.size.height));
-        table.setAutoresizingMask(objc2_app_kit::NSAutoresizingMaskOptions::ViewWidthSizable);
-        let _: () = message![&*scroll, setDocumentView: &*table];
-        STATE.with_borrow_mut(|s| s.shortcut_controller = Some(controller));
-        update_status(&state, &model);
-        return;
-    }
-    STATE.with_borrow_mut(|s| s.shortcut_controller = None);
-    let doc = Sheet::new(rect(0.0, 0.0, bounds.size.width, 1.0));
+    let doc = Sheet::new(rect(0.0, 0.0, 600.0, 1.0));
     let height = match state.tab {
         0 => appearance(&doc, &model),
+        1 => bindings(&doc, &model, &state),
         2 => startup(&doc, &model, &state),
-        3 => terminal_controls(&doc),
-        _ => privacy_controls(&doc),
+        _ => terminal_controls(&doc),
     };
     frame(
         &doc,
-        rect(0.0, 0.0, bounds.size.width, height.max(bounds.size.height)),
+        rect(
+            0.0,
+            0.0,
+            600.0,
+            height.max(if keyboard { 410.0 } else { 446.0 }),
+        ),
     );
     let _: () = message![&*scroll, setDocumentView: &*doc];
     let clip: Object = message![&*scroll, contentView];
     let _: () = message![&*clip, scrollToPoint: bounds.origin];
     let _: () = message![&*scroll, reflectScrolledClipView: &*clip];
-    update_status(&state, &model);
-}
-
-fn update_status(state: &Settings, model: &Value) {
     if let Some(status) = &state.status {
         let error = model["error"].as_str().unwrap_or_default();
         let text = if !error.is_empty() {
@@ -723,7 +650,6 @@ fn update_status(state: &Settings, model: &Value) {
                 1 => "Click a shortcut to change it, or + to add another.",
                 2 => "These choices apply to normal windows only.",
                 3 => "Local to this Mac. Changes apply to new terminals.",
-                4 => "Website permissions and filter lists are stored locally.",
                 _ => "Changes apply immediately.",
             }
         };
@@ -819,121 +745,106 @@ enum LookRow {
 }
 fn appearance(doc: &NSObject, model: &Value) -> f64 {
     use LookRow::*;
-    let sections = [
-        (
-            "Panes and tabs",
-            vec![
-                Choice(
-                    "New split",
-                    "split",
-                    &["Browser", "Terminal", "Agent", "Same type"],
-                ),
-                Choice("Tab layout", "tabs", &["Vertical", "Horizontal"]),
-                Choice(
-                    "Organize tabs",
-                    "topics",
-                    &["Automatically Create Topics", "Show Related Tabs", "Never"],
-                ),
-            ],
+    let rows = [
+        Choice(
+            "New split",
+            "split",
+            &["Browser", "Terminal", "Agent", "Same type"],
         ),
-        (
-            "Appearance",
-            vec![
-                Choice("Mode", "mode", &["System", "Light", "Dark"]),
-                Color("Accent", "accent"),
-                Color("Background", "background"),
-                Choice(
-                    "Interface font",
-                    "font",
-                    &["Anthropic Sans", "System", "Monospaced"],
-                ),
-                Range("Text size", "size", 11, 17),
-            ],
+        Choice("Mode", "mode", &["System", "Light", "Dark"]),
+        Choice("Tab layout", "tabs", &["Vertical", "Horizontal"]),
+        Choice(
+            "Organize tabs",
+            "topics",
+            &["Automatically Create Topics", "Show Related Tabs", "Never"],
         ),
-        (
-            "Sidebar and panes",
-            vec![
-                Choice(
-                    "Sidebar density",
-                    "density",
-                    &["Compact", "Regular", "Relaxed"],
-                ),
-                Range("Sidebar tint (%)", "tint", 0, 20),
-                Range("Sidebar blur", "blur", 0, 32),
-                Range("Pane gap", "gap", 4, 24),
-                Range("Corner radius", "radius", 0, 24),
-                Choice("Motion", "motion", &["Normal", "Fast", "Off"]),
-            ],
+        Color("Accent", "accent"),
+        Color("Background", "background"),
+        Choice(
+            "Interface font",
+            "font",
+            &["Anthropic Sans", "System", "Monospaced"],
         ),
+        Range("Text size", "size", 11, 17),
+        Choice(
+            "Sidebar density",
+            "density",
+            &["Compact", "Regular", "Relaxed"],
+        ),
+        Range("Sidebar tint (%)", "tint", 0, 20),
+        Range("Sidebar blur", "blur", 0, 32),
+        Range("Pane gap", "gap", 4, 24),
+        Range("Corner radius", "radius", 0, 24),
+        Choice("Motion", "motion", &["Normal", "Fast", "Off"]),
     ];
-    let mut y = 12.0;
-    for (heading, fields) in sections {
-        let mut rows = Vec::new();
-        for row in fields {
-            let (name, key) = match &row {
-                Choice(name, key, _) | Range(name, key, _, _) | Color(name, key) => (*name, *key),
-            };
-            let caption = layout::caption(doc, name);
-            let control = match row {
-                Color(_, _) => {
-                    let value = model["look"][key]
-                        .as_str()
-                        .filter(|s| !s.is_empty())
-                        .unwrap_or_else(|| {
-                            if model["dark"].as_bool().unwrap_or(false) {
-                                "#000000"
-                            } else {
-                                "#FFFFFF"
-                            }
-                        });
-                    let well = color_well(doc, rect(0.0, 0.0, 53.0, 28.0), value, move |control| {
+    let mut y = 10.0;
+    for row in rows {
+        let (name, key) = match &row {
+            Choice(name, key, _) | Range(name, key, _, _) | Color(name, key) => (*name, *key),
+        };
+        if matches!(key, "accent" | "density" | "gap") {
+            separator(doc, y + 4.0);
+            y += 14.0;
+        }
+        let caption = label(
+            doc,
+            rect(36.0, y + 6.0, 196.0, 22.0),
+            &format!("{name}:"),
+            false,
+        );
+        let _: () = message![&*caption, setAlignment: objc2_app_kit::NSTextAlignment::Right];
+        match row {
+            Color(_, _) => {
+                let value = model["look"][key]
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| {
+                        if model["dark"].as_bool().unwrap_or(false) {
+                            "#000000"
+                        } else {
+                            "#FFFFFF"
+                        }
+                    });
+                color_well(
+                    doc,
+                    rect(247.0, y + 1.0, 53.0, 28.0),
+                    value,
+                    move |control| {
                         if let Some(value) = color_value(control) {
                             look_change(key, json!(value));
                         }
+                    },
+                );
+                if key == "background" {
+                    button(doc, rect(310.0, y, 122.0, 32.0), "Automatic", |_| {
+                        look_change("background", json!(""))
                     });
-                    if key == "background" {
-                        let automatic =
-                            button(doc, rect(0.0, 0.0, 110.0, 28.0), "Automatic", |_| {
-                                look_change("background", json!(""))
-                            });
-                        layout::stack(&[(well, 53.0, 28.0), (automatic, 110.0, 28.0)], false, 8.0)
-                    } else {
-                        well
+                }
+            }
+            Choice(_, _, choices) => {
+                let choices: Vec<String> = choices.iter().map(|s| (*s).to_owned()).collect();
+                let selected = display(&model["look"][key]);
+                let p = popup(doc, rect(244.0, y + 1.0, 270.0, 29.0), &choices, &selected);
+                bind(&p, move |control| {
+                    look_change(key, json!(popup_value(control)))
+                });
+            }
+            Range(_, _, low, high) => {
+                let choices: Vec<String> = (low..=high).map(|n| n.to_string()).collect();
+                let p = popup(
+                    doc,
+                    rect(244.0, y + 1.0, 270.0, 29.0),
+                    &choices,
+                    &display(&model["look"][key]),
+                );
+                bind(&p, move |control| {
+                    if let Ok(value) = popup_value(control).parse::<i64>() {
+                        look_change(key, json!(value));
                     }
-                }
-                Choice(_, _, choices) => {
-                    let choices: Vec<String> = choices.iter().map(|s| (*s).to_owned()).collect();
-                    let p = popup(
-                        doc,
-                        rect(0.0, 0.0, 270.0, 29.0),
-                        &choices,
-                        &display(&model["look"][key]),
-                    );
-                    bind(&p, move |control| {
-                        look_change(key, json!(popup_value(control)))
-                    });
-                    p
-                }
-                Range(_, _, low, high) => {
-                    let choices: Vec<String> = (low..=high).map(|n| n.to_string()).collect();
-                    let p = popup(
-                        doc,
-                        rect(0.0, 0.0, 270.0, 29.0),
-                        &choices,
-                        &display(&model["look"][key]),
-                    );
-                    bind(&p, move |control| {
-                        if let Ok(value) = popup_value(control).parse::<i64>() {
-                            look_change(key, json!(value));
-                        }
-                    });
-                    p
-                }
-            };
-            accessible(&control, name);
-            rows.push((caption, control));
+                });
+            }
         }
-        y += layout::section(doc, y, Some(heading), &rows) + 12.0;
+        y += 34.0;
     }
     y
 }
@@ -1061,6 +972,109 @@ fn start_recording(button: &NSObject, name: String, previous: Option<String>) {
     });
 }
 
+fn bindings(doc: &NSObject, model: &Value, state: &Settings) -> f64 {
+    let mut y = 0.0;
+    let map = &model["keys"][context(state.inspector)];
+    let commands = model["commands"]
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let query = state.query.to_lowercase();
+    for category in ["Library", "Tabs", "Navigation", "Panes", "Layout"] {
+        let mut defaults = serde_json::Map::new();
+        let mut matching = Vec::new();
+        for item in commands
+            .iter()
+            .filter(|item| item["category"].as_str() == Some(category))
+        {
+            let Some(name) = item["name"].as_str() else {
+                continue;
+            };
+            let default = item["default"].as_str().unwrap_or_default();
+            defaults.insert(
+                name.into(),
+                if default.is_empty() {
+                    json!([])
+                } else {
+                    json!([default])
+                },
+            );
+            let keys = map[name].as_array().cloned().unwrap_or_default();
+            if !query.is_empty()
+                && !name.to_lowercase().contains(&query)
+                && !keys
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .any(|s| s.to_lowercase().contains(&query))
+            {
+                continue;
+            }
+            matching.push((name.to_owned(), keys));
+        }
+        if matching.is_empty() {
+            continue;
+        }
+        label(doc, rect(28.0, y + 9.0, 240.0, 20.0), category, true);
+        let category_defaults = Value::Object(defaults.clone());
+        let reset = button(
+            doc,
+            rect(451.0, y, 145.0, 30.0),
+            "Reset Category…",
+            move |_| assign(category_defaults.clone(), true),
+        );
+        let _: () = message![&*reset, setBordered: false];
+        y += 35.0;
+        for (name, keys) in matching {
+            label(doc, rect(29.0, y + 7.0, 200.0, 22.0), &name, false);
+            let mut by = y;
+            for (i, binding) in keys.iter().chain(std::iter::once(&Value::Null)).enumerate() {
+                if i > 0 && i % 3 == 0 {
+                    by += 32.0;
+                }
+                let key = binding
+                    .as_str()
+                    .filter(|s| !s.is_empty())
+                    .map(str::to_owned);
+                let caption = key.as_deref().unwrap_or("+");
+                let n = name.clone();
+                let previous = key.clone();
+                let btn = button(
+                    doc,
+                    rect(221.0 + (i % 3) as f64 * 109.0, by, 102.0, 32.0),
+                    caption,
+                    move |b| start_recording(b, n.clone(), previous.clone()),
+                );
+                accessible(
+                    &btn,
+                    &format!("{} {}", name, key.as_deref().unwrap_or("Add shortcut")),
+                );
+            }
+            let default = Value::Object(serde_json::Map::from_iter(std::iter::once((
+                name.clone(),
+                defaults.get(&name).cloned().unwrap_or_else(|| json!([])),
+            ))));
+            let reset = button(doc, rect(552.0, by, 40.0, 32.0), "↺", move |_| {
+                assign(default.clone(), false)
+            });
+            let _: () = message![&*reset, setToolTip: &*ns(&format!("Reset {name}"))];
+            enabled(
+                &reset,
+                map[&name] != defaults.get(&name).cloned().unwrap_or(Value::Null),
+            );
+            y = by + 36.0;
+        }
+    }
+    if y == 0.0 {
+        label(
+            doc,
+            rect(28.0, 30.0, 500.0, 24.0),
+            "No matching commands",
+            true,
+        );
+    }
+    y + 16.0
+}
+
 fn start_scan() {
     let start = STATE.with_borrow_mut(|s| {
         if s.scanning {
@@ -1119,114 +1133,110 @@ fn import_chrome() {
 }
 
 fn chrome_controls(doc: &NSObject, y: f64, state: &Settings, model: &Value) -> f64 {
-    let mut rows = Vec::new();
+    let heading = label(doc, rect(30.0, y, 250.0, 22.0), "Import from Chrome", false);
+    font(&heading, 13.0, 0.3);
     if state.profiles.as_ref().is_none_or(Vec::is_empty) {
         let hint = if state.scanning {
             "Looking for Chrome profiles…"
         } else if state.profiles.is_none() {
-            "Find a profile to import bookmarks or history."
+            "Choose a profile to import bookmarks or history."
         } else {
             "No Chrome history or bookmarks found on this Mac."
         };
-        let detail = label(doc, rect(0.0, 0.0, 310.0, 22.0), hint, true);
-        rows.push((layout::caption(doc, "Profiles"), detail));
+        label(doc, rect(30.0, y + 24.0, 390.0, 22.0), hint, true);
         if !state.scanning {
-            let find = button(doc, rect(0.0, 0.0, 145.0, 28.0), "Find Profiles…", |_| {
+            let action = if state.profiles.is_none() {
+                "Choose Profile…"
+            } else {
+                "Try Again"
+            };
+            button(doc, rect(428.0, y + 6.0, 144.0, 30.0), action, |_| {
                 start_scan();
                 render();
             });
-            rows.push((layout::caption(doc, ""), find));
         }
-    } else if let Some(profile) = state
-        .profiles
-        .as_ref()
-        .and_then(|p| p.get(state.profile_index))
-    {
-        let profiles = state.profiles.as_ref().unwrap();
-        let picker = if profiles.len() > 1 {
-            let names: Vec<_> = profiles.iter().map(|p| p.name.clone()).collect();
-            let picker = popup(doc, rect(0.0, 0.0, 260.0, 28.0), &names, &profile.name);
-            accessible(&picker, "Chrome profile");
-            enabled(&picker, !model["importing"].as_bool().unwrap_or(false));
-            bind(&picker, |sender| {
-                let index: isize = message![sender, indexOfSelectedItem];
-                if index >= 0 {
-                    STATE.with_borrow_mut(|s| s.profile_index = index as usize);
-                    render();
-                }
-            });
-            picker
-        } else {
-            label(doc, rect(0.0, 0.0, 260.0, 22.0), &profile.name, true)
-        };
-        rows.push((layout::caption(doc, "Chrome profile"), picker));
-        if state.displayed_profile.as_ref() != Some(&profile.path) {
-            STATE.with_borrow_mut(|s| {
-                s.displayed_profile = Some(profile.path.clone());
-                s.import_history = profile.history;
-                s.import_marks = profile.bookmarks;
-            });
-        }
-        let (history, marks) = STATE.with_borrow(|s| (s.import_history, s.import_marks));
-        let idle = !model["importing"].as_bool().unwrap_or(false);
-        let history_control = checkbox(
+        return y + 65.0;
+    }
+    let profiles = state.profiles.as_ref().unwrap();
+    let Some(profile) = profiles.get(state.profile_index) else {
+        return y + 65.0;
+    };
+    if profiles.len() > 1 {
+        let names: Vec<_> = profiles.iter().map(|p| p.name.clone()).collect();
+        let picker = popup(
             doc,
-            rect(0.0, 0.0, 160.0, 24.0),
-            "Browsing history",
-            history,
-            |b| {
-                let history = checked(b);
-                STATE.with_borrow_mut(|s| s.import_history = history);
-                render();
-            },
+            rect(285.0, y - 4.0, 288.0, 30.0),
+            &names,
+            &profile.name,
         );
-        enabled(&history_control, idle && profile.history);
-        rows.push((layout::caption(doc, "History"), history_control));
-        let marks_control = checkbox(doc, rect(0.0, 0.0, 160.0, 24.0), "Bookmarks", marks, |b| {
+        accessible(&picker, "Chrome profile");
+        enabled(&picker, !model["importing"].as_bool().unwrap_or(false));
+        bind(&picker, |sender| {
+            let index: isize = message![sender, indexOfSelectedItem];
+            if index >= 0 {
+                STATE.with_borrow_mut(|s| s.profile_index = index as usize);
+                render();
+            }
+        });
+    } else {
+        label(doc, rect(289.0, y, 285.0, 22.0), &profile.name, true);
+    }
+    if state.displayed_profile.as_ref() != Some(&profile.path) {
+        STATE.with_borrow_mut(|s| {
+            s.displayed_profile = Some(profile.path.clone());
+            s.import_history = profile.history;
+            s.import_marks = profile.bookmarks;
+        });
+    }
+    let (history, marks) = STATE.with_borrow(|s| (s.import_history, s.import_marks));
+    let idle = !model["importing"].as_bool().unwrap_or(false);
+    let h = checkbox(
+        doc,
+        rect(28.0, y + 33.0, 155.0, 24.0),
+        "Browsing history",
+        history,
+        |b| {
+            let history = checked(b);
+            STATE.with_borrow_mut(|s| s.import_history = history);
+            render();
+        },
+    );
+    enabled(&h, idle && profile.history);
+    let m = checkbox(
+        doc,
+        rect(196.0, y + 33.0, 145.0, 24.0),
+        "Bookmarks",
+        marks,
+        |b| {
             let marks = checked(b);
             STATE.with_borrow_mut(|s| s.import_marks = marks);
             render();
-        });
-        enabled(&marks_control, idle && profile.bookmarks);
-        rows.push((layout::caption(doc, "Bookmarks"), marks_control));
-        let import = button(
-            doc,
-            rect(0.0, 0.0, 120.0, 28.0),
-            if idle { "Import" } else { "Importing…" },
-            |_| import_chrome(),
-        );
-        enabled(&import, idle && (history || marks));
-        rows.push((layout::caption(doc, ""), import));
-    }
-    let height = layout::section(doc, y, Some("Import from Chrome"), &rows);
+        },
+    );
+    enabled(&m, idle && profile.bookmarks);
+    let import = button(
+        doc,
+        rect(460.0, y + 29.0, 114.0, 32.0),
+        if idle { "Import" } else { "Importing…" },
+        |_| import_chrome(),
+    );
+    enabled(&import, idle && (history || marks));
     label(
         doc,
-        rect(28.0, y + height + 5.0, 550.0, 22.0),
+        rect(30.0, y + 63.0, 555.0, 22.0),
         "History stays local. Eligible bookmarks may sync through Git Sync.",
         true,
     );
-    let status = if state.imported_profile == state.displayed_profile {
-        model["chromeStatus"].as_str().filter(|s| !s.is_empty())
-    } else {
-        None
-    };
-    if let Some(status) = status {
-        label(
-            doc,
-            rect(28.0, y + height + 28.0, 550.0, 22.0),
-            status,
-            true,
-        );
-        y + height + 52.0
-    } else {
-        y + height + 29.0
+    if state.imported_profile == state.displayed_profile
+        && let Some(status) = model["chromeStatus"].as_str().filter(|s| !s.is_empty())
+    {
+        label(doc, rect(30.0, y + 86.0, 555.0, 22.0), status, true);
     }
+    y + 118.0
 }
 
 fn startup(doc: &NSObject, model: &Value, state: &Settings) -> f64 {
-    let width: NSRect = message![doc, bounds];
-    let width = (width.size.width - 56.0).max(480.0);
-    let mut items = Vec::new();
+    let mut y = 12.0;
     for (key, name, description) in [
         (
             "restore",
@@ -1249,9 +1259,13 @@ fn startup(doc: &NSObject, model: &Value, state: &Settings) -> f64 {
             "Older idle pages may reload after a minute. Unsaved changes can be lost.",
         ),
     ] {
-        let control = checkbox(
+        if key == "suspend" {
+            separator(doc, y + 2.0);
+            y += 14.0;
+        }
+        checkbox(
             doc,
-            rect(0.0, 0.0, width, 24.0),
+            rect(28.0, y, 550.0, 24.0),
             name,
             model["startup"][key].as_bool().unwrap_or(false),
             move |b| {
@@ -1262,58 +1276,21 @@ fn startup(doc: &NSObject, model: &Value, state: &Settings) -> f64 {
                 send("edit", "startup", values, None);
             },
         );
-        let detail = label(doc, rect(0.0, 0.0, width, 22.0), description, true);
-        let row = layout::stack(&[(control, width, 24.0), (detail, width, 22.0)], true, 0.0);
-        items.push((row, width, 46.0));
+        label(doc, rect(49.0, y + 23.0, 540.0, 24.0), description, true);
+        y += 61.0;
     }
-    let startup = layout::stack(&items, true, 13.0);
-    let height = 4.0 * 46.0 + 3.0 * 13.0;
-    frame(&startup, rect(28.0, 12.0, width, height));
-    add(doc, &startup);
-    let y = height + 26.0;
-    separator(doc, y);
+    separator(doc, y + 2.0);
     label(
         doc,
-        rect(30.0, y + 12.0, width, 23.0),
+        rect(30.0, y + 14.0, 555.0, 23.0),
         "Private windows always start fresh and discard their website data on quit.",
         true,
     );
     if model["private"].as_bool().unwrap_or(false) {
-        y + 42.0
+        y + 50.0
     } else {
-        chrome_controls(doc, y + 43.0, state, model)
+        chrome_controls(doc, y + 49.0, state, model)
     }
-}
-
-fn privacy_controls(doc: &NSObject) -> f64 {
-    let filter = button(
-        doc,
-        rect(0.0, 0.0, 160.0, 28.0),
-        "Edit Filter Lists…",
-        |_| {
-            send("filters", "privacy", Value::Null, None);
-        },
-    );
-    let websites = button(
-        doc,
-        rect(0.0, 0.0, 190.0, 28.0),
-        "Website Permissions…",
-        |_| {
-            send("websites", "privacy", Value::Null, None);
-        },
-    );
-    let rows = [
-        (layout::caption(doc, "Content blocking"), filter),
-        (layout::caption(doc, "Site permissions"), websites),
-    ];
-    let height = layout::section(doc, 12.0, Some("Website privacy"), &rows);
-    label(
-        doc,
-        rect(28.0, height + 23.0, 550.0, 24.0),
-        "Manage global filter lists and permissions saved for individual websites.",
-        true,
-    );
-    height + 52.0
 }
 
 enum TerminalRow {
@@ -1380,16 +1357,12 @@ fn terminal_controls(doc: &NSObject) -> f64 {
         Toggle("Notify after long commands", "notify"),
         Editor,
     ];
-    let mut y = 12.0;
-    let mut heading = None;
-    let mut fields = Vec::new();
+    let mut y = 8.0;
     for row in rows {
         if let Heading(name) = row {
-            if let Some(previous) = heading {
-                y += layout::section(doc, y, Some(previous), &fields) + 12.0;
-                fields.clear();
-            }
-            heading = Some(name);
+            let heading = label(doc, rect(29.0, y + 5.0, 550.0, 23.0), name, true);
+            font(&heading, 13.0, 0.3);
+            y += 34.0;
             continue;
         }
         let (name, key) = match &row {
@@ -1403,27 +1376,27 @@ fn terminal_controls(doc: &NSObject) -> f64 {
             Heading(_) => unreachable!(),
         };
         let value = terminal::value(key);
-        let caption = layout::caption(doc, name);
+        label(doc, rect(30.0, y + 5.0, 290.0, 22.0), name, false);
         let control = match row {
-            Toggle(_, _) => checkbox(
+            Toggle(_, _) => Some(checkbox(
                 doc,
-                rect(0.0, 0.0, 120.0, 24.0),
-                "Enabled",
+                rect(341.0, y, 247.0, 28.0),
+                "",
                 value.as_bool().unwrap_or(false),
                 move |b| terminal_change(key, json!(checked(b))),
-            ),
-            Color(_, _) => color_well(
+            )),
+            Color(_, _) => Some(color_well(
                 doc,
-                rect(0.0, 0.0, 53.0, 28.0),
+                rect(535.0, y, 53.0, 28.0),
                 value.as_str().unwrap_or("#000000"),
                 move |b| {
                     if let Some(color) = color_value(b) {
                         terminal_change(key, json!(color));
                     }
                 },
-            ),
+            )),
             Text(_, _) => {
-                let field = make(class!(NSTextField), rect(0.0, 0.0, 247.0, 28.0));
+                let field = make(class!(NSTextField), rect(341.0, y, 247.0, 28.0));
                 set_string(&field, value.as_str().unwrap_or_default());
                 let placeholder = if key == "startup" {
                     "Optional shell command"
@@ -1440,13 +1413,15 @@ fn terminal_controls(doc: &NSObject) -> f64 {
                     } {
                         terminal_change(key, json!(text));
                     } else {
+                        // SAFETY: NSBeep is an AppKit function exposed by its class-independent selector.
+                        let _: () = message![class!(NSApplication), sharedApplication];
                         set_string(b, &display(&terminal::value(key)));
                     }
                 });
-                field
+                Some(field)
             }
             Choice(_, _, choices) => {
-                let p = popup(doc, rect(0.0, 0.0, 247.0, 28.0), &choices, &display(&value));
+                let p = popup(doc, rect(341.0, y, 247.0, 28.0), &choices, &display(&value));
                 bind(&p, move |b| {
                     let text = popup_value(b);
                     let value = if terminal::defaults(key).is_some_and(|v| v.is_number()) {
@@ -1458,45 +1433,58 @@ fn terminal_controls(doc: &NSObject) -> f64 {
                         terminal_change(key, value);
                     }
                 });
-                p
+                None
             }
             Range(_, _, low, high) => {
                 let choices: Vec<_> = (low..=high).map(|v| v.to_string()).collect();
-                let p = popup(doc, rect(0.0, 0.0, 247.0, 28.0), &choices, &display(&value));
+                let p = popup(doc, rect(341.0, y, 247.0, 28.0), &choices, &display(&value));
                 bind(&p, move |b| {
                     if let Ok(n) = popup_value(b).parse::<i64>() {
                         terminal_change(key, json!(n));
                     }
                 });
-                p
+                Some(p)
             }
-            Environment => button(
-                doc,
-                rect(0.0, 0.0, 160.0, 28.0),
-                "Edit Environment…",
-                |_| edit_environment(),
-            ),
+            Environment => {
+                button(
+                    doc,
+                    rect(341.0, y, 247.0, 28.0),
+                    "Edit Environment…",
+                    |_| edit_environment(),
+                );
+                None
+            }
             Editor => {
-                let choose = button(doc, rect(0.0, 0.0, 145.0, 28.0), "Choose App…", |_| {
+                button(doc, rect(341.0, y, 160.0, 28.0), "Choose App…", |_| {
                     choose_editor()
                 });
-                let clear = button(doc, rect(0.0, 0.0, 80.0, 28.0), "Default", |_| {
+                let clear = button(doc, rect(505.0, y, 80.0, 28.0), "Default", |_| {
                     terminal::set("editor", None);
                     render();
                 });
                 enabled(&clear, !display(&value).is_empty());
-                let _: () = message![&*choose, setToolTip: &*ns(if display(&value).is_empty() { "Reveal in Finder" } else { value.as_str().unwrap_or_default() })];
-                layout::stack(&[(choose, 145.0, 28.0), (clear, 80.0, 28.0)], false, 8.0)
+                let path = display(&value);
+                label(
+                    doc,
+                    rect(30.0, y + 29.0, 550.0, 20.0),
+                    if path.is_empty() {
+                        "Reveal in Finder"
+                    } else {
+                        &path
+                    },
+                    true,
+                );
+                y += 20.0;
+                None
             }
             Heading(_) => unreachable!(),
         };
-        accessible(&control, name);
-        fields.push((caption, control));
+        if let Some(control) = control {
+            accessible(&control, name);
+        }
+        y += 36.0;
     }
-    if let Some(heading) = heading {
-        y += layout::section(doc, y, Some(heading), &fields) + 12.0;
-    }
-    y
+    y + 12.0
 }
 
 fn edit_environment() {
@@ -1568,19 +1556,11 @@ fn choose_editor() {
 pub(in crate::native) fn check_controls(path: &std::path::Path) -> bool {
     use objc2_app_kit::{NSButton, NSPopUpButton};
     fn controls() -> Vec<Retained<NSView>> {
-        fn descendants(view: &NSView, found: &mut Vec<Retained<NSView>>) {
-            for child in view.subviews().iter() {
-                descendants(&child, found);
-                found.push(child);
-            }
-        }
         let scroll = STATE
             .with_borrow(|s| s.scroll.clone())
             .expect("open settings");
         let doc: Retained<NSView> = message![&*scroll, documentView];
-        let mut found = Vec::new();
-        descendants(&doc, &mut found);
-        found
+        doc.subviews().to_vec()
     }
     fn button(title: &str) -> Retained<NSButton> {
         controls()

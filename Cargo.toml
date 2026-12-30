@@ -27,11 +27,6 @@ objc2-core-graphics = "0.3.2"
 objc2-quartz-core = "0.3.2"
 objc2-metal = "0.3.2"
 objc2-app-kit = { version = "0.3.2", default-features = false, features = [
-    "NSCollectionViewCompositionalLayout", "NSCollectionViewFlowLayout", "NSCollectionViewLayout", "NSDraggingSession",
-    "NSGridView", "NSMenuToolbarItem", "NSPathCell", "NSPrintInfo",
-    "NSPrintOperation", "NSPrintPanel", "NSSearchToolbarItem", "NSSplitViewController",
-    "NSSplitViewItem", "NSSwitch", "NSTableHeaderView", "NSTableRowView",
-    "NSTokenField", "NSTokenFieldCell", "NSToolbarItemGroup", "NSUserInterfaceItemSearching",
     "NSAccessibility", "NSAccessibilityProtocols", "NSAlert", "NSAnimation", "NSAnimationContext",
     "NSAppearance", "NSApplication", "NSAttributedString", "NSBezierPath", "NSBitmapImageRep",
     "NSBox", "NSButton", "NSButtonCell", "NSCell", "NSClickGestureRecognizer",
@@ -42,7 +37,7 @@ objc2-app-kit = { version = "0.3.2", default-features = false, features = [
     "NSGraphicsContext", "NSImage", "NSImageRep", "NSImageView", "NSLayoutAnchor",
     "NSLayoutConstraint", "NSLayoutManager", "NSMenu", "NSMenuItem", "NSOpenPanel",
     "NSOutlineView", "NSPanel", "NSParagraphStyle", "NSPasteboard", "NSPasteboardItem",
-    "NSPathControl", "NSPathControlItem", "NSPopUpButton", "NSPopover", "NSProgressIndicator", "NSResponder",
+    "NSPathControl", "NSPopUpButton", "NSPopover", "NSProgressIndicator", "NSResponder",
     "NSRunningApplication", "NSSavePanel", "NSScreen", "NSScrollView", "NSScroller",
     "NSSecureTextField", "NSSearchField", "NSSearchFieldCell", "NSSegmentedCell", "NSSegmentedControl", "NSShadow",
     "NSSharingService", "NSSlider", "NSSound", "NSSplitView", "NSStackView",

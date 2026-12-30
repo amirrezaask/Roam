@@ -12,7 +12,7 @@ use objc2_app_kit::{NSButton, NSColor, NSEvent, NSFont, NSImage, NSTextField, NS
 use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
 use serde_json::Value;
 
-use super::{dark_ui, duration, emit, mtm, overview, root};
+use super::{dark_ui, duration, emit, mtm, root};
 
 fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
     NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
@@ -59,7 +59,7 @@ define_class!(
         #[unsafe(method(widgetActivate:))]
         fn activate(&self, _sender: &NSObject) {
             match self.ivars().kind {
-                Kind::Close => { hide_usage(); emit(98, self.tag() as f32, 0.0) },
+                Kind::Close => emit(98, self.tag() as f32, 0.0),
                 Kind::Extension => activate_extension((self.tag() - EXTENSION_BASE) as usize, self),
             }
         }
@@ -71,7 +71,7 @@ define_class!(
             STATE.with_borrow_mut(|s| {
                 s.pending = value.and_then(|v| CString::new(v.to_string()).ok());
                 // SAFETY: The live receiver is retained for the popover anchor.
-                s.anchor = unsafe { Retained::retain(self as *const _ as *mut NSView) };
+                s.anchor = unsafe { Retained::retain(self as *const _ as *mut _) };
             });
         }
 
@@ -182,8 +182,9 @@ struct Widgets {
     terminal_samples: BTreeMap<i64, (i32, f64, f64)>,
     actions: Vec<Value>,
     icons: Vec<Retained<NSImage>>,
-    extension_buttons: BTreeMap<String, Retained<WidgetButton>>,
-    anchor: Option<Retained<NSView>>,
+    extension_buttons: BTreeMap<usize, Retained<WidgetButton>>,
+    visible: usize,
+    anchor: Option<Retained<WidgetButton>>,
     pending: Option<CString>,
     selected: Option<CString>,
     popover: Option<Retained<NSObject>>,
@@ -337,16 +338,7 @@ fn set_row_hover(id: i64, inside: bool) {
     if inside {
         start_usage(id);
     } else if STATE.with_borrow(|s| s.owner == Some(id)) {
-        // Allow the pointer to cross the gap between the row and its preview.
-        let timer = STATE.with_borrow(|s| s.timer.clone());
-        if let Some(timer) = timer {
-            // SAFETY: The timer belongs to the main run loop.
-            unsafe {
-                let date: Retained<NSObject> =
-                    msg_send![class!(NSDate), dateWithTimeIntervalSinceNow: 0.18_f64];
-                let _: () = msg_send![&*timer, setFireDate: &*date];
-            }
-        }
+        hide_usage();
     }
     let info = STATE.with_borrow(|s| {
         s.closes
@@ -449,122 +441,113 @@ pub(super) fn retain_closes(ids: &BTreeSet<i64>) {
     }
 }
 
-// A recycled collection item must release the old row's tracking area before
-// its view is reused for another tab.
-pub(super) fn detach_close(id: i64, view: &NSView) {
-    let owned = STATE.with_borrow(|s| {
-        s.closes.get(&id).is_some_and(|c| {
-            // SAFETY: AppKit accesses the button's parent on the main thread.
-            unsafe { c.button.superview() }
-                .as_deref()
-                .is_some_and(|parent| std::ptr::eq(parent, view))
-        })
-    });
-    if !owned {
-        return;
-    }
-    let close = STATE.with_borrow_mut(|s| s.closes.remove(&id));
-    if let Some(close) = close {
-        if STATE.with_borrow(|s| s.owner == Some(id)) {
-            hide_usage();
-        }
-        if let Some(area) = close.area {
-            // SAFETY: This tracking area belongs to the supplied view.
-            unsafe {
-                let _: () = msg_send![view, removeTrackingArea: &*area];
+pub(super) fn extension_count() -> usize {
+    STATE.with_borrow(|s| s.actions.len())
+}
+
+fn extension_menu(button: &WidgetButton) {
+    let (actions, icons, visible) =
+        STATE.with_borrow(|s| (s.actions.clone(), s.icons.clone(), s.visible));
+    // SAFETY: NSMenu and NSMenuItem use standard AppKit initializers.
+    unsafe {
+        let menu: Retained<NSObject> = msg_send![class!(NSMenu), new];
+        for (i, action) in actions.iter().enumerate().skip(visible) {
+            let name = NSString::from_str(action["name"].as_str().unwrap_or_default());
+            let item: Retained<NSObject> = msg_send![&*menu,
+                addItemWithTitle: &*name, action: sel!(selectExtension:), keyEquivalent: &*NSString::from_str("")];
+            let _: () = msg_send![&*item, setTarget: button];
+            if let Some(id) = action["id"].as_str() {
+                let id = NSString::from_str(id);
+                let _: () = msg_send![&*item, setRepresentedObject: &*id];
+            }
+            if let Some(icon) = icons.get(i) {
+                let _: () = msg_send![&*item, setImage: &**icon];
             }
         }
-        close.button.removeFromSuperview();
-    }
-}
-
-/// Stable identifiers for the individual toolbar items.
-pub(super) fn extension_ids() -> Vec<String> {
-    STATE.with_borrow(|s| {
-        s.actions
-            .iter()
-            .filter_map(|a| a["id"].as_str().map(str::to_owned))
-            .collect()
-    })
-}
-
-pub(super) fn extension_button(id: &str) -> Option<Retained<NSButton>> {
-    let (index, name, icon) = STATE.with_borrow(|s| {
-        let index = s
-            .actions
-            .iter()
-            .position(|a| a["id"].as_str() == Some(id))?;
-        Some((
-            index,
-            s.actions[index]["name"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned(),
-            s.icons.get(index).cloned(),
-        ))
-    })?;
-    let button = STATE
-        .with_borrow(|s| s.extension_buttons.get(id).cloned())
-        .unwrap_or_else(|| {
-            let b = WidgetButton::new(Kind::Extension, rect(0.0, 0.0, 32.0, 32.0));
-            configure_button(&b, sel!(widgetActivate:));
-            let _area = tracking(&b, b.bounds(), &b);
-            STATE.with_borrow_mut(|s| {
-                s.extension_buttons.insert(id.to_owned(), b.clone());
-            });
-            b
-        });
-    button.setTag(EXTENSION_BASE + index as isize);
-    button.setImage(icon.as_deref());
-    // SAFETY: These are standard NSView accessibility and tooltip setters.
-    unsafe {
-        let name = NSString::from_str(&name);
-        let _: () = msg_send![&*button, setAccessibilityLabel: &*name];
-        let _: () = msg_send![&*button, setToolTip: &*name];
-    }
-    Some(button.into_super())
-}
-
-pub(super) fn extension_menu_item(id: &str) -> Option<Retained<objc2_app_kit::NSMenuItem>> {
-    let button = extension_button(id)?;
-    let (name, icon) = STATE.with_borrow(|s| {
-        let index = s
-            .actions
-            .iter()
-            .position(|a| a["id"].as_str() == Some(id))?;
-        Some((
-            s.actions[index]["name"]
-                .as_str()
-                .unwrap_or_default()
-                .to_owned(),
-            s.icons.get(index).cloned(),
-        ))
-    })?;
-    // SAFETY: The retained widget implements selectExtension: and remains in STATE.
-    unsafe {
-        let item = objc2_app_kit::NSMenuItem::initWithTitle_action_keyEquivalent(
-            objc2_app_kit::NSMenuItem::alloc(mtm()),
-            &NSString::from_str(&name),
-            Some(sel!(selectExtension:)),
-            &NSString::from_str(""),
-        );
-        item.setTarget(Some(&button));
-        item.setRepresentedObject(Some(&NSString::from_str(id)));
-        item.setImage(icon.as_deref());
-        Some(item)
+        let _: bool = msg_send![&*menu, popUpMenuPositioningItem: std::ptr::null::<NSObject>(),
+            atLocation: NSPoint::new(0.0, -4.0), inView: button];
     }
 }
 
 fn activate_extension(index: usize, button: &WidgetButton) {
-    STATE.with_borrow_mut(|s| {
-        s.pending = s
-            .actions
-            .get(index)
-            .and_then(|a| a["id"].as_str())
-            .and_then(|id| CString::new(id).ok());
-        // SAFETY: The button is retained in STATE and is an NSView.
-        s.anchor = unsafe { Retained::retain(button as *const _ as *mut NSView) };
+    let id = STATE.with_borrow(|s| {
+        if index < s.visible {
+            s.actions.get(index)?.get("id")?.as_str().map(str::to_owned)
+        } else {
+            None
+        }
     });
+    if let Some(id) = id {
+        STATE.with_borrow_mut(|s| {
+            s.pending = CString::new(id).ok();
+            // SAFETY: The live receiver is retained for the popover anchor.
+            s.anchor = unsafe { Retained::retain(button as *const _ as *mut _) };
+        });
+    } else {
+        extension_menu(button);
+    }
+}
+
+pub(super) fn extension_buttons(group: &NSView, slots: usize) {
+    let count = extension_count();
+    let visible = if slots > 0 && slots < count {
+        slots - 1
+    } else {
+        slots.min(count)
+    };
+    STATE.with_borrow_mut(|s| s.visible = visible);
+    for i in 0..slots.min(count) {
+        let button = STATE
+            .with_borrow(|s| s.extension_buttons.get(&i).cloned())
+            .unwrap_or_else(|| {
+                let b = WidgetButton::new(Kind::Extension, rect(0.0, 0.0, 32.0, 32.0));
+                configure_button(&b, sel!(widgetActivate:));
+                b.setTag(EXTENSION_BASE + i as isize);
+                // SAFETY: Tracking is attached to the button and owned by AppKit.
+                let _area = tracking(&b, b.bounds(), &b);
+                STATE.with_borrow_mut(|s| {
+                    s.extension_buttons.insert(i, b.clone());
+                });
+                b
+            });
+        // SAFETY: The button's superview is read on the AppKit thread.
+        let parent = unsafe { button.superview() };
+        if parent.as_ref().is_none_or(|v| !std::ptr::eq(&**v, group)) {
+            group.addSubview(&button);
+        }
+        let (image, name) = STATE.with_borrow(|s| {
+            if i == visible {
+                (
+                    image_symbol("puzzlepiece.extension"),
+                    "More Extensions".to_owned(),
+                )
+            } else {
+                (
+                    s.icons.get(i).cloned(),
+                    s.actions[i]["name"].as_str().unwrap_or_default().to_owned(),
+                )
+            }
+        });
+        button.setImage(image.as_deref());
+        // SAFETY: These are standard NSView accessibility and tooltip setters.
+        unsafe {
+            let name = NSString::from_str(&name);
+            let _: () = msg_send![&*button, setAccessibilityLabel: &*name];
+            let _: () = msg_send![&*button, setToolTip: &*name];
+        }
+        button.setFrameOrigin(NSPoint::new(2.0 + i as f64 * 36.0, 2.0));
+        button.setHidden(false);
+    }
+    let old = STATE.with_borrow(|s| {
+        s.extension_buttons
+            .iter()
+            .filter(|(i, _)| **i >= slots.min(count))
+            .map(|(_, b)| b.clone())
+            .collect::<Vec<_>>()
+    });
+    for b in old {
+        b.setHidden(true);
+    }
 }
 
 /// Receives the Chromium extension action list on the AppKit thread.
@@ -644,24 +627,12 @@ pub extern "C" fn roam_extension_close() {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn roam_extension_show(width: i32, height: i32) -> *mut c_void {
-    let Some(button) = STATE.with_borrow(|s| s.anchor.clone()) else {
+    let Some(anchor) = STATE.with_borrow(|s| s.anchor.clone()) else {
         return std::ptr::null_mut();
     };
-    // A clipped toolbar item can be invoked from its native overflow menu.
-    let visible = button.visibleRect().size;
-    let anchor = if button.window().is_some()
-        && !button.isHiddenOrHasHiddenAncestor()
-        && visible.width > 0.0
-        && visible.height > 0.0
-    {
-        button
-    } else {
-        root()
-    };
-    if anchor.window().is_none() {
+    if anchor.window().is_none() || anchor.isHiddenOrHasHiddenAncestor() {
         return std::ptr::null_mut();
     }
-    STATE.with_borrow_mut(|s| s.anchor = Some(anchor.clone()));
     close_extension();
     let this = ExtensionHost::alloc(mtm()).set_ivars(());
     // SAFETY: NSView's initializer initializes the host subclass.
@@ -682,22 +653,7 @@ pub extern "C" fn roam_extension_show(width: i32, height: i32) -> *mut c_void {
         let reduced: bool = msg_send![&*workspace, accessibilityDisplayShouldReduceMotion];
         let _: () = msg_send![&*popover, setAnimates: !reduced];
         let _: () = msg_send![&*popover, setContentViewController: &*controller];
-        let bounds = anchor.bounds();
-        let anchor_rect = if std::ptr::eq(&*anchor, &*root()) {
-            rect(
-                bounds.size.width / 2.0,
-                if anchor.isFlipped() {
-                    0.0
-                } else {
-                    bounds.size.height - 1.0
-                },
-                1.0,
-                1.0,
-            )
-        } else {
-            bounds
-        };
-        let _: () = msg_send![&*popover, showRelativeToRect: anchor_rect, ofView: &*anchor, preferredEdge: 1_usize];
+        let _: () = msg_send![&*popover, showRelativeToRect: anchor.bounds(), ofView: &*anchor, preferredEdge: 1_usize];
         STATE.with_borrow_mut(|s| s.popover = Some(popover));
     }
     Retained::as_ptr(&host).cast_mut().cast()
@@ -740,7 +696,7 @@ pub extern "C" fn roam_extension_probe_host() -> bool {
 
 #[unsafe(no_mangle)]
 pub extern "C" fn roam_extension_probe() -> bool {
-    let button = extension_ids().first().and_then(|id| extension_button(id));
+    let button = STATE.with_borrow(|s| s.extension_buttons.get(&0).cloned());
     let Some(button) = button else { return false };
     if button.window().is_none() || button.isHiddenOrHasHiddenAncestor() {
         return false;
@@ -844,16 +800,6 @@ fn start_usage(id: i64) {
     if !should || pressed != 0 {
         return;
     }
-    let browser = STATE.with_borrow(|s| {
-        s.closes
-            .get(&id)
-            .filter(|c| c.selected)
-            .and_then(|c| c.panes.as_array())
-            .and_then(|p| p.iter().find_map(|pane| pane[2].as_i64()))
-    });
-    if let Some(browser) = browser.and_then(|id| i32::try_from(id).ok()) {
-        overview::capture(browser, crate::private_window());
-    }
     hide_usage();
     // SAFETY: The observer and timer live on the AppKit main run loop.
     unsafe {
@@ -906,17 +852,9 @@ fn usage_tick() {
             msg_send![&*window, mouseLocationOutsideOfEventStream],
         )
     };
-    // SAFETY: NSEvent supplies screen coordinates for pointer travel into the child panel.
-    let over_panel = STATE
-        .with_borrow(|s| s.panel.clone())
-        .is_some_and(|panel| unsafe {
-            let mouse: NSPoint = msg_send![class!(NSEvent), mouseLocation];
-            let visible: bool = msg_send![&*panel, isVisible];
-            visible && contains(panel.frame(), mouse)
-        });
     if !key
         || parent.isHiddenOrHasHiddenAncestor()
-        || (!contains(row, parent.convertPoint_fromView(point, None)) && !over_panel)
+        || !contains(row, parent.convertPoint_fromView(point, None))
     {
         hide_usage();
     } else {
@@ -987,12 +925,6 @@ fn show_usage() {
     let Some(panes) = panes.as_array() else {
         return;
     };
-    let preview = panes.iter().find_map(|pane| {
-        pane[2]
-            .as_i64()
-            .and_then(|id| i32::try_from(id).ok())
-            .and_then(|id| overview::image(id, crate::private_window()))
-    });
     // SAFETY: The window and screen methods use AppKit's coordinate conventions.
     unsafe {
         let local: NSRect =
@@ -1005,25 +937,21 @@ fn show_usage() {
         let sy = visible.origin.y + 6.0;
         let sw = visible.size.width - 12.0;
         let sh = visible.size.height - 12.0;
-        let preview_height = if preview.is_some() { 125.0 } else { 0.0 };
-        let count = panes
-            .len()
-            .min((((sh - 128.0 - preview_height) / 24.0) as usize).max(1));
+        let count = panes.len().min((((sh - 128.0) / 24.0) as usize).max(1));
         let height = 120.0 + 24.0 * count as f64;
-        let full_height = height + preview_height;
-        let (mut x, mut y) = (anchor.origin.x, anchor.origin.y - full_height - 6.0);
+        let (mut x, mut y) = (anchor.origin.x, anchor.origin.y - height - 6.0);
         if !horizontal {
             x = anchor.origin.x + anchor.size.width + 8.0;
             if x + 360.0 > sx + sw {
                 x = anchor.origin.x - 368.0;
             }
-            y = anchor.origin.y + anchor.size.height - full_height;
+            y = anchor.origin.y + anchor.size.height - height;
         }
         let frame = rect(
             x.max(sx).min(sx + sw - 360.0),
-            y.max(sy).min(sy + sh - full_height),
+            y.max(sy).min(sy + sh - height),
             360.0,
-            full_height,
+            height,
         );
         let old_panel = STATE.with_borrow(|s| s.panel.clone());
         let was_visible: bool = old_panel
@@ -1038,25 +966,17 @@ fn show_usage() {
             let _: () = msg_send![&*panel, setBackgroundColor: &*clear];
             let _: () = msg_send![&*panel, setHasShadow: true];
             let _: () = msg_send![&*panel, setIgnoresMouseEvents: true];
-            let _: () = msg_send![&*panel, setBecomesKeyOnlyIfNeeded: true];
             let _: () = msg_send![&*window, addChildWindow: &*panel, ordered: 1_isize];
             panel
         });
         let alloc: Allocated<NSView> = msg_send![class!(NSVisualEffectView), alloc];
-        let card: Retained<NSView> =
-            msg_send![alloc, initWithFrame: rect(0.0, 0.0, 360.0, full_height)];
+        let card: Retained<NSView> = msg_send![alloc, initWithFrame: rect(0.0, 0.0, 360.0, height)];
         let _: () = msg_send![&*card, setMaterial: 6_isize];
         let _: () = msg_send![&*card, setWantsLayer: true];
         let layer: Option<Retained<NSObject>> = msg_send![&*card, layer];
         if let Some(layer) = layer {
             let _: () = msg_send![&*layer, setCornerRadius: 13.0_f64];
             let _: () = msg_send![&*layer, setMasksToBounds: true];
-        }
-        if let Some(preview) = preview.as_deref() {
-            card.addSubview(&overview::preview_view(
-                preview,
-                rect(14.0, height + 5.0, 332.0, 112.0),
-            ));
         }
         usage_text(&card, &title, 14.0, height - 30.0, 332.0, true, false);
         usage_text(&card, "Pane", 14.0, height - 56.0, 163.0, false, false);

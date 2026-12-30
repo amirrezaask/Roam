@@ -26,7 +26,4 @@ def launch(exe, root, url, *args, marker="Roam local fixture"):
         log.seek(0)
         data = log.read()
         if proc.returncode or marker not in data or "CEF shutdown complete" not in data:
-            # Keep repeated Chromium network warnings from burying AppKit failures.
-            lines = [line for line in data.splitlines() if "ssl_client_socket_impl.cc" not in line]
-            detail = "\n".join(lines) or data
-            raise RuntimeError(f"Roam exited with {proc.returncode}\n{detail[:4000]}")
+            raise RuntimeError(data[:2500])

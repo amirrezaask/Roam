@@ -4,8 +4,8 @@ use std::time::Duration;
 use url::Url;
 use workspace::Workspace;
 
-// Manual groups take precedence over automatic topics.
-const TAB_GROUPS: bool = true;
+// Legacy manual groups remain dormant. Automatic topics have independent membership.
+const TAB_GROUPS: bool = false;
 const BAR: f32 = 52.;
 const HOME: &str = "about:blank";
 
@@ -159,9 +159,6 @@ fn poll_delay(interactive: bool) -> Duration {
 fn poll(s: &mut Window, tx: &mut Tx) -> bool {
     let mut dirty = s.preferences(tx);
     dirty |= s.update_pages(tx);
-    dirty |= s.poll_history(tx);
-    dirty |= s.poll_reading_list(tx);
-    dirty |= s.poll_bookmark_actions(tx);
     if s.initial.is_none()
         && let Some(url) = s.next_link()
     {

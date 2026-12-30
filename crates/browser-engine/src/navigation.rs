@@ -30,7 +30,7 @@ impl Shared {
         nav.error = Some("Page crashed. Reload to try again.".into());
     }
 
-    pub(super) fn begin_navigation(&self) {
+    fn begin_navigation(&self) {
         // Only a user-initiated navigation clears the crash latch. CEF may
         // deliver trailing load callbacks after the renderer has terminated.
         let _nav = self.navigation.lock().unwrap();
@@ -141,7 +141,6 @@ unsafe extern "C" {
     fn roam_canvas(width: f32, top: f32, right: bool, hover: bool, duration: f32);
     fn roam_suggestions(bytes: *const u8, n: usize);
     fn roam_results(bytes: *const u8, n: usize);
-    fn roam_library_status(bytes: *const u8, n: usize);
     fn roam_prompt(bytes: *const u8, n: usize);
     fn roam_toolbar_current() -> bool;
     fn roam_toolbar(bytes: *const u8, n: usize);
@@ -193,7 +192,6 @@ wrap_display_handler! {
             if frame.is_some_and(|f| f.is_main() != 0)
                 && let Some(url) = url
             {
-                self.shared.navigation_epoch.fetch_add(1, Ordering::AcqRel);
                 let mut nav = self.shared.edit_navigation();
                 nav.url = url.to_string();
                 nav.icon = Arc::default();nav.favicon=None;nav.title.clear();
@@ -641,7 +639,6 @@ impl Engine {
             id,
             browser,
             shared,
-            history: Default::default(),
         });
         true
     }
@@ -694,7 +691,6 @@ impl Engine {
             id,
             browser,
             shared,
-            history: Default::default(),
         });
         if self.pages.len() > 1 {
             return;
@@ -995,11 +991,6 @@ impl Engine {
         // SAFETY: AppKit copies the borrowed text on the main thread.
         unsafe { roam_results(rows.as_ptr(), rows.len()) }
     }
-    pub fn library_status(&self, status: &str) {
-        // SAFETY: AppKit copies the borrowed text on the main thread.
-        unsafe { roam_library_status(status.as_ptr(), status.len()) }
-    }
-
     pub fn prompt(&self, label: &str) {
         // SAFETY: the main thread copies the string before returning.
         unsafe { roam_prompt(label.as_ptr(), label.len()) }

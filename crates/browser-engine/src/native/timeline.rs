@@ -11,9 +11,9 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject};
 use objc2::{ClassType, DefinedClass, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAlert, NSBezelStyle, NSBezierPath, NSButton, NSButtonType, NSCellImagePosition, NSColor,
-    NSImage, NSImageView, NSMenu, NSMenuItem, NSProgressIndicator, NSScrollView, NSTextField,
-    NSTextView, NSTrackingArea, NSTrackingAreaOptions, NSView,
+    NSAlert, NSBezierPath, NSButton, NSCellImagePosition, NSColor, NSImage, NSImageView, NSMenu,
+    NSMenuItem, NSProgressIndicator, NSScrollView, NSTextField, NSTextView, NSTrackingArea,
+    NSTrackingAreaOptions, NSView,
 };
 use objc2_foundation::{
     NSDate, NSDateFormatter, NSNotification, NSNotificationCenter, NSObject, NSPoint, NSRect,
@@ -267,7 +267,6 @@ struct Row {
     content: Content,
     media: Option<MediaView>,
     header: Option<Retained<NSButton>>,
-    disclosure: Option<Retained<NSButton>>,
     icon: Option<Retained<NSImageView>>,
     spinner: Option<Retained<NSProgressIndicator>>,
     heading: Option<Retained<NSTextField>>,
@@ -413,7 +412,6 @@ impl Row {
             content: Content::Empty,
             media: None,
             header: None,
-            disclosure: None,
             icon: None,
             spinner: None,
             heading: None,
@@ -471,29 +469,24 @@ impl Row {
         } else {
             let title = string(&descriptor["title"]);
             let open = descriptor["expanded"].as_bool().unwrap_or_default();
-            let can_disclose =
-                kind != "pending" && !descriptor["leaf"].as_bool().unwrap_or_default();
-            // The title remains clickable, while AppKit draws and manages the
-            // disclosure triangle and exposes its expanded state to accessibility.
-            let header = button(title, None, 13.0 * scale, &owner.root);
-            if can_disclose {
-                row.bind(state, &header, Action::Toggle(key.clone()));
-                let disclosure = button("", None, 13.0 * scale, &owner.root);
-                disclosure.setButtonType(NSButtonType::OnOff);
-                disclosure.setBezelStyle(NSBezelStyle::Disclosure);
-                disclosure.setBordered(true);
-                disclosure.setState(if open { 1 } else { 0 });
-                row.bind(state, &disclosure, Action::Toggle(key));
-                row.view.addSubview(&disclosure);
-                row.disclosure = Some(disclosure);
+            let symbol = if kind == "pending" || descriptor["leaf"].as_bool().unwrap_or_default() {
+                None
+            } else {
+                Some(if open {
+                    "chevron.down"
+                } else {
+                    "chevron.right"
+                })
+            };
+            let header = button(title, symbol, 13.0 * scale, &owner.root);
+            if symbol.is_some() {
+                header.setImagePosition(NSCellImagePosition::ImageRight);
+                row.bind(state, &header, Action::Toggle(key));
                 header.setToolTip(Some(&ns(if open {
                     "Collapse details"
                 } else {
                     "Expand details"
                 })));
-                // The disclosure is the accessible control for this row.
-                let _: () = send![&*header, setAccessibilityElement: false];
-                let _: () = send![&*header, setRefusesFirstResponder: true];
             } else {
                 // SAFETY: Remove the action from a static status or leaf label.
                 unsafe {
@@ -508,15 +501,6 @@ impl Row {
             } else if kind == "pending" {
                 let _: () =
                     send![&*header, setAccessibilityLabel: &*ns(&format!("Agent status, {title}"))];
-            }
-            if let Some(disclosure) = &row.disclosure {
-                let accessible_title = if full.is_empty() { title } else { full };
-                let _: () = send![&**disclosure, setAccessibilityLabel: &*ns(accessible_title)];
-                disclosure.setToolTip(Some(&ns(if open {
-                    "Collapse details"
-                } else {
-                    "Expand details"
-                })));
             }
             row.view.addSubview(&header);
             row.header = Some(header);
@@ -661,105 +645,6 @@ impl Row {
         }
     }
 
-    /// Update a keyed activity row without discarding its controls or an
-    /// unchanged selectable text view. Structural changes still rebuild it.
-    fn update_activity(&mut self, descriptor: Value) -> bool {
-        if self.header.is_none() || string(&descriptor["kind"]) == "pending" {
-            return false;
-        }
-        let mutable = ["title", "body", "expanded", "fullTitle", "detailHeading"];
-        let same_structure = |a: &Value, b: &Value| {
-            a.as_object().is_some_and(|object| {
-                object.iter().all(|(key, value)| {
-                    mutable.contains(&key.as_str()) || b.get(key) == Some(value)
-                })
-            })
-        };
-        if !same_structure(&self.descriptor, &descriptor)
-            || !same_structure(&descriptor, &self.descriptor)
-        {
-            return false;
-        }
-        let scale = descriptor["scale"].as_f64().unwrap_or(1.0);
-        let kind = string(&descriptor["kind"]);
-        let title = string(&descriptor["title"]);
-        let full = string(&descriptor["fullTitle"]);
-        let open = descriptor["expanded"].as_bool().unwrap_or_default();
-        if let Some(header) = &self.header {
-            header.setTitle(&ns(title));
-            let tooltip = if !full.is_empty() {
-                Some(ns(full))
-            } else if self.disclosure.is_some() {
-                Some(ns(if open {
-                    "Collapse details"
-                } else {
-                    "Expand details"
-                }))
-            } else {
-                None
-            };
-            header.setToolTip(tooltip.as_deref());
-            if !full.is_empty() {
-                let _: () = send![&**header, setAccessibilityLabel: &*ns(full)];
-            }
-        }
-        if let Some(disclosure) = &self.disclosure {
-            disclosure.setState(if open { 1 } else { 0 });
-            disclosure.setToolTip(Some(&ns(if open {
-                "Collapse details"
-            } else {
-                "Expand details"
-            })));
-            let _: () = send![&**disclosure, setAccessibilityLabel: &*ns(if full.is_empty() { title } else { full })];
-        }
-        if self.descriptor["body"] != descriptor["body"] {
-            let body = string(&descriptor["body"]);
-            if body.is_empty() {
-                if let Content::Text(text) = &self.content {
-                    text.removeFromSuperview();
-                }
-                self.content = Content::Empty;
-            } else {
-                let replacement = text_view(
-                    body,
-                    scale,
-                    kind,
-                    descriptor["prose"].as_bool().unwrap_or_default(),
-                );
-                if let Content::Text(text) = &self.content {
-                    // SAFETY: Both text views own their initialized text storage.
-                    let (old, new) = unsafe { (text.textStorage(), replacement.textStorage()) };
-                    if let (Some(old), Some(new)) = (old, new) {
-                        super::rich::replace_preserving_selection(text, &old, &new);
-                    } else {
-                        text.removeFromSuperview();
-                        self.view.addSubview(&replacement);
-                        self.content = Content::Text(replacement);
-                    }
-                } else {
-                    self.view.addSubview(&replacement);
-                    self.content = Content::Text(replacement);
-                }
-            }
-        }
-        let heading = string(&descriptor["detailHeading"]);
-        match (&self.heading, heading.is_empty()) {
-            (Some(old), true) => {
-                old.removeFromSuperview();
-                self.heading = None;
-            }
-            (Some(old), false) => old.setStringValue(&ns(heading)),
-            (None, false) => {
-                let heading = label(heading, 13.0 * scale, false);
-                self.view.addSubview(&heading);
-                self.heading = Some(heading);
-            }
-            (None, true) => {}
-        }
-        self.descriptor = descriptor;
-        true
-    }
-
     fn update_message(&mut self, owner: &Rc<Inner>, state: &mut State, descriptor: Value) -> bool {
         if string(&self.descriptor["kind"]) != "message" || string(&descriptor["kind"]) != "message"
         {
@@ -856,11 +741,6 @@ impl Row {
                     icon.setFrame(rect(indent, 8.0 * scale, 16.0 * scale, 16.0 * scale));
                     indent += 24.0 * scale;
                 }
-            }
-            if let Some(disclosure) = &self.disclosure {
-                let side = (16.0 * scale).clamp(14.0, 24.0);
-                disclosure.setFrame(rect(indent, (height - side) / 2.0, side, side));
-                indent += side + 4.0 * scale;
             }
             let fitting: NSSize = send![&**header, fittingSize];
             header.setFrame(rect(
@@ -1196,55 +1076,7 @@ impl Timeline {
         !state.following && !state.rows.contains_key("sending") && timeline.inner.top() == 0.0
     }
 
-    fn exercise_activity_reuse() -> bool {
-        let timeline = Self::new(|_| {});
-        let mut state = timeline.inner.state.borrow_mut();
-        let mut descriptor = json!({
-            "id": "activity", "kind": "action", "title": "Run",
-            "body": "Selected text", "expanded": true, "scale": 1.0, "prose": true
-        });
-        let mut row = Row::build(&timeline.inner, &mut state, descriptor.clone());
-        let Some(disclosure) = row.disclosure.as_ref() else {
-            return false;
-        };
-        if disclosure.bezelStyle() != NSBezelStyle::Disclosure {
-            return false;
-        }
-        let disclosure = disclosure.clone();
-        let Content::Text(text) = &row.content else {
-            return false;
-        };
-        let text = text.clone();
-        text.setSelectedRange(objc2_foundation::NSRange::new(0, 8));
-        descriptor["body"] = json!("Selected text continued");
-        descriptor["title"] = json!("Running");
-        if !row.update_activity(descriptor.clone()) {
-            return false;
-        }
-        let Content::Text(updated) = &row.content else {
-            return false;
-        };
-        let selected: objc2_foundation::NSRange = send![&**updated, selectedRange];
-        if !std::ptr::eq(&**updated, &*text)
-            || selected != objc2_foundation::NSRange::new(0, 8)
-            || !row
-                .disclosure
-                .as_ref()
-                .is_some_and(|d| std::ptr::eq(&**d, &*disclosure))
-        {
-            return false;
-        }
-        descriptor["body"] = json!("");
-        descriptor["expanded"] = json!(false);
-        row.update_activity(descriptor)
-            && matches!(row.content, Content::Empty)
-            && disclosure.state() == 0
-    }
-
     pub(super) fn exercise_history() -> bool {
-        if !Self::exercise_activity_reuse() {
-            return false;
-        }
         let mut table = RichView::new(|_| {}, || {});
         table.update_text(
             "| **Type | Meaning** |\n| --- | --- |\n| Rust | Slice |",
@@ -1415,7 +1247,6 @@ impl Inner {
             let row = if let Some(mut row) = old.remove(&key) {
                 if row.descriptor == descriptor
                     || row.update_message(self, state, descriptor.clone())
-                    || row.update_activity(descriptor.clone())
                 {
                     row
                 } else {

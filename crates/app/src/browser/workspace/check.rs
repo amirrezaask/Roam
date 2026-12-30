@@ -27,8 +27,7 @@ impl Check {
             .ok()?;
         let enabled = std::env::var("ROAM_CHECK_M2").as_deref() == Ok("1")
             || cfg!(debug_assertions)
-                && (browser_engine::library_fixture()
-                    || std::env::var("ROAM_CHECK_NATIVE_SMOKE").as_deref() == Ok("1")
+                && (std::env::var("ROAM_CHECK_NATIVE_SMOKE").as_deref() == Ok("1")
                     || std::env::var("ROAM_CHECK_EXTENSIONS").as_deref() == Ok("1"));
         (enabled && url.starts_with("http://127.0.0.1:")).then(|| Self {
             url,
@@ -322,9 +321,6 @@ impl Check {
         }
         #[cfg(debug_assertions)]
         {
-            if browser_engine::library_fixture() {
-                return self.check_library_windows(s, tx);
-            }
             if std::env::var("ROAM_CHECK_EXTENSIONS").as_deref() == Ok("1") {
                 return self.check_extensions(s, tx);
             }
@@ -635,7 +631,8 @@ impl Check {
                     assert!(s.nav.url.is_empty() || s.nav.url == HOME);
                     s.finish_editor(&self.url, false, 0, tx);
                     assert_eq!(s.ws.tabs.len(), 2);
-                    s.check_group_create(tx);
+                    s.command(34, tx);
+                    assert!(!s.editing);
                     s.command(35, tx);
                     s.finish_editor("Atlas", false, 0, tx);
                     s.command(26, tx);
@@ -645,9 +642,6 @@ impl Check {
                     s.finish_editor("@atlas", false, 0, tx);
                     assert_eq!(s.ws.active, 1);
                     s.command(38, tx);
-                    assert!(s.editing);
-                    s.results("#Research");
-                    s.finish_editor("#Research", false, 0, tx);
                     assert!(!s.editing);
                     s.command(33, tx);
                     s.perform(Action::Address, tx);

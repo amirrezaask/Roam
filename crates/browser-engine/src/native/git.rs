@@ -3,14 +3,13 @@ use std::ffi::{CString, c_char};
 
 use block2::RcBlock;
 use objc2::rc::Retained;
-use objc2::{MainThreadOnly, define_class, msg_send, sel};
+use objc2::{ClassType, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
     NSAlert, NSAlertSecondButtonReturn, NSAppearanceCustomization, NSBackingStoreType,
-    NSBezelStyle, NSButton, NSButtonType, NSColor, NSGridCellPlacement, NSGridView,
-    NSLineBreakMode, NSPopUpButton, NSProgressIndicator, NSProgressIndicatorStyle, NSStackView,
-    NSTextField, NSTextFieldBezelStyle, NSView, NSWindow, NSWindowStyleMask,
+    NSBezelStyle, NSButton, NSButtonType, NSColor, NSLineBreakMode, NSPopUpButton, NSTextField,
+    NSTextFieldBezelStyle, NSView, NSWindow, NSWindowStyleMask,
 };
-use objc2_foundation::{NSArray, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
+use objc2_foundation::{NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
 use serde_json::Value;
 
 use super::{font, mtm, root};
@@ -24,6 +23,17 @@ const KEEP: isize = 6;
 const REMOTE: isize = 7;
 const DISCONNECT: isize = 8;
 const DONE: isize = 9;
+
+define_class!(
+    #[unsafe(super = NSView)]
+    #[thread_kind = MainThreadOnly]
+    struct GitBody;
+    unsafe impl NSObjectProtocol for GitBody {}
+    impl GitBody {
+        #[unsafe(method(isFlipped))]
+        fn is_flipped(&self) -> bool { true }
+    }
+);
 
 define_class!(
     #[unsafe(super = NSObject)]
@@ -45,10 +55,8 @@ define_class!(
                 TOGGLE => send("toggle"),
                 PULL => send("pull"),
                 PUSH => send("push"),
-                KEEP => confirm("keep".into(), "Keep local settings?",
-                    "This resolves the conflict in favor of your local settings. Automatic pushing may publish this choice.", "Keep Local"),
-                DISCONNECT => confirm("disconnect".into(), "Disconnect Git Sync?",
-                    "Automatic syncing stops. Local Git history remains available.", "Disconnect"),
+                KEEP => send("keep"),
+                DISCONNECT => send("disconnect"),
                 RESTORE => {
                     let hash = UI.with(|ui| {
                         let ui = ui.borrow();
@@ -57,12 +65,10 @@ define_class!(
                         Some(entry.split(' ').next()?.to_owned())
                     });
                     if let Some(hash) = hash {
-                        confirm(format!("restore {hash}"), "Restore this version?",
-                            "This replaces portable settings, bookmarks, saved groups and filter presets. The previous version stays in Git.", "Restore");
+                        confirm(format!("restore {hash}"), "Restore this version?");
                     }
                 }
-                REMOTE => confirm("remote".into(), "Use remote settings?",
-                    "This replaces the local portable settings, bookmarks, saved groups and filter presets. The previous version stays in Git.", "Use Remote"),
+                REMOTE => confirm("remote".to_owned(), "Use remote settings?"),
                 DONE => {
                     let sheet = UI.with(|ui| ui.borrow().sheet.clone());
                     if let Some(sheet) = sheet
@@ -110,18 +116,29 @@ fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
     NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
 }
 
-fn label(title: &str, muted: bool) -> Retained<NSTextField> {
+fn label(body: &NSView, frame: NSRect, title: &str, muted: bool) -> Retained<NSTextField> {
     let label = NSTextField::labelWithString(&string(title), mtm());
-    label.setFont(Some(&font(if muted { 12.0 } else { 13.0 }, 0.0)));
+    label.setFrame(frame);
+    label.setFont(Some(&font(
+        if muted { 12.0 } else { 13.0 },
+        if muted { 0.23 } else { 0.0 },
+    )));
     label.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
     if muted {
         label.setTextColor(Some(&NSColor::secondaryLabelColor()));
     }
+    body.addSubview(&label);
     label
 }
 
-fn button(target: &GitTarget, title: &str, tag: isize) -> Retained<NSButton> {
-    let b = NSButton::initWithFrame(NSButton::alloc(mtm()), NSRect::ZERO);
+fn button(
+    body: &NSView,
+    target: &GitTarget,
+    frame: NSRect,
+    title: &str,
+    tag: isize,
+) -> Retained<NSButton> {
+    let b = NSButton::initWithFrame(NSButton::alloc(mtm()), frame);
     b.setTitle(&string(title));
     b.setBezelStyle(NSBezelStyle::Push);
     b.setTag(tag);
@@ -130,71 +147,24 @@ fn button(target: &GitTarget, title: &str, tag: isize) -> Retained<NSButton> {
         b.setTarget(Some(target));
         b.setAction(Some(sel!(gitAction:)));
     }
+    body.addSubview(&b);
     b
 }
 
-fn confirm(action: String, title: &str, message: &str, button_title: &str) {
+fn confirm(action: String, title: &str) {
     let sheet = UI.with(|ui| ui.borrow().sheet.clone());
     let Some(sheet) = sheet else { return };
     let alert = NSAlert::new(mtm());
     alert.setMessageText(&string(title));
-    alert.setInformativeText(&string(message));
+    alert.setInformativeText(&string("This replaces the portable settings, bookmarks, saved groups and filter presets. The previous version stays in Git."));
     alert.addButtonWithTitle(&string("Cancel"));
-    alert.addButtonWithTitle(&string(button_title));
+    alert.addButtonWithTitle(&string("Replace"));
     let handler = RcBlock::new(move |response| {
         if response == NSAlertSecondButtonReturn {
             send(action.clone());
         }
     });
     alert.beginSheetModalForWindow_completionHandler(&sheet, Some(&handler));
-}
-
-// AppKit creates these constraints for the actual view dimensions, including
-// the intrinsic sizes of the native controls inside each stack and grid.
-fn size(view: &NSView, width: f64, height: f64) {
-    // SAFETY: NSView exposes layout anchors, and the returned objects implement
-    // NSLayoutDimension and NSLayoutConstraint respectively.
-    unsafe {
-        let _: () = msg_send![view, setTranslatesAutoresizingMaskIntoConstraints: false];
-        for (selector, value) in [(sel!(widthAnchor), width), (sel!(heightAnchor), height)] {
-            let anchor: Retained<NSObject> = msg_send![view, performSelector: selector];
-            let constraint: Retained<NSObject> =
-                msg_send![&*anchor, constraintEqualToConstant: value];
-            let _: () = msg_send![&*constraint, setActive: true];
-        }
-    }
-}
-
-fn stack(vertical: bool, spacing: f64) -> Retained<NSStackView> {
-    let stack = NSStackView::new(mtm());
-    // SAFETY: these are NSUserInterfaceLayoutOrientation and NSLayoutAttribute values.
-    unsafe {
-        let _: () = msg_send![&*stack, setOrientation: if vertical { 1_isize } else { 0_isize }];
-        let _: () = msg_send![&*stack, setAlignment: if vertical { 5_isize } else { 16_isize }];
-    }
-    stack.setSpacing(spacing);
-    stack
-}
-
-fn append(stack: &NSStackView, view: &NSView, width: f64, height: f64) {
-    size(view, width, height);
-    stack.addArrangedSubview(view);
-}
-
-fn grid(caption: &NSTextField, control: &NSView) -> Retained<NSGridView> {
-    let row = NSArray::<NSView>::from_slice(&[caption, control]);
-    let rows = NSArray::from_slice(&[&*row]);
-    let grid = NSGridView::gridViewWithViews(&rows, mtm());
-    grid.setColumnSpacing(12.0);
-    grid.setYPlacement(NSGridCellPlacement::Center);
-    grid.setXPlacement(NSGridCellPlacement::Fill);
-    grid.columnAtIndex(0).setWidth(88.0);
-    grid.columnAtIndex(1).setWidth(338.0);
-    grid
-}
-
-fn actions() -> Retained<NSStackView> {
-    stack(false, 8.0)
 }
 
 #[unsafe(no_mangle)]
@@ -204,7 +174,7 @@ pub extern "C" fn roam_git_request() -> *const c_char {
         let Some(pending) = ui.pending.take() else {
             return std::ptr::null();
         };
-        // Pasted text may contain a NUL.
+        // Actions are constructed from UI text, which may contain a NUL in a pasted value.
         ui.last = CString::new(pending).ok();
         ui.last.as_ref().map_or(std::ptr::null(), |s| s.as_ptr())
     })
@@ -235,7 +205,7 @@ pub unsafe extern "C" fn roam_git_panel(data: *const u8, len: usize, open: bool)
         let sheet = unsafe {
             NSWindow::initWithContentRect_styleMask_backing_defer(
                 NSWindow::alloc(mtm()),
-                rect(0.0, 0.0, 490.0, 390.0),
+                rect(0.0, 0.0, 490.0, 358.0),
                 NSWindowStyleMask::Titled,
                 NSBackingStoreType::Buffered,
                 false,
@@ -250,10 +220,6 @@ pub unsafe extern "C" fn roam_git_panel(data: *const u8, len: usize, open: bool)
     };
     let target = UI.with(|ui| {
         let mut ui = ui.borrow_mut();
-        // Keep any typed repository address when a worker update redraws the sheet.
-        if let Some(field) = &ui.field {
-            ui.draft = field.stringValue().to_string();
-        }
         ui.target
             .get_or_insert_with(|| {
                 let this = GitTarget::alloc(mtm()).set_ivars(());
@@ -262,37 +228,23 @@ pub unsafe extern "C" fn roam_git_panel(data: *const u8, len: usize, open: bool)
             })
             .clone()
     });
-    let body = NSView::initWithFrame(NSView::alloc(mtm()), rect(0.0, 0.0, 490.0, 390.0));
+    let this = GitBody::alloc(mtm()).set_ivars(());
+    // SAFETY: NSView's initializer consumes the allocated instance.
+    let body: Retained<GitBody> =
+        unsafe { msg_send![super(this), initWithFrame: rect(0.0, 0.0, 490.0, 358.0)] };
     sheet.setContentView(Some(&body));
-    let column = stack(true, 12.0);
-    let mut height = 0.0;
-    let mut add = |view: &NSView, h: f64| {
-        if height > 0.0 {
-            height += 12.0;
-        }
-        height += h;
-        append(&column, view, 438.0, h);
-    };
-    let title = label("Git Sync", false);
-    title.setFont(Some(&font(20.0, 0.3)));
-    add(&title, 28.0);
-    let subtitle = label(
-        "Settings, shortcuts, bookmarks, saved groups and public filter presets",
-        true,
-    );
-    subtitle.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
-    subtitle.setPreferredMaxLayoutWidth(438.0);
-    add(&subtitle, 32.0);
-
     let busy = model["busy"].as_bool().unwrap_or(false);
     let conflict = model["conflict"].as_bool().unwrap_or(false);
     let remote = model["remote"].as_str().unwrap_or_default();
+    let title = label(&body, rect(26.0, 20.0, 430.0, 28.0), "Git Sync", false);
+    title.setFont(Some(&font(20.0, 0.3)));
+    label(
+        &body,
+        rect(27.0, 52.0, 440.0, 20.0),
+        "Settings, shortcuts, bookmarks, saved groups and public filter presets",
+        true,
+    );
     let mut focus = None;
-    let selected_version = UI.with(|ui| {
-        let ui = ui.borrow();
-        let index = usize::try_from(ui.versions.as_ref()?.indexOfSelectedItem()).ok()?;
-        Some(ui.history.get(index)?.split(' ').next()?.to_owned())
-    });
     UI.with(|ui| {
         let mut ui = ui.borrow_mut();
         ui.field = None;
@@ -305,65 +257,74 @@ pub unsafe extern "C" fn roam_git_panel(data: *const u8, len: usize, open: bool)
             .map(str::to_owned)
             .collect();
     });
-    let caption = label("Repository", true);
     if remote.is_empty() {
-        let field = NSTextField::initWithFrame(NSTextField::alloc(mtm()), NSRect::ZERO);
+        label(&body, rect(26.0, 100.0, 430.0, 20.0), "Repository", false);
+        let field =
+            NSTextField::initWithFrame(NSTextField::alloc(mtm()), rect(26.0, 128.0, 438.0, 27.0));
         field.setPlaceholderString(Some(&string(
             "HTTPS, ssh://git@host/path or an absolute path",
         )));
         let draft = UI.with(|ui| ui.borrow().draft.clone());
         field.setStringValue(&string(&draft));
         field.setBezelStyle(NSTextFieldBezelStyle::RoundedBezel);
-        field.setEnabled(!busy);
-        let repository = grid(&caption, &field);
-        add(&repository, 30.0);
-        let hint = label(
+        body.addSubview(&field);
+        label(
+            &body,
+            rect(27.0, 165.0, 440.0, 20.0),
             "Use a trusted private repository. Roam uses a separate roam branch.",
             true,
         );
-        hint.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
-        hint.setPreferredMaxLayoutWidth(438.0);
-        add(&hint, 32.0);
-        let hint = label(
+        label(
+            &body,
+            rect(27.0, 186.0, 440.0, 20.0),
             "Changes commit locally. Publishing is off until you choose to push.",
             true,
         );
-        hint.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
-        hint.setPreferredMaxLayoutWidth(438.0);
-        add(&hint, 32.0);
+        let connect = button(
+            &body,
+            &target,
+            rect(350.0, 218.0, 118.0, 32.0),
+            "Connect",
+            CONNECT,
+        );
+        connect.setKeyEquivalent(&string("\r"));
         UI.with(|ui| ui.borrow_mut().field = Some(field.clone()));
-        if !busy {
-            focus = Some(field);
-        }
+        focus = Some(field);
     } else {
         UI.with(|ui| ui.borrow_mut().draft.clear());
-        let path = label(remote, false);
+        let path = label(&body, rect(27.0, 85.0, 436.0, 21.0), remote, false);
         path.setToolTip(Some(&string(remote)));
         path.setLineBreakMode(NSLineBreakMode::ByTruncatingMiddle);
-        let repository = grid(&caption, &path);
-        add(&repository, 30.0);
-
-        let row = actions();
-        let auto = button(&target, "Push automatically", TOGGLE);
+        let auto = button(
+            &body,
+            &target,
+            rect(25.0, 118.0, 200.0, 24.0),
+            "Push automatically",
+            TOGGLE,
+        );
         auto.setButtonType(NSButtonType::Switch);
         auto.setState(if model["auto"].as_bool().unwrap_or(false) {
             1
         } else {
             0
         });
-        auto.setEnabled(!busy);
-        append(&row, &auto, 198.0, 24.0);
-        let pull = button(&target, "Sync Now", PULL);
-        pull.setEnabled(!busy);
-        append(&row, &pull, 110.0, 32.0);
-        let push = button(&target, "Push", PUSH);
-        push.setEnabled(!busy);
-        append(&row, &push, 106.0, 32.0);
-        add(&row, 32.0);
-
+        button(
+            &body,
+            &target,
+            rect(248.0, 112.0, 112.0, 32.0),
+            "Sync Now",
+            PULL,
+        );
+        button(
+            &body,
+            &target,
+            rect(360.0, 112.0, 106.0, 32.0),
+            "Push",
+            PUSH,
+        );
         let versions = NSPopUpButton::initWithFrame_pullsDown(
             NSPopUpButton::alloc(mtm()),
-            NSRect::ZERO,
+            rect(21.0, 166.0, 320.0, 30.0),
             false,
         );
         let history = UI.with(|ui| ui.borrow().history.clone());
@@ -375,84 +336,70 @@ pub unsafe extern "C" fn roam_git_panel(data: *const u8, len: usize, open: bool)
                 if i == 0 { "   ·   Current" } else { "" }
             )));
         }
-        let selected = selected_version
-            .as_deref()
-            .and_then(|hash| {
-                history
-                    .iter()
-                    .position(|entry| entry.split(' ').next() == Some(hash))
-            })
-            .filter(|&index| index > 0)
-            .or_else(|| (history.len() > 1).then_some(1));
-        if let Some(index) = selected {
-            versions.selectItemAtIndex(index as isize);
+        body.addSubview(&versions);
+        if history.len() > 1 {
+            versions.selectItemAtIndex(1);
         }
-        versions.setEnabled(!busy && history.len() > 1);
-        UI.with(|ui| ui.borrow_mut().versions = Some(versions.clone()));
-        let version_caption = label("Version", true);
-        let version_grid = grid(&version_caption, &versions);
-        add(&version_grid, 30.0);
-        // Restore belongs to the selected version and is confirmed before use.
-        let row = actions();
-        let restore = button(&target, "Restore…", RESTORE);
-        restore.setEnabled(!busy && history.len() > 1);
-        append(&row, &restore, 112.0, 32.0);
+        UI.with(|ui| ui.borrow_mut().versions = Some(versions));
+        let restore = button(
+            &body,
+            &target,
+            rect(352.0, 165.0, 114.0, 32.0),
+            "Restore…",
+            RESTORE,
+        );
+        restore.setEnabled(history.len() > 1);
         if conflict {
-            let keep = button(&target, "Keep Local…", KEEP);
-            keep.setEnabled(!busy);
-            append(&row, &keep, 120.0, 32.0);
-            let remote = button(&target, "Use Remote…", REMOTE);
-            remote.setEnabled(!busy);
-            append(&row, &remote, 124.0, 32.0);
+            button(
+                &body,
+                &target,
+                rect(20.0, 217.0, 156.0, 32.0),
+                "Keep Local",
+                KEEP,
+            );
+            button(
+                &body,
+                &target,
+                rect(182.0, 217.0, 156.0, 32.0),
+                "Use Remote…",
+                REMOTE,
+            );
         }
-        add(&row, 32.0);
+        button(
+            &body,
+            &target,
+            rect(20.0, 306.0, 124.0, 32.0),
+            "Disconnect",
+            DISCONNECT,
+        );
     }
-
-    let status_row = actions();
-    if busy {
-        let spinner = NSProgressIndicator::new(mtm());
-        spinner.setStyle(NSProgressIndicatorStyle::Spinning);
-        spinner.setIndeterminate(true);
-        // SAFETY: a native progress indicator supports startAnimation:.
-        unsafe { spinner.startAnimation(None) };
-        append(&status_row, &spinner, 16.0, 16.0);
-    }
-    let status = label(model["status"].as_str().unwrap_or_default(), true);
+    let status = label(
+        &body,
+        rect(27.0, 257.0, 436.0, 41.0),
+        model["status"].as_str().unwrap_or_default(),
+        true,
+    );
     status.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
-    status.setPreferredMaxLayoutWidth(if busy { 414.0 } else { 438.0 });
     status.setMaximumNumberOfLines(2);
     if conflict {
         status.setTextColor(Some(&NSColor::systemOrangeColor()));
     }
-    append(&status_row, &status, if busy { 414.0 } else { 438.0 }, 40.0);
-    add(&status_row, 40.0);
-
-    let footer = actions();
-    if !remote.is_empty() {
-        let disconnect = button(&target, "Disconnect…", DISCONNECT);
-        disconnect.setEnabled(!busy);
-        append(&footer, &disconnect, 128.0, 32.0);
+    if busy {
+        for child in body.subviews().iter() {
+            if child.isKindOfClass(NSButton::class()) {
+                // SAFETY: only NSButton subclasses receive setEnabled: here.
+                let _: () = unsafe { msg_send![&*child, setEnabled: false] };
+            }
+        }
     }
-    let spacer = NSView::initWithFrame(NSView::alloc(mtm()), NSRect::ZERO);
-    append(
-        &footer,
-        &spacer,
-        if remote.is_empty() { 204.0 } else { 188.0 },
-        1.0,
+    let done = button(
+        &body,
+        &target,
+        rect(360.0, 306.0, 106.0, 32.0),
+        "Done",
+        DONE,
     );
-    if remote.is_empty() {
-        let connect = button(&target, "Connect", CONNECT);
-        connect.setEnabled(!busy);
-        connect.setKeyEquivalent(&string("\r"));
-        append(&footer, &connect, 112.0, 32.0);
-    }
-    let done = button(&target, "Done", DONE);
     done.setKeyEquivalent(&string("\u{1b}"));
-    append(&footer, &done, 106.0, 32.0);
-    add(&footer, 32.0);
-    // The column is laid out from the top of the fixed-size sheet.
-    body.addSubview(&column);
-    column.setFrame(rect(26.0, 390.0 - 22.0 - height, 438.0, height));
     if fresh {
         let Some(parent) = parent else { return };
         let handler = RcBlock::new(move |_| {
@@ -467,6 +414,7 @@ pub unsafe extern "C" fn roam_git_panel(data: *const u8, len: usize, open: bool)
         parent.beginSheet_completionHandler(&sheet, Some(&handler));
     }
     if let Some(field) = focus {
+        // SAFETY: NSTextField is an NSResponder.
         sheet.makeFirstResponder(Some(&field));
     }
 }

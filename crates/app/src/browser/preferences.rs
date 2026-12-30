@@ -113,19 +113,6 @@ fn commands() -> Vec<Command> {
         (
             "Library",
             &[
-                ("Share Page", 150, ""),
-                ("Tab Overview", 151, "⇧⌘\\"),
-                ("Page Menu", 152, ""),
-                ("Print", 153, "⌘P"),
-                ("Save as PDF", 163, ""),
-                ("Reader", 154, "⇧⌘R"),
-                ("Edit Bookmarks", 155, ""),
-                ("Show All History", 156, ""),
-                ("Reading List", 157, ""),
-                ("Add to Reading List", 158, ""),
-                ("Toggle Favorites Bar", 159, ""),
-                ("Profiles", 160, ""),
-                ("Website Settings", 161, ""),
                 ("Bookmark Page", 57, "⌘B"),
                 ("Search Bookmarks", 58, "⇧⌘B"),
                 ("Search History", 59, "⌘Y"),
@@ -140,7 +127,7 @@ fn commands() -> Vec<Command> {
             "Tabs",
             &[
                 ("New Tab", 33, "⌘T"),
-                ("New Group", 34, ""),
+                ("New Group", 34, "⇧⌘G"),
                 ("Rename Tab", 35, "⌥⌘L"),
                 ("Toggle Sidebar", 28, "⌘S"),
                 ("Next Tab", 27, "⌥⌘]"),
@@ -367,14 +354,6 @@ impl Keymap {
             if !super::TAB_GROUPS {
                 map.remove("New Group");
                 map.remove("Find Group");
-            }
-            // Older group defaults shared the standard Find Previous shortcut.
-            if map
-                .get("Previous Match")
-                .is_none_or(|keys| keys.iter().any(|k| k == "⇧⌘G"))
-                && let Some(keys) = map.get_mut("New Group")
-            {
-                keys.retain(|key| key != "⇧⌘G");
             }
             let claimed: BTreeSet<_> = map.values().flatten().cloned().collect();
             for c in commands {
@@ -699,22 +678,12 @@ impl Preferences {
             changed = true;
         }
         if let Some(raw) = request {
-            let result = serde_json::from_str::<Request>(&raw)
-                .map_err(|e| e.to_string())
-                .and_then(|request| match request.action.as_str() {
-                    "filters" => {
-                        engine.filter_lists();
-                        Ok(())
-                    }
-                    "websites" => {
-                        engine.website_settings();
-                        Ok(())
-                    }
-                    _ => self
-                        .dir
-                        .clone()
-                        .ok_or("No settings directory".to_string())
-                        .and_then(|dir| self.apply(&dir, request)),
+            let result = self
+                .dir
+                .clone()
+                .ok_or("No settings directory".to_string())
+                .and_then(|dir| {
+                    self.apply(&dir, serde_json::from_str(&raw).map_err(|e| e.to_string())?)
                 });
             self.error = result.err().unwrap_or_default();
             changed = true;
@@ -807,9 +776,8 @@ mod tests {
         keys.inspector.insert("Overview".into(), vec!["⌘L".into()]);
         keys.complete(&commands).unwrap();
         assert!(!keys.browser.contains_key("Overview"));
-        assert!(keys.browser["New Group"].is_empty());
-        assert!(keys.inspector.contains_key("Find Group"));
-        assert_eq!(keys.browser["Previous Match"], ["⇧⌘G"]);
+        assert!(!keys.browser.contains_key("New Group"));
+        assert!(!keys.inspector.contains_key("Find Group"));
         assert!(!keys.inspector.contains_key("Overview"));
         assert_eq!(keys.browser["New Tab"], ["⌘T"]);
         keys.browser.insert("Unknown".into(), vec![]);

@@ -1,4 +1,3 @@
-mod outline;
 mod start;
 use super::*;
 use objc2::{
@@ -6,16 +5,14 @@ use objc2::{
     rc::Retained, runtime::ProtocolObject, sel,
 };
 use objc2_app_kit::{
-    NSAutoresizingMaskOptions, NSBitmapFormat, NSBitmapImageRep, NSButton, NSCellImagePosition,
-    NSColor, NSControlTextEditingDelegate, NSDeviceRGBColorSpace, NSFont, NSImage, NSLineBreakMode,
-    NSTableCellView, NSTableColumn, NSTableViewStyle, NSTextAlignment, NSTextField, NSView,
+    NSAutoresizingMaskOptions, NSBitmapFormat, NSBitmapImageRep, NSBox, NSBoxType, NSButton,
+    NSCellImagePosition, NSColor, NSControlTextEditingDelegate, NSDeviceRGBColorSpace, NSFont,
+    NSImage, NSLineBreakMode, NSTableCellView, NSTableColumn, NSTableView, NSTableViewDataSource,
+    NSTableViewDelegate, NSTableViewStyle, NSTextAlignment, NSTextField, NSTitlePosition, NSView,
+    NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectView,
 };
 use objc2_foundation::{NSIndexSet, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
 use std::cell::RefCell;
-
-pub(super) fn hit_rail(y: f32) -> Option<Option<Row>> {
-    outline::hit(y)
-}
 
 pub(super) const ICONS: [&str; 4] = [
     "folder",
@@ -52,13 +49,6 @@ enum SidebarAction {
     Tab(Id),
     Topic(Id),
     Favorite(Id),
-    Group(Id),
-    Menu(Row),
-    Rename(Id),
-    RenameGroup(Id),
-    Drop(Row, Row),
-    Reading,
-    ReadingItem(i64),
     Shortcut(i32),
 }
 
@@ -120,7 +110,7 @@ fn symbol(name: &str) -> Option<Retained<NSImage>> {
 }
 
 impl Favicon {
-    pub(super) fn image(&self) -> Option<Retained<NSImage>> {
+    fn image(&self) -> Option<Retained<NSImage>> {
         let size = usize::try_from(self.width)
             .ok()?
             .checked_mul(usize::try_from(self.height).ok()?)?
@@ -154,6 +144,121 @@ impl Favicon {
     }
 }
 
+// The workspace owns scrolling, reordering and tab identity. The source list
+// presents its visible slice, using the same row pitch as the drag hit tests.
+#[derive(Default)]
+struct SourceRows {
+    cells: Vec<(Retained<NSView>, Option<Id>)>,
+    selected: Option<usize>,
+}
+
+define_class!(
+    // SAFETY: The table owns its visible cells on the AppKit thread. AppKit's
+    // delegate and data source references are weak.
+    #[unsafe(super(NSTableView))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = SourceRows]
+    struct TabList;
+
+    // SAFETY: NSTableView inherits NSObject's protocol implementation.
+    unsafe impl NSObjectProtocol for TabList {}
+    // SAFETY: The list has no editable text and uses the default callbacks.
+    unsafe impl NSControlTextEditingDelegate for TabList {}
+    // SAFETY: Both callbacks read the same immutable snapshot of rows.
+    unsafe impl NSTableViewDataSource for TabList {
+        #[unsafe(method(numberOfRowsInTableView:))]
+        fn row_count(&self, _: &NSTableView) -> isize {
+            self.ivars().cells.len() as isize
+        }
+    }
+    // SAFETY: AppKit receives a retained view for each valid row.
+    unsafe impl NSTableViewDelegate for TabList {
+        #[unsafe(method_id(tableView:viewForTableColumn:row:))]
+        fn cell(
+            &self,
+            _: &NSTableView,
+            _: Option<&NSTableColumn>,
+            row: isize,
+        ) -> Option<Retained<NSView>> {
+            self.ivars()
+                .cells
+                .get(row as usize)
+                .map(|(view, _)| view.clone())
+        }
+        #[unsafe(method(tableView:shouldSelectRow:))]
+        fn selectable(&self, _: &NSTableView, row: isize) -> bool {
+            self.ivars()
+                .cells
+                .get(row as usize)
+                .is_some_and(|(_, tab)| tab.is_some())
+        }
+
+        #[unsafe(method(tableViewSelectionDidChange:))]
+        fn selection_changed(&self, _: &objc2_foundation::NSNotification) {
+            let Ok(index) = usize::try_from(self.selectedRow()) else {
+                return;
+            };
+            // Restoring the active tab during rendering must not trigger navigation.
+            if Some(index) != self.ivars().selected
+                && let Some((_, Some(id))) = self.ivars().cells.get(index)
+            {
+                ACTIONS.with(|q| q.borrow_mut().push(SidebarAction::Tab(*id)));
+            }
+        }
+    }
+);
+
+impl SourceRows {
+    fn install(self, parent: &NSView, frame: NSRect, pitch: f64, mtm: MainThreadMarker) {
+        let selected = self.selected;
+        let alloc = TabList::alloc(mtm).set_ivars(self);
+        // SAFETY: Initialize the allocated NSTableView subclass with the visible sidebar bounds.
+        let table: Retained<TabList> = unsafe { msg_send![super(alloc), initWithFrame: frame] };
+        table.setStyle(NSTableViewStyle::SourceList);
+        table.setBackgroundColor(&NSColor::clearColor());
+        table.setUsesAutomaticRowHeights(false);
+        table.setIntercellSpacing(NSSize::ZERO);
+        table.setRowHeight(pitch);
+        table.setAllowsMultipleSelection(false);
+        table.setAllowsEmptySelection(true);
+        let column = NSTableColumn::initWithIdentifier(
+            NSTableColumn::alloc(mtm),
+            &NSString::from_str("Tabs"),
+        );
+        column.setWidth(frame.size.width - 16.);
+        table.addTableColumn(&column);
+        // SAFETY: The delegate and data source are the table itself and cannot
+        // disappear before it. The table has a single, headerless column.
+        unsafe {
+            let _: () = msg_send![&*table, setHeaderView: None::<&NSObject>];
+            table.setDataSource(Some(ProtocolObject::from_ref(&*table)));
+            table.setDelegate(Some(ProtocolObject::from_ref(&*table)));
+        }
+        parent.addSubview(&table);
+        table.reloadData();
+        table.sizeLastColumnToFit();
+        debug_assert_eq!(table.numberOfRows() as usize, table.ivars().cells.len());
+        if let Some(index) = selected {
+            table.selectRowIndexes_byExtendingSelection(
+                &NSIndexSet::indexSetWithIndex(index),
+                false,
+            );
+            debug_assert_eq!(table.selectedRow(), index as isize);
+        }
+    }
+}
+
+fn plate(root: &NSView, mtm: MainThreadMarker, frame: NSRect, color: &NSColor, radius: f64) {
+    let box_view = NSBox::new(mtm);
+    box_view.setBoxType(NSBoxType::Custom);
+    box_view.setTitlePosition(NSTitlePosition::NoTitle);
+    box_view.setBorderWidth(0.);
+    box_view.setCornerRadius(radius);
+    box_view.setFillColor(color);
+    box_view.setFrame(frame);
+    root.addSubview(&box_view);
+}
+
 fn button(
     mtm: MainThreadMarker,
     frame: NSRect,
@@ -179,15 +284,6 @@ fn button(
         SidebarAction::Tab(k) => (k, sel!(roamTab:)),
         SidebarAction::Topic(k) => (k, sel!(roamTopic:)),
         SidebarAction::Favorite(k) => (k, sel!(roamFavorite:)),
-        SidebarAction::Group(_)
-        | SidebarAction::Menu(_)
-        | SidebarAction::Rename(_)
-        | SidebarAction::RenameGroup(_)
-        | SidebarAction::Drop(..)
-        | SidebarAction::Reading
-        | SidebarAction::ReadingItem(_) => {
-            unreachable!("outline actions are dispatched by the outline")
-        }
     };
     view.setTag(key as isize);
     // SAFETY: The thread-local target outlives every view, and each selector
@@ -203,36 +299,12 @@ impl Window {
     /// Drain native accessibility and start-page actions.
     pub(in crate::browser) fn drain_sidebar(&mut self, tx: &mut Tx) -> bool {
         let actions = ACTIONS.with(|q| std::mem::take(&mut *q.borrow_mut()));
-        let changed = !actions.is_empty() | self.drain_start(tx) | self.drain_favorites(tx);
+        let changed = !actions.is_empty();
         for action in actions {
             match action {
                 SidebarAction::Shortcut(code) => self.command(code, tx),
                 SidebarAction::Tab(key) => self.tab_action(96, key, tx),
                 SidebarAction::Topic(key) => self.ws.side.topics.toggle(key),
-                SidebarAction::Group(key) => {
-                    if let Some(group) = self.ws.side.groups.iter_mut().find(|g| g.id == key) {
-                        group.collapsed = !group.collapsed;
-                        self.ws.persist();
-                    }
-                }
-                SidebarAction::Menu(row) => self.show_menu(row),
-                SidebarAction::Rename(key) => {
-                    if let Some(i) = self.ws.index(key) {
-                        self.activate(i, tx);
-                        self.sidebar_command(35, tx);
-                    }
-                }
-                SidebarAction::RenameGroup(key) => {
-                    if let Some(name) = self.ws.group(key).map(|g| g.name.clone()) {
-                        self.prompt(Editor::Rename(key), &name);
-                    }
-                }
-                SidebarAction::Drop(src, dst) => {
-                    self.ws.reorder(src, dst);
-                    self.ws.persist();
-                }
-                SidebarAction::Reading => super::reading::toggle_expanded(),
-                SidebarAction::ReadingItem(id) => self.open_reading_item(id, tx),
                 SidebarAction::Favorite(key) => {
                     if let Some(url) = self
                         .ws
@@ -248,31 +320,138 @@ impl Window {
         changed
     }
 
-    /// Render the start page in the window's flipped content canvas.
+    /// The root is a flipped, dedicated AppKit view below the native pane hosts.
     pub(in crate::browser) fn render_sidebar(&self, root: &NSView, w: f32, h: f32, start: bool) {
         let mtm = MainThreadMarker::new().expect("sidebar is on the main thread");
+        let old = root.subviews();
         let mut start_offset = 0.;
-        for view in root.subviews().iter() {
-            if let Some(scroll) = view.downcast_ref::<objc2_app_kit::NSScrollView>()
+        for view in old.iter() {
+            if start
+                && let Some(scroll) = view.downcast_ref::<objc2_app_kit::NSScrollView>()
                 && let Some(doc) = scroll.documentView()
             {
                 let visible = doc.visibleRect();
-                start_offset = if doc.isFlipped() {
-                    visible.origin.y
-                } else {
-                    doc.bounds().size.height - visible.origin.y - visible.size.height
-                };
+                start_offset = doc.bounds().size.height - visible.origin.y - visible.size.height;
             }
             view.removeFromSuperview();
         }
+        let ws = &self.ws;
+        let theme = ws.prefs.theme();
+        let font = ws.prefs.font(f64::from(ws.prefs.look.size));
+        let active = ws.displayed().key;
+
+        if ws.vertical_tabs() && ws.side.visible {
+            let width = ws.side.width(w);
+            let x = if ws.side.right() { w - width } else { 0. };
+            let area = ws.area.get();
+            let tint = theme.text.alpha(f32::from(ws.prefs.look.tint) / 100.);
+            let bounds = rect(x, area.y, width, area.h);
+            let material =
+                NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(mtm), bounds);
+            material.setMaterial(NSVisualEffectMaterial::Sidebar);
+            material.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
+            root.addSubview(&material);
+            plate(root, mtm, bounds, &tint.ns(), 0.);
+            let mut list = SourceRows::default();
+            let mut rows = ws.rows();
+            let limit = ws.capacity();
+            let offset = ws.side.offset.get().min(rows.len().saturating_sub(limit));
+            ws.side.offset.set(offset);
+            let end = rows.len().min(offset + limit);
+            let visible = &mut rows[offset..end];
+            let _ = ws.side.preview_order(visible);
+            let height = ws.prefs.row();
+            for (i, &row) in visible.iter().enumerate() {
+                let cell = rect(0., 0., width - 2. * ROW_INSET, height);
+                let (title, icon, selected, action) = match row {
+                    Row::Heading(name) => {
+                        let label = NSTextField::labelWithString(&NSString::from_str(name), mtm);
+                        label.setFrame(cell);
+                        label.setFont(Some(&NSFont::systemFontOfSize_weight(11.5, 0.3)));
+                        label.setTextColor(Some(&theme.text_secondary.ns()));
+                        list.cells.push((label.into_super().into_super(), None));
+                        continue;
+                    }
+                    Row::Tab(k) => {
+                        let Some(t) = ws.index(k).map(|i| &ws.tabs[i]) else {
+                            continue;
+                        };
+                        let icon = ws.tab_icon(t);
+                        let image = icon
+                            .favicon
+                            .and_then(|id| ws.side.icons.get(&id))
+                            .and_then(Favicon::image)
+                            .or_else(|| symbol(icon.symbol));
+                        (ws.label(t), image, k == active, Some(SidebarAction::Tab(k)))
+                    }
+                    Row::Topic(k) => {
+                        let Some(g) = ws.side.topics.header(k) else {
+                            continue;
+                        };
+                        let name = if g.suggested {
+                            "plus"
+                        } else if g.collapsed {
+                            "chevron.right"
+                        } else {
+                            "chevron.down"
+                        };
+                        (
+                            format!("{}  {}", g.name, g.keys.len()),
+                            symbol(name),
+                            g.collapsed && g.keys.contains(&active),
+                            Some(SidebarAction::Topic(k)),
+                        )
+                    }
+                    Row::Group(k) => {
+                        let Some(g) = ws.group(k) else { continue };
+                        (
+                            g.name.clone(),
+                            symbol(ICONS[g.icon % ICONS.len()]),
+                            g.collapsed && ws.displayed().group == Some(k),
+                            None,
+                        )
+                    }
+                    Row::Add => ("New Group".into(), symbol("plus"), false, None),
+                    _ => {
+                        list.cells.push((NSView::new(mtm), None));
+                        continue;
+                    }
+                };
+                if selected {
+                    list.selected = Some(i);
+                }
+                if let Some(action) = action {
+                    let container =
+                        NSTableCellView::initWithFrame(NSTableCellView::alloc(mtm), cell);
+                    let content = rect(4., 0., width - 2. * ROW_INSET - 34., height);
+                    let control = button(mtm, content, &title, &font, icon.as_deref(), action);
+                    control.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
+                    container.addSubview(&control);
+                    if matches!(row, Row::Topic(_)) {
+                        control.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
+                    }
+                    let tab = if let SidebarAction::Tab(id) = action {
+                        Some(id)
+                    } else {
+                        None
+                    };
+                    list.cells.push((container.into_super(), tab));
+                } else {
+                    let label = NSTextField::labelWithString(&NSString::from_str(&title), mtm);
+                    label.setFont(Some(&font));
+                    list.cells.push((label.into_super().into_super(), None));
+                }
+            }
+            list.install(
+                root,
+                rect(x, ws.row_y(0), width, height * visible.len() as f32),
+                f64::from(height),
+                mtm,
+            );
+        }
+
         if start {
             self.render_start(root, w, h, start_offset, mtm);
         }
-        self.render_favorites(root, w, mtm);
-    }
-
-    /// The split controller supplies the sidebar's local, flipped content bounds.
-    pub(in crate::browser) fn render_rail(&self, root: &NSView, width: f32, area_height: f32) {
-        outline::render(self, root, width, area_height);
     }
 }

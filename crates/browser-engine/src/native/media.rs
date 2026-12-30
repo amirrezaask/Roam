@@ -1,9 +1,8 @@
 //! Native attachment cards and bounded image/audio previews.
 use objc2::{
     AnyThread, DefinedClass, MainThreadOnly, define_class, msg_send,
-    rc::Allocated,
     rc::Retained,
-    runtime::{AnyClass, AnyObject, ProtocolObject},
+    runtime::{AnyObject, ProtocolObject},
     sel,
 };
 use objc2_app_kit::{
@@ -25,13 +24,6 @@ use std::{
 
 const INLINE_LIMIT: usize = 16 * 1024 * 1024;
 const FILE_LIMIT: u64 = 32 * 1024 * 1024;
-
-// Referencing the class symbol keeps QuickLookUI linked when dead stripping is enabled.
-#[link(name = "QuickLookUI", kind = "framework")]
-unsafe extern "C" {
-    #[link_name = "OBJC_CLASS_$_QLPreviewView"]
-    static QL_PREVIEW_VIEW_CLASS: AnyClass;
-}
 
 fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
     NSRect::new(NSPoint::new(x, y), NSSize::new(w, h))
@@ -61,75 +53,6 @@ fn readable_file(path: &Path) -> bool {
     !path.as_os_str().is_empty()
         && std::fs::symlink_metadata(path)
             .is_ok_and(|m| m.file_type().is_file() && m.len() <= FILE_LIMIT)
-}
-
-fn quick_look_extension(path: &Path) -> bool {
-    // QLPreviewView has no synchronous capability query. Limit its use to common
-    // formats and retain Finder's reveal action for other files.
-    path.extension()
-        .and_then(|ext| ext.to_str())
-        .is_some_and(|ext| {
-            matches!(
-                ext.to_ascii_lowercase().as_str(),
-                "pdf"
-                    | "txt"
-                    | "md"
-                    | "rtf"
-                    | "csv"
-                    | "json"
-                    | "xml"
-                    | "html"
-                    | "htm"
-                    | "doc"
-                    | "docx"
-                    | "xls"
-                    | "xlsx"
-                    | "ppt"
-                    | "pptx"
-                    | "pages"
-                    | "numbers"
-                    | "key"
-                    | "png"
-                    | "jpg"
-                    | "jpeg"
-                    | "gif"
-                    | "tif"
-                    | "tiff"
-                    | "heic"
-                    | "heif"
-                    | "webp"
-                    | "bmp"
-                    | "svg"
-                    | "mov"
-                    | "mp4"
-                    | "m4v"
-            )
-        })
-}
-
-fn quick_look_file(path: &Path) -> bool {
-    quick_look_extension(path)
-        && std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.file_type().is_file())
-}
-
-fn quick_look_view(path: &Path, frame: NSRect) -> Option<Retained<NSView>> {
-    if !quick_look_file(path) {
-        return None;
-    }
-    let url = NSURL::fileURLWithPath(&NSString::from_str(&path.to_string_lossy()));
-    // SAFETY: QLPreviewView subclasses NSView. Its designated initializer accepts
-    // a frame and QLPreviewViewStyleNormal (0). NSURL conforms to QLPreviewItem.
-    unsafe {
-        let allocated: Allocated<NSView> = msg_send![&QL_PREVIEW_VIEW_CLASS, alloc];
-        let view: Option<Retained<NSView>> =
-            msg_send![allocated, initWithFrame: frame, style: 0usize];
-        if let Some(view) = &view {
-            let _: () = msg_send![&**view, setShouldCloseWithWindow: false];
-            let _: () = msg_send![&**view, setAutostarts: false];
-            let _: () = msg_send![&**view, setPreviewItem: &*url];
-        }
-        view
-    }
 }
 
 fn inline_data(uri: &str, kind: &str) -> Option<Retained<NSData>> {
@@ -573,28 +496,17 @@ impl RoamMediaCard {
 
 struct Preview {
     panel: Retained<NSPanel>,
-    quick_look: Option<Retained<NSView>>,
     sound: Option<Retained<NSSound>>,
     play: Option<Retained<NSButton>>,
 }
 
 impl Preview {
-    fn close_resources(&self) {
-        if let Some(view) = &self.quick_look {
-            // SAFETY: This view is a QLPreviewView configured for explicit closure.
-            unsafe {
-                let _: () = msg_send![&**view, close];
-            }
-        }
+    fn close(self) {
+        self.panel.setDelegate(None);
         if let Some(sound) = &self.sound {
             sound.setDelegate(None);
             sound.stop();
         }
-    }
-
-    fn close(self) {
-        self.panel.setDelegate(None);
-        self.close_resources();
         self.panel.close();
     }
 }
@@ -656,7 +568,10 @@ define_class!(
                 let preview = self.ivars().preview.borrow_mut().take();
                 if let Some(preview) = preview {
                     preview.panel.setDelegate(None);
-                    preview.close_resources();
+                    if let Some(sound) = &preview.sound {
+                        sound.setDelegate(None);
+                        sound.stop();
+                    }
                 }
             }
         }
@@ -680,12 +595,7 @@ define_class!(
             let state = card.ivars();
             let path = &state.path;
             let mtm = self.mtm();
-            let quick_look = if matches!(state.kind, Some(Kind::Image | Kind::File)) {
-                quick_look_view(path, rect(0.0, 0.0, 640.0, 480.0))
-            } else {
-                None
-            };
-            if state.kind == Some(Kind::File) && quick_look.is_none() {
+            if state.kind == Some(Kind::File) {
                 if !path.as_os_str().is_empty() && path.exists() {
                     NSWorkspace::sharedWorkspace().selectFile_inFileViewerRootedAtPath(
                         Some(&NSString::from_str(&path.to_string_lossy())),
@@ -697,8 +607,8 @@ define_class!(
                 return;
             }
             let is_image = state.kind == Some(Kind::Image);
-            let image = if is_image && quick_look.is_none() { image(path, &state.uri, 2048, mtm) } else { None };
-            let sound = if is_image || quick_look.is_some() {
+            let image = if is_image { image(path, &state.uri, 2048, mtm) } else { None };
+            let sound = if is_image {
                 None
             } else if readable_file(path) {
                 NSSound::initWithContentsOfFile_byReference(
@@ -708,14 +618,14 @@ define_class!(
                 inline_data(&state.uri, "audio")
                     .and_then(|data| NSSound::initWithData(NSSound::alloc(), &data))
             };
-            if image.is_none() && sound.is_none() && quick_look.is_none() {
+            if image.is_none() && sound.is_none() {
                 beep();
                 return;
             }
             self.ivars().close_preview();
             let panel = NSPanel::initWithContentRect_styleMask_backing_defer(
                 NSPanel::alloc(mtm),
-                rect(0.0, 0.0, if is_image || quick_look.is_some() { 640.0 } else { 340.0 }, if is_image || quick_look.is_some() { 480.0 } else { 110.0 }),
+                rect(0.0, 0.0, if is_image { 640.0 } else { 340.0 }, if is_image { 480.0 } else { 110.0 }),
                 NSWindowStyleMask::Titled | NSWindowStyleMask::Closable | NSWindowStyleMask::Resizable,
                 NSBackingStoreType::Buffered,
                 false,
@@ -728,10 +638,7 @@ define_class!(
                 sound.setDelegate(Some(ProtocolObject::from_ref(self)));
             }
             let mut play = None;
-            if let Some(view) = &quick_look {
-                view.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
-                panel.setContentView(Some(view));
-            } else if let Some(image) = &image {
+            if let Some(image) = &image {
                 let content = panel.contentView().expect("panel content view");
                 let view = NSImageView::initWithFrame(NSImageView::alloc(mtm), content.bounds());
                 view.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable);
@@ -754,7 +661,7 @@ define_class!(
                 play = Some(button);
             }
             *self.ivars().preview.borrow_mut() = Some(Preview {
-                panel: panel.clone(), quick_look, sound: sound.clone(), play,
+                panel: panel.clone(), sound: sound.clone(), play,
             });
             panel.center();
             panel.makeKeyAndOrderFront(None);
@@ -921,7 +828,7 @@ impl MediaView {
                 card.setAction(Some(sel!(openMediaCard:)));
                 let _: () = msg_send![&*card, setAccessibilityLabel: &*NSString::from_str(&title)];
                 let _: () = msg_send![&*card, setAccessibilityHelp: &*NSString::from_str(
-                    if kind == Kind::File && !quick_look_file(&card.ivars().path) { "Reveal in Finder" } else { "Open preview" }
+                    if kind == Kind::File { "Reveal in Finder" } else { "Open preview" }
                 )];
             }
             host.addSubview(&card);
@@ -963,18 +870,5 @@ impl MediaView {
             y += row_height;
         }
         y
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Path, quick_look_extension};
-
-    #[test]
-    fn quick_look_uses_common_document_and_image_formats() {
-        assert!(quick_look_extension(Path::new("/tmp/report.PDF")));
-        assert!(quick_look_extension(Path::new("/tmp/photo.heic")));
-        assert!(!quick_look_extension(Path::new("/tmp/archive.zip")));
-        assert!(!quick_look_extension(Path::new("/tmp/no-extension")));
     }
 }

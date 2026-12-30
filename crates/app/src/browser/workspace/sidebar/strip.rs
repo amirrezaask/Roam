@@ -9,7 +9,6 @@ type TabItem = (
     bool,
     Option<Id>,
     usize,
-    bool,
 );
 type UsagePane = (Id, String, Option<i32>, bool);
 type RailItem = (Id, String, bool, f32, f32, f32, f32);
@@ -28,10 +27,6 @@ pub(super) struct Toolbar {
     pane_top: f32,
     width: f32,
     usage: std::collections::BTreeMap<Id, Vec<UsagePane>>,
-    menu_bookmarks: Vec<(String, String)>,
-    menu_history: Vec<(String, String)>,
-    menu_closed: Vec<(String, String)>,
-    favorites_bar: bool,
     rail: Vec<RailItem>,
     tabs: Vec<TabItem>,
     private: bool,
@@ -49,13 +44,11 @@ pub(super) struct Toolbar {
     right_sidebar: bool,
     back: bool,
     forward: bool,
-    back_history: Vec<browser_engine::HistoryEntry>,
-    forward_history: Vec<browser_engine::HistoryEntry>,
     loading: bool,
     progress: u8,
 }
 
-// The native editor formats the origin while retaining the complete URL for editing.
+// Keep the origin legible at rest. The native editor receives the full URL.
 fn address_label(value: &str) -> String {
     if value.is_empty() || value == HOME {
         return String::new();
@@ -65,17 +58,19 @@ fn address_label(value: &str) -> String {
         .filter(|url| matches!(url.scheme(), "http" | "https"))
         .map_or_else(
             || value.to_owned(),
-            |mut url| {
-                let _ = url.set_username("");
-                let _ = url.set_password(None);
-                url.to_string()
+            |url| {
+                let origin = url.origin().ascii_serialization();
+                origin
+                    .strip_prefix("https://")
+                    .unwrap_or(&origin)
+                    .to_owned()
             },
         )
 }
 
 impl Workspace {
     pub(in crate::browser) fn chrome_height(&self) -> f32 {
-        BAR + (if self.horizontal() { 36. } else { 0. }) + self.favorites_height()
+        BAR + if self.horizontal() { 36. } else { 0. }
     }
     pub(in crate::browser) fn horizontal(&self) -> bool {
         self.tabs.len() > 1 && self.prefs.look.tabs == "Horizontal"
@@ -202,7 +197,37 @@ impl Window {
         if ws.horizontal() {
             let rows = ws.topic_rows(&ws.members());
             let active = ws.displayed().key;
-            for row in rows {
+            let index = rows
+                .iter()
+                .position(|row| match *row {
+                    Row::Tab(k) => k == active,
+                    Row::Topic(k) => ws
+                        .side
+                        .topics
+                        .header(k)
+                        .is_some_and(|g| g.collapsed && g.keys.contains(&active)),
+                    _ => false,
+                })
+                .unwrap_or_default();
+            let min_width = if ws.side.topics.groups.is_empty() {
+                116.
+            } else {
+                96.
+            };
+            let count = rows
+                .len()
+                .min(((w - 16.) / min_width).floor().max(1.) as usize);
+            let start = index.saturating_sub(count / 2).min(rows.len() - count);
+            let mut visible = rows[start..start + count].to_vec();
+            if count > 1
+                && let Some(group) = ws.side.topics.containing(active)
+                && !group.suggested
+                && !group.collapsed
+                && !visible.contains(&Row::Topic(group.keys[0]))
+            {
+                visible[0] = Row::Topic(group.keys[0]);
+            }
+            for row in visible {
                 match row {
                     Row::Topic(key) => {
                         let Some(g) = ws.side.topics.header(key) else {
@@ -224,7 +249,6 @@ impl Window {
                             false,
                             Some(key),
                             g.keys.len(),
-                            false,
                         ));
                     }
                     Row::Tab(key) => {
@@ -247,7 +271,6 @@ impl Window {
                             icon.favicon.is_some_and(|id| ws.side.icons[&id].dark),
                             group,
                             0,
-                            t.pinned,
                         ));
                     }
                     _ => {}
@@ -292,10 +315,6 @@ impl Window {
             pane_top: ws.area.get().y,
             width: w,
             usage,
-            menu_bookmarks: ws.menu_bookmarks(),
-            menu_history: ws.menu_history(),
-            menu_closed: ws.menu_closed(),
-            favorites_bar: ws.side.library.favorites_bar,
             rail,
             tabs,
             private: browser_engine::private_window(),
@@ -313,8 +332,6 @@ impl Window {
             right_sidebar: ws.side.right(),
             back: self.nav.back,
             forward: self.nav.forward,
-            back_history: self.engine.history_entries(ws.id(), false),
-            forward_history: self.engine.history_entries(ws.id(), true),
             loading: self.nav.loading,
             progress: self.nav.progress,
         };
@@ -343,19 +360,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn editor_address_preserves_paths_and_omits_credentials() {
+    fn resting_address_distinguishes_origins_and_omits_credentials() {
         assert_eq!(address_label(HOME), "");
         assert_eq!(
             address_label("https://user:pass@example.org:8443/path?q=1"),
-            "https://example.org:8443/path?q=1"
+            "example.org:8443"
         );
-        assert_eq!(
-            address_label("http://[::1]:8000/test"),
-            "http://[::1]:8000/test"
-        );
-        assert_eq!(
-            address_label("https://example.org/"),
-            "https://example.org/"
-        );
+        assert_eq!(address_label("http://[::1]:8000/test"), "http://[::1]:8000");
+        assert_eq!(address_label("https://example.org/"), "example.org");
     }
 }

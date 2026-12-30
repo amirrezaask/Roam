@@ -109,40 +109,6 @@ impl State {
             None
         }
     }
-    // Clearing changes history records only. In-progress and choosing downloads remain.
-    fn clear_finished(&mut self, scope: &Option<PathBuf>) {
-        if self.last_scope.as_ref() != Some(scope) {
-            return;
-        }
-        let before = self.records.len();
-        self.records.retain(|_, record| {
-            &record.scope != scope
-                || !matches!(
-                    record.status,
-                    Status::Complete | Status::Failed | Status::Canceled
-                )
-        });
-        if self.records.len() != before {
-            self.snapshot_changed();
-            self.persist(scope);
-        }
-    }
-    fn remove_finished(&mut self, id: u64, scope: &Option<PathBuf>) {
-        if self.last_scope.as_ref() != Some(scope) {
-            return;
-        }
-        if self.records.get(&id).is_some_and(|r| {
-            &r.scope == scope
-                && matches!(
-                    r.status,
-                    Status::Complete | Status::Failed | Status::Canceled
-                )
-        }) {
-            self.records.remove(&id);
-            self.snapshot_changed();
-            self.persist(scope);
-        }
-    }
     fn load(&mut self, scope: &Option<PathBuf>) {
         let Some(dir) = scope else { return };
         if self.loaded.contains(dir) {
@@ -349,22 +315,9 @@ pub(super) fn pump() {
         if !unsafe { roam_download_command(&mut command) } {
             break;
         }
-        if command.action == 4 {
-            STATE.with(|state| {
-                state
-                    .borrow_mut()
-                    .remove_finished(command.id, &crate::data_dir())
-            });
-            continue;
-        }
-        if command.action == 3 {
-            STATE.with(|state| state.borrow_mut().clear_finished(&crate::data_dir()));
-            continue;
-        }
         let (cancel, reveal) = STATE.with(|state| {
             let state = state.borrow();
-            let scope = crate::data_dir();
-            let record = state.records.get(&command.id).filter(|r| r.scope == scope);
+            let record = state.records.get(&command.id);
             let cancel = (command.action == 1
                 && record.is_some_and(|r| r.status == Status::Active))
             .then(|| state.active.get(&command.id).cloned())
@@ -533,51 +486,6 @@ mod tests {
             panic!("expected normal snapshot")
         };
         assert!(!String::from_utf8_lossy(&returned).contains("private-file"));
-    }
-
-    #[test]
-    fn clearing_finished_removes_only_current_scope_records() {
-        let dir =
-            std::env::temp_dir().join(format!("roam-clear-download-check-{}", std::process::id()));
-        std::fs::create_dir(&dir).unwrap();
-        let file = dir.join("download.txt");
-        std::fs::write(&file, b"keep this file").unwrap();
-        let normal = Some(dir.clone());
-        let mut state = State::default();
-        for (status, scope) in [
-            (Status::Complete, normal.clone()),
-            (Status::Failed, normal.clone()),
-            (Status::Canceled, normal.clone()),
-            (Status::Active, normal.clone()),
-            (Status::Choosing, normal.clone()),
-            (Status::Complete, None),
-        ] {
-            let id = state.allocate();
-            state.records.insert(
-                id,
-                Record {
-                    id,
-                    status,
-                    scope,
-                    name: format!("file-{id}"),
-                    path: file.to_string_lossy().into_owned(),
-                    received: 0,
-                    total: 0,
-                },
-            );
-        }
-        // A stale view must not clear another profile's history.
-        state.last_scope = Some(normal.clone());
-        state.clear_finished(&None);
-        assert_eq!(state.records.len(), 6);
-        state.clear_finished(&normal);
-        assert_eq!(state.records.keys().copied().collect::<Vec<_>>(), [4, 5, 6]);
-        assert!(state.dirty);
-        assert_eq!(std::fs::read(&file).unwrap(), b"keep this file");
-        state.remove_finished(4, &normal);
-        state.remove_finished(6, &normal);
-        assert!(state.records.contains_key(&4) && state.records.contains_key(&6));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

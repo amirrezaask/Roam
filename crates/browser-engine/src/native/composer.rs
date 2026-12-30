@@ -26,8 +26,6 @@ macro_rules! send {
     }};
 }
 
-mod attachments;
-
 fn object(class_name: &CStr) -> Object {
     let class = AnyClass::get(class_name).expect("AppKit class is available");
     send![class, new]
@@ -204,8 +202,6 @@ struct Controls {
     surface: Retained<ComposerSurface>,
     editor_scroll: Object,
     chips: Object,
-    collection: Object,
-    attachment_source: Retained<attachments::AttachmentSource>,
     queue: Object,
     suggestions: Object,
     editing_label: Object,
@@ -245,32 +241,14 @@ fn button(root: &ComposerView, title: &str, symbol: Option<&str>, tip: &str, tag
         let primary: Object = unsafe { Retained::from_raw(raw).expect("retained button") };
         let _: () = send![&*primary, setComposerPrimaryBlue: tag == 6];
         primary
-    } else if (1..=4).contains(&tag) {
-        let allocated: Allocated<AnyObject> = send![class!(NSPopUpButton), alloc];
-        let popup: Object = send![allocated, initWithFrame: NSRect::ZERO, pullsDown: true];
-        let menu = object(c"NSMenu");
-        let _: () = send![&*menu, setDelegate: root];
-        let _: () = send![&*menu, setAutoenablesItems: false];
-        let item: Object = send![send_alloc_menu_item(), initWithTitle: &*ns(title), action: None::<objc2::runtime::Sel>, keyEquivalent: &*ns("")];
-        if let Some(symbol) = symbol {
-            let image: Option<Object> = send![class!(NSImage), imageWithSystemSymbolName: &*ns(symbol), accessibilityDescription: &*ns(tip)];
-            if let Some(image) = image {
-                let _: () = send![&*item, setImage: &*image];
-            }
-        }
-        let _: () = send![&*menu, addItem: &*item];
-        let _: () = send![&*popup, setMenu: &*menu];
-        popup
     } else {
         object(c"NSButton")
     };
     let _: () = send![&*b, setBordered: false];
     let _: () = send![&*b, setTitle: &*ns(title)];
     let _: () = send![&*b, setFont: &*super::font(12.0, 0.23)];
-    if !(1..=4).contains(&tag) {
-        let _: () = send![&*b, setTarget: root];
-        let _: () = send![&*b, setAction: sel!(composerAction:)];
-    }
+    let _: () = send![&*b, setTarget: root];
+    let _: () = send![&*b, setAction: sel!(composerAction:)];
     let _: () = send![&*b, setTag: tag];
     if let Some(symbol) = symbol {
         let image: Option<Object> = send![class!(NSImage), imageWithSystemSymbolName: &*ns(symbol), accessibilityDescription: &*ns(tip)];
@@ -333,8 +311,6 @@ impl Composer {
         document(&editor_scroll, &editor);
         let chips = scroll();
         let _: () = send![&*chips, setHasHorizontalScroller: true];
-        let (collection, attachment_source) = attachments::collection();
-        document(&chips, &collection);
         let queue = scroll();
         let _: () = send![&*queue, setHasVerticalScroller: true];
         let suggestions = flipped_document();
@@ -379,8 +355,6 @@ impl Composer {
                 surface,
                 editor_scroll,
                 chips,
-                collection,
-                attachment_source,
                 queue,
                 suggestions,
                 editing_label,
@@ -404,7 +378,6 @@ impl Composer {
         *core.root.ivars().core.borrow_mut() = Rc::downgrade(&core);
         *core.editor.ivars().core.borrow_mut() = Rc::downgrade(&core);
         *core.controls.surface.ivars().core.borrow_mut() = Rc::downgrade(&core);
-        *core.controls.attachment_source.ivars().core.borrow_mut() = Rc::downgrade(&core);
         let types = object(c"NSMutableArray");
         for name in ["public.file-url", "public.png", "public.tiff"] {
             let _: () = send![&*types, addObject: &*ns(name)];
@@ -907,49 +880,43 @@ fn file_name(path: &str) -> String {
 impl Core {
     fn rebuild_chips(&self) {
         let paths = self.state.borrow().attachments.clone();
-        let width: f64 = paths
-            .iter()
-            .map(|path| attachments::item_width(path) + 6.0)
-            .sum();
-        frame(
-            &self.controls.collection,
-            rect(0.0, 0.0, width.max(1.0), 44.0),
-        );
-        let _: () = send![&*self.controls.collection, reloadData];
-    }
-
-    fn attachment_view(&self, index: usize, path: &str) -> Object {
-        let name = file_name(path);
-        let width = attachments::item_width(path);
-        let panel = ComposerSurface::new(MainThreadMarker::new().expect("main thread"), 10.0);
-        frame(&panel, rect(0.0, 0.0, width, 40.0));
-        let preview = button(
-            &self.root,
-            &name,
-            None,
-            &format!("Preview {path}"),
-            1000 + index as isize,
-        );
-        let _: () = send![&*preview, setImagePosition: 2_isize];
-        let workspace: Object = send![class!(NSWorkspace), sharedWorkspace];
-        let icon: Option<Object> = send![&*workspace, iconForFile: &*ns(path)];
-        if let Some(icon) = icon {
-            let _: () = send![&*preview, setImage: &*icon];
+        let doc = flipped_document();
+        let mut x = 0.0;
+        for (i, path) in paths.iter().enumerate() {
+            let name = file_name(path);
+            let width = (name.chars().count() as f64 * 7.0 + 67.0).clamp(82.0, 220.0);
+            let panel = ComposerSurface::new(MainThreadMarker::new().expect("main thread"), 10.0);
+            frame(&panel, rect(x, 2.0, width, 40.0));
+            let preview = button(
+                &self.root,
+                &name,
+                None,
+                &format!("Preview {path}"),
+                1000 + i as isize,
+            );
+            let _: () = send![&*preview, setImagePosition: 2_isize];
+            let workspace: Object = send![class!(NSWorkspace), sharedWorkspace];
+            let icon: Option<Object> = send![&*workspace, iconForFile: &*ns(path)];
+            if let Some(icon) = icon {
+                let _: () = send![&*preview, setImage: &*icon];
+            }
+            frame(&preview, rect(3.0, 3.0, width - 27.0, 34.0));
+            let remove = button(
+                &self.root,
+                "",
+                Some("xmark"),
+                &format!("Remove attachment {path}"),
+                100 + i as isize,
+            );
+            frame(&remove, rect(width - 26.0, 8.0, 24.0, 24.0));
+            add(&panel, &preview);
+            add(&panel, &remove);
+            add(&doc, &panel);
+            x += width + 6.0;
         }
-        frame(&preview, rect(3.0, 3.0, width - 27.0, 34.0));
-        let remove = button(
-            &self.root,
-            "",
-            Some("xmark"),
-            &format!("Remove attachment {path}"),
-            100 + index as isize,
-        );
-        let _: () = send![&*remove, setEnabled: !truth(&self.state.borrow().model, "disabled")];
-        frame(&remove, rect(width - 26.0, 8.0, 24.0, 24.0));
-        add(&panel, &preview);
-        add(&panel, &remove);
-        // SAFETY: Transfer the retained NSView subclass as an Objective-C object.
-        unsafe { Retained::from_raw(Retained::into_raw(panel).cast()).expect("retained view") }
+        let width = self.state.borrow().width;
+        frame(&doc, rect(0.0, 0.0, x.max(width - 32.0), 44.0));
+        document(&self.controls.chips, &doc);
     }
     fn rebuild_queue(&self) {
         let (queue, width, disabled) = {
@@ -1766,7 +1733,7 @@ impl Core {
         let menu = self.permission_choices();
         self.show_menu(&menu, &self.controls.permission);
     }
-    fn options_choices(&self) -> Object {
+    fn options_menu(&self) {
         let model = self.state.borrow().model.clone();
         let menu = self.menu("Composer options");
         let voice_hidden: bool = send![&*self.controls.voice, isHidden];
@@ -1850,13 +1817,9 @@ impl Core {
             Some(Command::Run("directory".into())),
             "",
         );
-        menu
-    }
-    fn options_menu(&self) {
-        let menu = self.options_choices();
         self.show_menu(&menu, &self.controls.more);
     }
-    fn attach_choices(&self) -> Object {
+    fn attach_menu(&self) {
         let menu = self.menu("Attach context");
         self.menu_item(
             &menu,
@@ -1901,100 +1864,7 @@ impl Core {
             Some(Command::Paste),
             "",
         );
-        menu
-    }
-    fn attach_menu(&self) {
-        let menu = self.attach_choices();
         self.show_menu(&menu, &self.controls.attach);
-    }
-    fn model_choices(&self) -> Object {
-        let state = self.state.borrow().model.clone();
-        let menu = self.menu("Model");
-        self.menu_item(
-            &menu,
-            "Reasoning effort…",
-            false,
-            true,
-            Some(Command::Run("effort".into())),
-            "",
-        );
-        self.menu_separator(&menu);
-        for entry in array(&state, "models") {
-            if truth(&entry, "hidden") {
-                continue;
-            }
-            let mut id = value_string(&entry, "model");
-            if id.is_empty() {
-                id = value_string(&entry, "id");
-            }
-            if id.is_empty() {
-                continue;
-            }
-            let name = value_string(&entry, "displayName");
-            let title = model_name(if name.is_empty() { &id } else { &name });
-            let selected = value_string(&state, "model") == id
-                || value_string(&state, "model") == value_string(&entry, "id");
-            self.menu_item(
-                &menu,
-                &title,
-                selected,
-                true,
-                Some(Command::Model(id)),
-                &value_string(&entry, "description"),
-            );
-        }
-        menu
-    }
-    fn update_button_menu(&self, destination: &AnyObject) {
-        let tag = [
-            &self.controls.attach,
-            &self.controls.model,
-            &self.controls.permission,
-            &self.controls.more,
-        ]
-        .iter()
-        .position(|button| {
-            let menu: Option<Object> = send![&***button, menu];
-            menu.is_some_and(|menu| {
-                std::ptr::eq(&*menu as *const AnyObject, destination as *const AnyObject)
-            })
-        })
-        .map_or(0, |index| index + 1);
-        if tag == 0 {
-            return;
-        }
-        self.close_popover();
-        let (source, button, symbol) = match tag {
-            1 => (self.attach_choices(), &self.controls.attach, Some("plus")),
-            2 => (self.model_choices(), &self.controls.model, None),
-            3 => (self.permission_choices(), &self.controls.permission, None),
-            4 => (
-                self.options_choices(),
-                &self.controls.more,
-                Some("slider.horizontal.3"),
-            ),
-            _ => return,
-        };
-        let title: Option<Retained<NSString>> = send![&**button, title];
-        let title = title.map_or_else(String::new, |s| s.to_string());
-        let _: () = send![destination, removeAllItems];
-        let heading: Object = send![send_alloc_menu_item(), initWithTitle: &*ns(&title), action: None::<objc2::runtime::Sel>, keyEquivalent: &*ns("")];
-        if let Some(symbol) = symbol {
-            let image: Option<Object> = send![class!(NSImage), imageWithSystemSymbolName: &*ns(symbol), accessibilityDescription: None::<&NSString>];
-            if let Some(image) = image {
-                let _: () = send![&*heading, setImage: &*image];
-            }
-        }
-        let _: () = send![destination, addItem: &*heading];
-        loop {
-            let count: usize = send![&*source, numberOfItems];
-            if count == 0 {
-                break;
-            }
-            let item: Object = send![&*source, itemAtIndex: 0_isize];
-            let _: () = send![&*source, removeItemAtIndex: 0_isize];
-            let _: () = send![destination, addItem: &*item];
-        }
     }
     fn close_popover(&self) {
         let popover = {
@@ -2369,10 +2239,8 @@ impl Core {
         true
     }
     fn new_image_path(&self, extension: &str) -> Option<String> {
-        let root = crate::data_dir().unwrap_or_else(|| {
-            std::env::temp_dir().join(format!("roam-session-{}", std::process::id()))
-        });
-        let dir = root.join("Agent Attachments");
+        let home = std::env::var_os("HOME")?;
+        let dir = PathBuf::from(home).join("Library/Application Support/Roam/Agent Attachments");
         std::fs::create_dir_all(&dir).ok()?;
         let uuid: Object = send![class!(NSUUID), UUID];
         let name: Retained<NSString> = send![&*uuid, UUIDString];

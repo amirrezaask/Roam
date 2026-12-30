@@ -395,7 +395,7 @@ impl Workspace {
                         .side
                         .topics
                         .containing(tab.key)
-                        .filter(|g| !g.suggested && !tab.pinned && tab.visible_group().is_none())
+                        .filter(|g| !g.suggested)
                         .map(|g| (g.keys[0], g.name.clone(), g.collapsed)),
                     link,
                     group: tab.group,
@@ -410,89 +410,8 @@ impl Workspace {
             active,
         }
     }
-
-    pub(in crate::browser::workspace) fn check_group_snapshot(&self, group: Id) {
-        let snapshot = self.session_snapshot();
-        let encoded = serde_json::to_vec(&snapshot).unwrap();
-        let restored: Session = serde_json::from_slice(&encoded).unwrap();
-        assert!(restored == snapshot);
-        assert!(restored.groups.iter().any(|g| g.id == group));
-        assert_eq!(restored.tabs[restored.active].group, Some(group));
-    }
-
-    fn stage_session(&mut self, session: Session) -> bool {
-        let tabs: Vec<_> = session
-            .tabs
-            .into_iter()
-            .enumerate()
-            .filter(|(_, tab)| valid_link(&tab.link.url))
-            .collect();
-        if !tabs.is_empty() {
-            let mut groups = BTreeMap::new();
-            for mut group in session.groups {
-                let old = group.id;
-                if groups.contains_key(&old) {
-                    continue;
-                }
-                group.color %= 6;
-                group.icon %= ICONS.len();
-                group.id = self.side.key();
-                groups.insert(old, group.id);
-                self.side.groups.push(group);
-            }
-            let selected = tabs
-                .iter()
-                .position(|(original, _)| *original == session.active)
-                .unwrap_or(0);
-            let mut topics = BTreeMap::<Id, topics::Topic>::new();
-            for (index, (_, tab)) in tabs.into_iter().enumerate() {
-                // Pinned tabs live in the global section and cannot belong to a group.
-                let group = if tab.pinned {
-                    None
-                } else {
-                    tab.group.and_then(|id| groups.get(&id).copied())
-                };
-                let topic = tab.topic.clone();
-                let pinned = tab.pinned;
-                let key = self.stage_session_tab(tab, group, index == 0, index == selected);
-                if let Some((topic_id, name, collapsed)) = topic
-                    && !pinned
-                    && group.is_none()
-                    && !name.is_empty()
-                {
-                    topics
-                        .entry(topic_id)
-                        .or_insert_with(|| topics::Topic {
-                            name,
-                            collapsed,
-                            suggested: false,
-                            keys: Vec::new(),
-                        })
-                        .keys
-                        .push(key);
-                }
-            }
-            self.active = selected;
-            self.side.recent = std::iter::once(self.tabs[selected].key)
-                .chain(
-                    self.tabs
-                        .iter()
-                        .rev()
-                        .filter_map(|tab| (tab.key != self.tabs[selected].key).then_some(tab.key)),
-                )
-                .collect();
-            if self.prefs.look.topics != "Never" {
-                self.side
-                    .topics
-                    .groups
-                    .replace(topics.into_values().filter(|g| g.keys.len() >= 2).collect());
-            }
-            self.reveal();
-            return true;
-        }
-        false
-    }
 }
+
 impl Window {
     pub(in crate::browser) fn local_tick(&mut self, restore: bool, quitting: bool) {
         if self.initial.is_some() {
@@ -570,12 +489,66 @@ impl Window {
         if self.ws.side.secondary {
             return;
         }
-        if restore
-            && let Some(session) = self.ws.side.library.session.clone()
-            && self.ws.stage_session(session)
-        {
-            self.select(tx);
-            return;
+        if restore && let Some(session) = self.ws.side.library.session.clone() {
+            let tabs: Vec<_> = session
+                .tabs
+                .into_iter()
+                .enumerate()
+                .filter(|(_, tab)| valid_link(&tab.link.url))
+                .collect();
+            if !tabs.is_empty() {
+                let mut groups = BTreeMap::new();
+                for mut group in session.groups {
+                    let old = group.id;
+                    group.id = self.ws.side.key();
+                    groups.insert(old, group.id);
+                    self.ws.side.groups.push(group);
+                }
+                let selected = tabs
+                    .iter()
+                    .position(|(original, _)| *original == session.active)
+                    .unwrap_or(0);
+                let mut topics = BTreeMap::<Id, topics::Topic>::new();
+                for (index, (_, tab)) in tabs.into_iter().enumerate() {
+                    let group = tab.group.and_then(|id| groups.get(&id).copied());
+                    let topic = tab.topic.clone();
+                    let pinned = tab.pinned;
+                    let key = self
+                        .ws
+                        .stage_session_tab(tab, group, index == 0, index == selected);
+                    if let Some((topic_id, name, collapsed)) = topic
+                        && !pinned
+                        && !name.is_empty()
+                    {
+                        topics
+                            .entry(topic_id)
+                            .or_insert_with(|| topics::Topic {
+                                name,
+                                collapsed,
+                                suggested: false,
+                                keys: Vec::new(),
+                            })
+                            .keys
+                            .push(key);
+                    }
+                }
+                self.ws.active = selected;
+                self.ws.side.recent = std::iter::once(self.ws.tabs[selected].key)
+                    .chain(self.ws.tabs.iter().rev().filter_map(|tab| {
+                        (tab.key != self.ws.tabs[selected].key).then_some(tab.key)
+                    }))
+                    .collect();
+                if self.ws.prefs.look.topics != "Never" {
+                    self.ws
+                        .side
+                        .topics
+                        .groups
+                        .replace(topics.into_values().filter(|g| g.keys.len() >= 2).collect());
+                }
+                self.ws.reveal();
+                self.select(tx);
+                return;
+            }
         }
         let pins = self.ws.side.library.pinned.clone();
         for (favorite, link) in pins {
@@ -789,56 +762,6 @@ mod tests {
         assert_eq!(restored.active, 1);
         assert_eq!(restored.tabs[1].group, Some(7));
         assert!(restored.groups[0].collapsed);
-    }
-
-    #[test]
-    fn restore_remaps_groups_and_keeps_selection_and_pins_separate() {
-        let group = Group {
-            id: 70,
-            name: "Research".into(),
-            color: 2,
-            icon: 0,
-            collapsed: true,
-        };
-        let tab = |url: &str, group, pinned| SessionTab {
-            topic: None,
-            link: Link {
-                name: String::new(),
-                url: url.into(),
-            },
-            group,
-            pinned,
-            favorite: pinned,
-        };
-        let session = Session {
-            groups: vec![group.clone(), group],
-            tabs: vec![
-                tab("https://first.example/", Some(70), false),
-                tab("https://user:pass@invalid.example/", None, false),
-                tab("https://pinned.example/", Some(70), true),
-                tab("https://selected.example/", Some(70), false),
-                tab("https://unknown.example/", Some(999), false),
-            ],
-            active: 3,
-        };
-        let session = serde_json::from_slice(&serde_json::to_vec(&session).unwrap()).unwrap();
-        let mut ws = Workspace::new();
-        assert!(ws.stage_session(session));
-        assert_eq!(ws.side.groups.len(), 1);
-        let group = &ws.side.groups[0];
-        assert_eq!(group.name, "Research");
-        assert!(group.collapsed);
-        assert_eq!(ws.active, 2);
-        assert_eq!(ws.tabs[0].group, Some(group.id));
-        assert_eq!(ws.tabs[1].group, None);
-        assert!(ws.tabs[1].pinned && ws.tabs[1].favorite);
-        assert_eq!(ws.tabs[2].group, Some(group.id));
-        assert_eq!(ws.tabs[3].group, None);
-        let snapshot = ws.session_snapshot();
-        assert_eq!(snapshot.active, 2);
-        assert_eq!(snapshot.tabs[2].link.url, "https://selected.example/");
-        assert_eq!(snapshot.tabs[2].group, Some(group.id));
-        assert!(snapshot.groups[0].collapsed);
     }
 
     #[test]
