@@ -63,7 +63,14 @@ opt-level = 2
 [profile.dev.package.regex-syntax]
 opt-level = 2
 
+# Favor runtime performance over binary size and release build time.
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+
 # Cargo treats binaries consumed by the bundle build script as build dependencies.
 # Match release optimization so the app ships the same code as the standalone bins.
 [profile.release.build-override]
 opt-level = 3
+codegen-units = 1
