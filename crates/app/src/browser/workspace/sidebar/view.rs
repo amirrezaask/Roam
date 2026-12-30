@@ -1,3 +1,4 @@
+mod start;
 use super::*;
 use objc2::{
     AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
@@ -48,6 +49,7 @@ enum SidebarAction {
     Tab(Id),
     Topic(Id),
     Favorite(Id),
+    Shortcut(i32),
 }
 
 thread_local! {
@@ -71,6 +73,11 @@ define_class!(
         #[unsafe(method(roamTopic:))]
         fn topic(&self, sender: &NSButton) {
             ACTIONS.with(|q| q.borrow_mut().push(SidebarAction::Topic(sender.tag() as Id)));
+        }
+
+        #[unsafe(method(roamShortcut:))]
+        fn shortcut(&self, sender: &NSButton) {
+            ACTIONS.with(|q| q.borrow_mut().push(SidebarAction::Shortcut(sender.tag() as i32)));
         }
 
         #[unsafe(method(roamFavorite:))]
@@ -273,6 +280,7 @@ fn button(
         view.setImagePosition(NSCellImagePosition::ImageLeading);
     }
     let (key, selector) = match action {
+        SidebarAction::Shortcut(code) => (code as Id, sel!(roamShortcut:)),
         SidebarAction::Tab(k) => (k, sel!(roamTab:)),
         SidebarAction::Topic(k) => (k, sel!(roamTopic:)),
         SidebarAction::Favorite(k) => (k, sel!(roamFavorite:)),
@@ -294,6 +302,7 @@ impl Window {
         let changed = !actions.is_empty();
         for action in actions {
             match action {
+                SidebarAction::Shortcut(code) => self.command(code, tx),
                 SidebarAction::Tab(key) => self.tab_action(96, key, tx),
                 SidebarAction::Topic(key) => self.ws.side.topics.toggle(key),
                 SidebarAction::Favorite(key) => {
@@ -315,7 +324,15 @@ impl Window {
     pub(in crate::browser) fn render_sidebar(&self, root: &NSView, w: f32, h: f32, start: bool) {
         let mtm = MainThreadMarker::new().expect("sidebar is on the main thread");
         let old = root.subviews();
+        let mut start_offset = 0.;
         for view in old.iter() {
+            if start
+                && let Some(scroll) = view.downcast_ref::<objc2_app_kit::NSScrollView>()
+                && let Some(doc) = scroll.documentView()
+            {
+                let visible = doc.visibleRect();
+                start_offset = doc.bounds().size.height - visible.origin.y - visible.size.height;
+            }
             view.removeFromSuperview();
         }
         let ws = &self.ws;
@@ -434,89 +451,7 @@ impl Window {
         }
 
         if start {
-            let (left, width) = ws.home_rect(w);
-            let center = (h - ws.chrome_height()) * 0.39 + ws.chrome_height();
-            let columns = ((width - 40.) / 94.).floor().clamp(1., 8.) as usize;
-            let favorites: Vec<_> = ws
-                .tabs
-                .iter()
-                .filter(|t| t.favorite && t.key != active)
-                .filter_map(|t| Some((t.key, ws.label(t), ws.link(t)?.url)))
-                .filter(|(_, _, url)| url != HOME)
-                .take(columns)
-                .collect();
-            if favorites.is_empty() {
-                let title = NSTextField::new(mtm);
-                title.setFrame(rect(left, center - 30., width, 60.));
-                title.setStringValue(&NSString::from_str(if browser_engine::private_window() {
-                    "Private Browsing"
-                } else {
-                    "Roam"
-                }));
-                title.setFont(Some(&NSFont::boldSystemFontOfSize(
-                    if browser_engine::private_window() {
-                        27.
-                    } else {
-                        42.
-                    },
-                )));
-                title.setTextColor(Some(&theme.text.ns()));
-                title.setAlignment(NSTextAlignment::Center);
-                title.setEditable(false);
-                title.setSelectable(false);
-                title.setBordered(false);
-                title.setDrawsBackground(false);
-                root.addSubview(&title);
-            } else {
-                let x = left + (width - favorites.len() as f32 * 94.) / 2.;
-                let top = (center - 48.).max(ws.chrome_height() + 40.);
-                let title = NSTextField::new(mtm);
-                title.setFrame(rect(x + 11., top - 35., width.min(200.), 30.));
-                title.setStringValue(&NSString::from_str("Favorites"));
-                title.setFont(Some(&NSFont::boldSystemFontOfSize(21.)));
-                title.setTextColor(Some(&theme.text.ns()));
-                title.setEditable(false);
-                title.setSelectable(false);
-                title.setBordered(false);
-                title.setDrawsBackground(false);
-                root.addSubview(&title);
-                for (i, (key, label, _)) in favorites.into_iter().enumerate() {
-                    let x = x + i as f32 * 94.;
-                    plate(
-                        root,
-                        mtm,
-                        rect(x + 11., top, 72., 72.),
-                        &ws.prefs.accent().alpha(0.16).ns(),
-                        17.,
-                    );
-                    let initial = label
-                        .chars()
-                        .find(|c| c.is_alphanumeric())
-                        .unwrap_or('★')
-                        .to_uppercase()
-                        .collect::<String>();
-                    let favorite = button(
-                        mtm,
-                        rect(x + 11., top, 72., 72.),
-                        &initial,
-                        &NSFont::systemFontOfSize(34.),
-                        None,
-                        SidebarAction::Favorite(key),
-                    );
-                    root.addSubview(&favorite);
-                    let caption = NSTextField::new(mtm);
-                    caption.setFrame(rect(x + 3., top + 78., 88., 18.));
-                    caption.setStringValue(&NSString::from_str(&label));
-                    caption.setFont(Some(&NSFont::systemFontOfSize(12.)));
-                    caption.setTextColor(Some(&theme.text.ns()));
-                    caption.setAlignment(NSTextAlignment::Center);
-                    caption.setEditable(false);
-                    caption.setSelectable(false);
-                    caption.setBordered(false);
-                    caption.setDrawsBackground(false);
-                    root.addSubview(&caption);
-                }
-            }
+            self.render_start(root, w, h, start_offset, mtm);
         }
     }
 }
