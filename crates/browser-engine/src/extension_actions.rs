@@ -126,6 +126,7 @@ wrap_preference_observer! {
 
 unsafe extern "C" {
     fn roam_extension_actions(bytes: *const u8, len: usize);
+    fn roam_extension_probe_host() -> bool;
     fn roam_extension_probe() -> bool;
     fn roam_extension_click() -> *const c_char;
     fn roam_extension_show(width: i32, height: i32) -> *mut c_void;
@@ -157,6 +158,7 @@ impl Toolbar {
         unsafe {
             if close {
                 assert!(self.popup.is_some() && roam_extension_visible());
+                assert!(roam_extension_probe_host());
                 roam_extension_close();
             } else {
                 assert!(roam_extension_probe());

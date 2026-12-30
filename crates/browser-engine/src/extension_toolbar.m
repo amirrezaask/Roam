@@ -89,13 +89,26 @@ const char *roam_extension_click(void) {
     return selected.UTF8String;
 }
 
+// Chromium supplies fully composited pixels. Keep them out of AppKit's
+// vibrant foreground treatment.
+@interface RoamExtensionHost : NSView
+@end
+@implementation RoamExtensionHost
+- (BOOL)allowsVibrancy { return NO; }
+- (BOOL)isOpaque { return YES; }
+- (void)drawRect:(NSRect)dirty {
+    [NSColor.windowBackgroundColor setFill];
+    NSRectFill(dirty);
+}
+@end
+
 void *roam_extension_show(int width, int height) {
     if (!extensionAnchor.window || extensionAnchor.hiddenOrHasHiddenAncestor) return NULL;
     NSViewController *controller = [NSViewController new];
-    controller.view = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, width, height)];
+    controller.view = [[RoamExtensionHost alloc] initWithFrame:NSMakeRect(0, 0, width, height)];
     controller.view.wantsLayer = YES;
-    controller.view.layer.backgroundColor = NSColor.windowBackgroundColor.CGColor;
     extensionPopover = [NSPopover new];
+    extensionPopover.appearance = extensionAnchor.window.effectiveAppearance;
     extensionPopover.behavior = NSPopoverBehaviorTransient;
     extensionPopover.animates = !NSWorkspace.sharedWorkspace.accessibilityDisplayShouldReduceMotion;
     extensionPopover.contentViewController = controller;
@@ -108,6 +121,11 @@ bool roam_extension_visible(void) {
 void roam_extension_close(void) {
     [extensionPopover close];
     extensionPopover = nil;
+}
+
+bool roam_extension_probe_host(void) {
+    NSView *host = extensionPopover.contentViewController.view;
+    return host.isOpaque && !host.allowsVibrancy && !host.effectiveAppearance.allowsVibrancy;
 }
 
 bool roam_extension_probe(void) {
