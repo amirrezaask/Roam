@@ -98,11 +98,12 @@ impl Workspace {
         self.side.session_dirty |= changed;
     }
     pub(super) fn start() -> (Self, Engine) {
+        // Detect a new profile before SQLite creates files in it.
+        let prefs = preferences::Preferences::new();
         std::thread::scope(|scope| {
             // Profile reads and SQLite setup can overlap Chromium's main-thread
             // bootstrap. No page is created until both have finished.
             let profile = scope.spawn(|| (Sidebar::new(), bookmarks::Bookmarks::new()));
-            let prefs = preferences::Preferences::new();
             let engine = Engine::browser(prefs.startup.remember);
             let (side, bookmarks) = profile.join().unwrap();
             (Self::with_profile(prefs, side, bookmarks), engine)

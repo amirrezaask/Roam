@@ -22,16 +22,37 @@ impl ExtensionPage {
     }
 }
 
-fn first_offer(path: &Path, temporary: bool) -> bool {
-    if temporary || path.join("ply-bitwarden-offered").exists() {
-        return false;
+pub(super) fn bundled_bitwarden(profile: &Path, temporary: bool) -> Option<String> {
+    if temporary
+        || profile
+            .join("Default/Extensions")
+            .join(super::extension_actions::BITWARDEN)
+            .is_dir()
+    {
+        return None;
     }
-    match std::fs::File::create_new(path.join("roam-bitwarden-offered")) {
-        Ok(_) => true,
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => false,
-        Err(e) => {
-            eprintln!("Could not record Bitwarden offer: {e}");
-            false
+    let exe = std::env::current_exe().ok()?;
+    let path = exe.parent()?.parent()?.join("Resources/Bitwarden");
+    let value = path.to_str()?;
+    (path.join("manifest.json").is_file() && !value.contains(',')).then(|| value.to_owned())
+}
+
+pub(super) fn disable_password_saving(context: &RequestContext) {
+    let mut disabled = value_create().expect("CEF boolean");
+    disabled.set_bool(0);
+    for name in [
+        "credentials_enable_service",
+        "credentials_enable_autosignin",
+    ] {
+        // CEF requires a non-null output string. Default passes a null pointer.
+        let mut error = CefString::from("");
+        if context.set_preference(
+            Some(&CefString::from(name)),
+            Some(&mut disabled),
+            Some(&mut error),
+        ) == 0
+        {
+            eprintln!("Cannot disable Chromium {name}: {error}");
         }
     }
 }
@@ -80,19 +101,10 @@ wrap_client! {
 }
 
 unsafe extern "C" {
-    fn roam_offer_bitwarden();
     fn roam_extensions_unavailable(temporary: bool);
 }
 
 impl Engine {
-    pub(super) fn offer_bitwarden(&self) {
-        let profile = &self.runtime.profile;
-        if first_offer(&profile.path, profile.temporary()) {
-            // SAFETY: The first pane and AppKit event queue are ready on the main thread.
-            unsafe { roam_offer_bitwarden() };
-        }
-    }
-
     pub fn open_extensions(&self, page: ExtensionPage) {
         self.open_extension_url(page.url());
     }
@@ -155,20 +167,5 @@ impl Windows {
             None,
             None,
         )
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn only_offer_once_per_persistent_profile() {
-        let dir = std::env::temp_dir().join(format!("roam-offer-{}", std::process::id()));
-        std::fs::create_dir(&dir).unwrap();
-        assert!(!first_offer(&dir, true));
-        assert_eq!(dir.read_dir().unwrap().count(), 0);
-        assert!(first_offer(&dir, false));
-        assert!(!first_offer(&dir, false));
-        std::fs::remove_dir_all(dir).unwrap();
     }
 }

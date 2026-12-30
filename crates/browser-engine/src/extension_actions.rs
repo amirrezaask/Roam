@@ -10,7 +10,7 @@ use std::{
 };
 
 const SETTINGS: &str = "extensions.settings";
-const BITWARDEN: &str = "nngceckbapebfimnlniiiahkandclblb";
+pub(super) const BITWARDEN: &str = "nngceckbapebfimnlniiiahkandclblb";
 
 #[derive(serde::Serialize, PartialEq)]
 struct Action {

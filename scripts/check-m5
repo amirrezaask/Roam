@@ -32,6 +32,14 @@ with tempfile.TemporaryDirectory() as temp, HTTPServer(("127.0.0.1", 0), Site) a
     base = f"http://127.0.0.1:{server.server_port}"
     url = base + "/normal"
     launch(exe, root, url, url)
+    profile = root / "Chromium/Default"
+    prefs = json.loads((profile / "Preferences").read_text())
+    assert prefs["credentials_enable_service"] is False
+    assert prefs["credentials_enable_autosignin"] is False
+    secure = json.loads((profile / "Secure Preferences").read_text())
+    bitwarden = secure["extensions"]["settings"]["nngceckbapebfimnlniiiahkandclblb"]
+    assert not bitwarden.get("disable_reasons")
+    assert Path(bitwarden["path"]) == (exe.parents[1] / "Resources/Bitwarden").resolve()
     sidebar = root / "sidebar.json"
     assert not sidebar.exists() or not json.loads(sidebar.read_text()).get("session")
     startup = root / "startup.toml"

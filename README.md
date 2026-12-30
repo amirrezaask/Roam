@@ -29,7 +29,7 @@ To choose what goes where, press **⌘D** to split right or **⇧⌘D** to stack
 | Open a terminal alongside the focused pane | ⌃⌘T |
 | Open Chromium DevTools beside the page | ⌥⌘I |
 | Show the sidebar or list horizontal tabs | ⌘S |
-| Open the command palette | ⌘K |
+| Open the command palette | ⇧⌘P |
 | Open settings and keyboard shortcuts | ⌘, |
 
 Choose vertical or horizontal tabs in **Settings → Appearance**. Both layouts hide the tab bar when only one tab is open. See [browser controls](docs/development.md#browser-controls) for bookmarks, history, private windows and site permissions.
@@ -44,7 +44,7 @@ scripts/roam
 
 The first build fetches Rune, the Chromium Embedded Framework SDK and GhosttyKit. To open a specific page, run `scripts/roam https://rust-lang.org`.
 
-**Use test data only while Roam is in development.** Regular windows keep local history, bookmarks and download records. Website logins are temporary by default. In **Settings → Startup**, you can enable persistent logins and tab restoration separately. [Chrome extensions and Bitwarden](docs/extensions.md) require persistent logins and a restart.
+**Use test data only while Roam is in development.** Regular windows keep local history, bookmarks and download records. New profiles keep website logins and include [Bitwarden](docs/extensions.md). Sign in and unlock your vault to save passwords. Existing profiles keep their storage settings. Change website storage in **Settings → Startup** and restart Roam.
 
 ## Explore the project
 

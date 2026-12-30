@@ -1,0 +1,29 @@
+#!/bin/bash
+# Stage the official OSS release before signing. Keep its Chrome Web Store
+# identity stable across app moves and upgrades using the public manifest key.
+set -euo pipefail
+version=2026.11.2
+digest=cc2b928a0eb132266b60f495a672e3f3e46b5900b0033ce13546beb49004c28d
+key=MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAmqKbvreshyXRuN2gikeR1idqR6KL0Di89JZcMyD4bjJRZVmQO7aznSGSALIHzSAUGYocUYBNDOP5QAhImxXyQ1qG8+goXs93v9GzrNJETdVuCEhqBggC4/DFabryJZDiKvZ2Jl0DM7MsWdoybZPwrj70V3aJ/nVNOMkf868scNTMliwitCqqjT5baTANsG0DkZWQExD4lSXzSZHH9MEO8q0iZ7RRlNuGRBAkZgNV8FwZRsPKm/rwQ9dy3VpgLcmLp5GiMt+kAEncqKAkuRYnhVXXBsKqIyYTMjHSLkLnpfFySyOPLBdS617i/PGNiP/MT6Xy6z//v5NozUgaAZ4gJQIDAQAB
+archive="$CARGO_TARGET_DIR/oss-dist-chrome-$version.zip"
+stage=$(mktemp -d "$CARGO_TARGET_DIR/bitwarden.XXXXXXXX")
+trap 'rm -rf "$stage"' EXIT
+if [[ ! -f "$archive" ]]; then
+    curl -fsSL --retry 2 --max-time 120 --max-filesize 67108864 \
+        "https://github.com/bitwarden/clients/releases/download/browser-v$version/oss-dist-chrome-$version.zip" -o "$stage/download"
+    echo "$digest  $stage/download" | shasum -a 256 -c -
+    mv "$stage/download" "$archive"
+fi
+echo "$digest  $archive" | shasum -a 256 -c -
+unzip -q "$archive" -d "$stage/Bitwarden"
+plutil -insert key -string "$key" "$stage/Bitwarden/manifest.json"
+plutil -convert json "$stage/Bitwarden/manifest.json"
+rm -rf "${1:?}/Bitwarden"
+mv "$stage/Bitwarden" "$1/"
+cp scripts/licenses/bitwarden-GPL-3.0.txt "$1/"
+cat >"$1/Bitwarden.txt" <<NOTICE
+Bitwarden OSS browser extension $version, Copyright Bitwarden Inc.
+Distributed under GPL v3. See bitwarden-GPL-3.0.txt.
+Source and build instructions: https://github.com/bitwarden/clients/tree/browser-v$version
+Roam adds the Chrome extension public key to manifest.json for stable identity.
+NOTICE

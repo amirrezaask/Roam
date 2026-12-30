@@ -1,8 +1,10 @@
 # Chrome extensions in Roam
 
-In **Settings → Startup**, turn on **Keep website logins between launches** and restart Roam. Use the main window. Private windows, secondary processes that cannot acquire the profile lock and temporary sessions have no access to the persistent extension profile.
+New regular profiles keep website data and load Bitwarden automatically. For older profiles with temporary storage, enable **Settings → Startup → Keep website logins between launches** and restart. Private windows, secondary launches without the profile lock and temporary sessions stay isolated.
 
-On the first launch with persistent storage, choose **View Bitwarden** or **Skip**. You can reopen the [official listing](https://chromewebstore.google.com/detail/bitwarden-password-manage/nngceckbapebfimnlniiiahkandclblb) from **Extensions → Bitwarden in Chrome Web Store** at any time.
+Open the shield, sign in and unlock the vault. Bitwarden offers to save or update logins on supported sites. Confirm the prompt to save. Existing vault preferences and exclusions still apply. Roam disables Chromium password saving and automatic sign-in at startup. Existing Chromium passwords remain on disk and may still appear as fill suggestions.
+
+Roam ships the [Bitwarden OSS Chrome build](https://github.com/bitwarden/clients/releases/tag/browser-v2026.11.2). The build script checks the archive digest and adds its public extension key to keep the same identity when Roam moves. Bundled updates ship with Roam. Existing Web Store installations take precedence and keep their own update path.
 
 - To install, open **Extensions → Chrome Web Store**, choose an extension, click **Add to Chrome** and review the permission request. Chromium installs into Roam’s local profile. If the Store suggests switching browsers, dismiss that suggestion with **Don’t use Chrome**.
 - To load a local extension, choose **Extensions → Manage Extensions**, turn on **Developer mode**, click **Load unpacked** and select the folder containing `manifest.json`. Keep that folder in place.

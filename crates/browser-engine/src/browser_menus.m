@@ -131,14 +131,3 @@ void roam_extensions_unavailable(bool temporary) {
         : @"Try restarting Roam.";
     [alert beginSheetModalForWindow:root().window completionHandler:nil];
 }
-
-void roam_offer_bitwarden(void) {
-    NSAlert *alert = [NSAlert new];
-    alert.messageText = @"Add Bitwarden to Roam?";
-    alert.informativeText = @"Review Bitwarden in the Chrome Web Store, then choose Add to Chrome to install it in Roam. You can also find it later in the Extensions menu.";
-    [alert addButtonWithTitle:@"View Bitwarden"];
-    [alert addButtonWithTitle:@"Skip"].keyEquivalent = @"\e";
-    [alert beginSheetModalForWindow:root().window completionHandler:^(NSModalResponse response) {
-        if (response == NSAlertFirstButtonReturn) emit(147, 0, 0);
-    }];
-}

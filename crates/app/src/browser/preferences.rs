@@ -64,7 +64,7 @@ fn commands() -> Vec<Command> {
         (
             "Navigation",
             &[
-                ("Command Palette", 36, "⌘K"),
+                ("Command Palette", 36, "⇧⌘P"),
                 ("Open Address", 1, "⌘L"),
                 ("Find on Page", 139, "⌘F"),
                 ("Next Match", 141, "⌘G"),
@@ -362,6 +362,17 @@ fn write(path: &Path, value: &impl Serialize) -> Result<(), String> {
     }
     result.map_err(|e| e.to_string())
 }
+// Existing profiles without startup.toml used temporary storage. Only opt in
+// on an empty profile, and persist the choice before opening Chromium.
+fn initialize_storage(dir: &Path) -> std::io::Result<()> {
+    use std::io::Write;
+    fs::create_dir_all(dir)?;
+    if fs::read_dir(dir)?.next().is_none() {
+        fs::File::create_new(dir.join(FILES[2]))?.write_all(b"remember = true\n")?;
+    }
+    Ok(())
+}
+
 impl Preferences {
     pub fn new() -> Self {
         let dir = if cfg!(test) || browser_engine::private_window() {
@@ -371,6 +382,12 @@ impl Preferences {
                 .map(PathBuf::from)
                 .or_else(browser_engine::data_dir)
         };
+        if let Some(root) = &dir
+            && browser_engine::data_dir().as_ref() == Some(root)
+            && let Err(error) = initialize_storage(root)
+        {
+            eprintln!("Could not initialize website storage: {error}");
+        }
         let startup = dir
             .as_ref()
             .and_then(|d| read(&d.join(FILES[2]), true).ok())
@@ -673,8 +690,23 @@ mod tests {
         assert!(keys.complete(&commands).is_err());
     }
     #[test]
+    fn storage_only_defaults_on_for_new_profiles() {
+        let dir = std::env::temp_dir().join(format!("roam-storage-{}", std::process::id()));
+        initialize_storage(&dir).unwrap();
+        let startup = dir.join(FILES[2]);
+        assert!(read::<Startup>(&startup, false).unwrap().remember);
+        fs::write(&startup, "remember = false").unwrap();
+        initialize_storage(&dir).unwrap();
+        assert!(!read::<Startup>(&startup, false).unwrap().remember);
+        fs::rename(&startup, dir.join("config.toml")).unwrap();
+        initialize_storage(&dir).unwrap();
+        assert!(!startup.exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+    #[test]
     fn shortcuts_are_unique_and_contextual() {
         let mut p = Preferences::new();
+        assert_eq!(p.bindings()["Command Palette"], ["⇧⌘P"]);
         p.keys.browser.insert("New Tab".into(), vec!["⌘L".into()]);
         assert!(p.keys.complete(&p.commands).is_err());
         p.keys

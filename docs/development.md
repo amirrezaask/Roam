@@ -52,9 +52,9 @@ In persistent profiles use **Roam → Website Permissions…** to review locatio
 
 Press ⌥⌘P to review blocked requests, change site protections or add filter lists. See [M6 privacy](m6.md).
 
-Use ⌘K → Git Sync to connect a private repository, review local versions and restore settings. Automatic push starts off. See [M7 Git Sync](m7.md).
+Use ⇧⌘P → Git Sync to connect a private repository, review local versions and restore settings. Automatic push starts off. See [M7 Git Sync](m7.md).
 
-**Use test data only.** Normal windows retain history, saved groups, pins, favorites, bookmarks and finished download records. In Settings → Startup, opt into tab restoration or persistent logins independently. Website storage defaults to a disposable profile with mock Keychain. Persistent website storage uses macOS Keychain and may prompt after rebuilds.
+**Use test data only.** Normal windows retain history, saved groups, pins, favorites, bookmarks and finished download records. New profiles persist website logins. Temporary profiles use mock Keychain. Tab restoration remains opt-in. Persistent website storage uses macOS Keychain and may prompt after rebuilds.
 
 Use ⌃⌘T to open a [Ghostty terminal](m10.md) alongside the current pane. Configure the shell in Settings → Terminal.
 

@@ -164,7 +164,7 @@ wrap_client! {
 }
 // Mock Keychain is restricted to disposable storage.
 wrap_app! {
-    struct BrowserApp { temporary: bool }
+    struct BrowserApp { temporary: bool, bitwarden: Option<String>, }
     impl App {
         fn on_before_command_line_processing(
             &self,
@@ -180,6 +180,10 @@ wrap_app! {
                 {
                     cmd.append_switch_with_value(Some(&CefString::from("proxy-server")),
                         Some(&CefString::from(format!("http://127.0.0.1:{port}").as_str())));
+                }
+                if let Some(path) = &self.bitwarden {
+                    cmd.append_switch_with_value(Some(&CefString::from("load-extension")),
+                        Some(&CefString::from(path.as_str())));
                 }
                 if self.temporary && chromium_tabs::fixture()
                     && let Ok(root) = std::env::var("ROAM_DATA_DIR")
@@ -296,7 +300,10 @@ impl Engine {
             root_cache_path: path,
             ..Default::default()
         };
-        let mut app = BrowserApp::new(temporary);
+        let mut app = BrowserApp::new(
+            temporary,
+            extensions::bundled_bitwarden(&profile.path, temporary),
+        );
         assert_eq!(
             initialize(main, Some(&settings), Some(&mut app), std::ptr::null_mut()),
             1
@@ -372,10 +379,10 @@ impl Engine {
         eprintln!("probe window {number} scale {}", scale());
         if self.live {
             self.open_web_page(0);
+            extensions::disable_password_saving(self.context.as_ref().unwrap());
             if self.extension_profile {
                 self.extension_toolbar.watch(self.context.as_ref().unwrap());
             }
-            self.offer_bitwarden();
             return;
         }
         for index in 0..2 {

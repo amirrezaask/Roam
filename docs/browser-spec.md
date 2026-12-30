@@ -52,11 +52,11 @@ Use [live pane references](pane-interview.md#cross-pane-decisions) across tabs a
 - Default to expressive, fluid motion. Offer faster transitions and an option to disable animation.
 
 ## Navigation and commands
-- Center the ⌘K command palette in the window. Keep browser address editing in the toolbar. Accept URLs and Google searches by default. Allow changing engines and defining search aliases. Support > commands, @ open tabs, # tab groups and ! aliases such as !gh, !yt and !w.
+- Center the ⇧⌘P command palette in the window. Keep browser address editing in the toolbar. Accept URLs and Google searches by default. Allow changing engines and defining search aliases. Support > commands, @ open tabs, # tab groups and ! aliases such as !gh, !yt and !w.
 - ⌘T immediately selects an empty tab and focuses the toolbar address. ⌘Enter forces a new tab. ⌘F searches the current page with Chromium. Return or ⌘G advances through matches and Shift reverses direction.
 - By default, plain clicks navigate in place for same-site links and open an independent new pane for external links. Make this policy configurable. ⌘Click opens a new tab and ⌥Click uses the current pane. No Peek. Make placement configurable. New panes always receive focus and own independent navigation histories. Never automatically reuse a child pane. Defer pane locking.
 - Centralize browser actions in a command registry shared by the palette, shortcuts and menus. Plan for third-party command contributions later.
-- Default bindings are ⌘T empty tab, ⌘L edit focused URL, ⌘K commands, ⌘⇧T restore closed tab or pane, ⌘D split right, ⌘⇧D split down, ⌘⇧Enter toggle zoom, ⌘W close focused pane, ⌘⇧W close tab and ⌘S toggle sidebar.
+- Default bindings are ⌘T empty tab, ⌘L edit focused URL, ⇧⌘P commands, ⌘⇧T restore closed tab or pane, ⌘D split right, ⌘⇧D split down, ⌘⇧Enter toggle zoom, ⌘W close focused pane, ⌘⇧W close tab and ⌘S toggle sidebar.
 
 ## Canvas and shortcuts
 - Distribute available space proportionally across columns and within each stack. Allow arbitrarily small splits. Preserve manual proportions on window resize. Keep all tiles in view and send scrolling directly to the page. Wrap directional focus at boundaries. Keep pane overview disabled. Limit optional inactive-tab suspension to eligible browser content. Never suspend a shell or agent run on tab switch. Measure resource costs and verify CEF behavior. Restore the exact layout and previous focused pane when switching back to a tab.
