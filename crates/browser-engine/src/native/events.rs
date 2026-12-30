@@ -20,7 +20,9 @@ thread_local! {
     static COMMANDS: RefCell<VecDeque<Input>> = const { RefCell::new(VecDeque::new()) };
     static MONITOR: RefCell<Option<Retained<objc2::runtime::AnyObject>>> = const { RefCell::new(None) };
     static PRESSED_CLOSE: RefCell<Option<Retained<NSButton>>> = const { RefCell::new(None) };
+    static HEADER_PRESS: Cell<bool> = const { Cell::new(false) };
     static NEAR_EDGE: Cell<bool> = const { Cell::new(false) };
+    static RAIL_PRESS: Cell<bool> = const { Cell::new(false) };
     static LINK: Cell<(i32, f64)> = const { Cell::new((0, 0.0)) };
 }
 
@@ -329,6 +331,27 @@ fn handle(event: &NSEvent) -> bool {
         }
     }
 
+    if kind == NSEventType::LeftMouseDown {
+        let native_header = same_window(window, shell_window.as_deref())
+            && !modifiers.contains(NSEventModifierFlags::Control)
+            && tiles::header_control_at(event.locationInWindow());
+        HEADER_PRESS.with(|pressed| pressed.set(native_header));
+        if native_header {
+            return false;
+        }
+    } else if matches!(
+        kind,
+        NSEventType::LeftMouseDragged | NSEventType::LeftMouseUp
+    ) && HEADER_PRESS.with(|pressed| {
+        if kind == NSEventType::LeftMouseUp {
+            pressed.replace(false)
+        } else {
+            pressed.get()
+        }
+    }) {
+        return false;
+    }
+
     if !key {
         let p = shell.convertPoint_fromView(event.locationInWindow(), None);
         let y = if shell.isFlipped() {
@@ -354,25 +377,35 @@ fn handle(event: &NSEvent) -> bool {
             }
             return false;
         }
-        if kind == NSEventType::ScrollWheel {
-            if !in_rail {
+        // The sidebar outline and its scroll view own their native gestures.
+        // Keep forwarding a drag that began there even after leaving the rail.
+        if kind == NSEventType::LeftMouseDown {
+            RAIL_PRESS.with(|pressed| pressed.set(in_rail));
+            if in_rail {
                 return false;
             }
-            let scale = if event.hasPreciseScrollingDeltas() {
-                1.0
+        }
+        if matches!(
+            kind,
+            NSEventType::LeftMouseDragged | NSEventType::LeftMouseUp
+        ) && RAIL_PRESS.with(|pressed| {
+            if kind == NSEventType::LeftMouseUp {
+                pressed.replace(false)
             } else {
-                24.0
-            };
-            emit(87, (event.scrollingDeltaY() * scale) as f32, 0.0);
-            return true;
+                pressed.get()
+            }
+        }) {
+            return false;
+        }
+        if in_rail && matches!(kind, NSEventType::ScrollWheel | NSEventType::RightMouseDown) {
+            return false;
+        }
+        if kind == NSEventType::ScrollWheel {
+            return false;
         }
         if kind == NSEventType::RightMouseDown
             || (kind == NSEventType::LeftMouseDown && modifiers == NSEventModifierFlags::Control)
         {
-            if in_rail {
-                emit(88, p.x as f32, y as f32);
-                return true;
-            }
             if y < chrome_height {
                 return false;
             }
@@ -444,9 +477,6 @@ fn handle(event: &NSEvent) -> bool {
                     p.x as f32,
                     y as f32,
                 );
-                if in_rail {
-                    return true;
-                }
             }
         } else {
             emit(

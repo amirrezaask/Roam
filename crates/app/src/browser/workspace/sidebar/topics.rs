@@ -165,6 +165,16 @@ impl Topics {
         }
     }
 
+    // A manually grouped or pinned tab must leave its automatic topic immediately.
+    pub fn forget(&mut self, key: Id) {
+        for group in self.groups.iter_mut() {
+            group.keys.retain(|&member| member != key);
+        }
+        self.groups.retain(|group| group.keys.len() >= 2);
+        self.stale = true;
+        self.refresh_needed = true;
+    }
+
     pub fn dismiss(&mut self, key: Id) {
         if let Some(topic) = self.header(key) {
             let keys = topic.keys.clone();
@@ -422,7 +432,12 @@ impl Workspace {
         let mode = &self.prefs.look.topics;
         let panes = &self.panes;
         let sources = self.tabs.iter().filter_map(|t| {
-            if mode == "Never" || t.pinned || t.favorite || t.ids().nth(1).is_some() {
+            if mode == "Never"
+                || t.pinned
+                || t.favorite
+                || t.visible_group().is_some()
+                || t.ids().nth(1).is_some()
+            {
                 return None;
             }
             let n = panes.get(&t.focused())?.navigation()?;

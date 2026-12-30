@@ -1,4 +1,149 @@
 use super::*;
+
+type BookmarkVersion = (Option<std::path::PathBuf>, u64, i64);
+type MenuLinks = Vec<(String, String)>;
+
+#[derive(Default)]
+struct MenuCache {
+    bookmarks: Option<(BookmarkVersion, MenuLinks)>,
+    history: Option<(std::path::PathBuf, rusqlite::Connection, i64, MenuLinks)>,
+}
+
+thread_local! {
+    static MENU_CACHE: std::cell::RefCell<MenuCache> = std::cell::RefCell::default();
+}
+
+fn menu_rows(db: &rusqlite::Connection, query: &str) -> MenuLinks {
+    let Ok(mut statement) = db.prepare(query) else {
+        return Vec::new();
+    };
+    let Ok(rows) = statement.query_map([], |row| {
+        Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+    }) else {
+        return Vec::new();
+    };
+    let mut result = Vec::new();
+    for (title, url) in rows.flatten() {
+        if session::web_url(&url).is_none() || result.iter().any(|(_, seen)| seen == &url) {
+            continue;
+        }
+        let title = if title.trim().is_empty() {
+            url.clone()
+        } else {
+            title.replace(['\n', '\r'], " ")
+        };
+        result.push((title, url));
+        if result.len() == 30 {
+            break;
+        }
+    }
+    result
+}
+
+impl Workspace {
+    pub(in crate::browser::workspace) fn menu_bookmarks(&self) -> MenuLinks {
+        let Ok(db) = self.bookmarks.connection() else {
+            return Vec::new();
+        };
+        let version = db
+            .query_row("PRAGMA data_version", [], |row| row.get(0))
+            .unwrap_or_default();
+        let key = (
+            self.bookmarks.location(),
+            self.bookmarks.revision(),
+            version,
+        );
+        MENU_CACHE.with_borrow_mut(|cache| {
+            if let Some((old, rows)) = &cache.bookmarks
+                && *old == key
+            {
+                return rows.clone();
+            }
+            let rows = menu_rows(
+                db,
+                "SELECT title,url FROM bookmarks ORDER BY rowid DESC LIMIT 100",
+            );
+            cache.bookmarks = Some((key, rows.clone()));
+            rows
+        })
+    }
+
+    pub(in crate::browser::workspace) fn menu_history(&self) -> MenuLinks {
+        if browser_engine::private_window() {
+            return Vec::new();
+        }
+        let Some(path) = browser_engine::data_dir().map(|dir| dir.join("history.sqlite3")) else {
+            return Vec::new();
+        };
+        MENU_CACHE.with_borrow_mut(|cache| {
+            if cache.history.as_ref().is_none_or(|(old, ..)| *old != path) {
+                cache.history = rusqlite::Connection::open_with_flags(
+                    &path,
+                    rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY,
+                )
+                .ok()
+                .map(|db| (path, db, -1, Vec::new()));
+            }
+            let Some((_, db, version, rows)) = cache.history.as_mut() else {
+                return Vec::new();
+            };
+            let current = db
+                .query_row("PRAGMA data_version", [], |row| row.get(0))
+                .unwrap_or_default();
+            if current != *version {
+                *rows = menu_rows(
+                    db,
+                    "SELECT title,url FROM visits ORDER BY visited_at DESC,id DESC LIMIT 300",
+                );
+                *version = current;
+            }
+            rows.clone()
+        })
+    }
+
+    pub(in crate::browser::workspace) fn menu_closed(&self) -> MenuLinks {
+        if browser_engine::private_window() {
+            return Vec::new();
+        }
+        self.closed
+            .iter()
+            .rev()
+            .filter_map(|closed| {
+                let (title, url) = match closed {
+                    Closed::Pane(url) => (url.as_str(), url.as_str()),
+                    Closed::Tab { name, urls, .. } => (name.as_str(), urls.first()?.as_str()),
+                };
+                session::web_url(url)?;
+                Some((
+                    if title.is_empty() {
+                        url.to_owned()
+                    } else {
+                        title.replace(['\n', '\r'], " ")
+                    },
+                    url.to_owned(),
+                ))
+            })
+            .take(30)
+            .collect()
+    }
+}
+
+impl Window {
+    pub(in crate::browser::workspace) fn menu_links(&mut self, tx: &mut Tx) -> bool {
+        let mut changed = false;
+        while let Some(url) = self.engine.take_menu_url() {
+            let Ok(url) = destination(&url) else { continue };
+            if self.focused_kind() == PaneKind::Browser {
+                self.submit(&url, tx);
+            } else {
+                self.create_tab(&url, None, String::new(), tx);
+            }
+            changed = true;
+        }
+        changed
+    }
+}
+
 const LIBRARY_ACTIONS: &[(&str, i32)] = &[
     ("Bookmark Page…", 57),
     ("Search Bookmarks…", 58),
@@ -17,6 +162,25 @@ impl Window {
         self.ws.side.hide_at = None;
         let mut items: Vec<String> = match row {
             Row::Picker => self.ws.picker_items(),
+            Row::Reading => vec![
+                "Show Reading List…".into(),
+                if reading::expanded() {
+                    "Collapse Reading List"
+                } else {
+                    "Expand Reading List"
+                }
+                .into(),
+            ],
+            Row::ReadingItem(id) => vec![
+                "Open Page".into(),
+                if reading::is_read(id).unwrap_or(false) {
+                    "Mark as Unread"
+                } else {
+                    "Mark as Read"
+                }
+                .into(),
+                "Remove from Reading List".into(),
+            ],
             Row::Topic(key) => {
                 let Some(g) = self.ws.side.topics.header(key) else {
                     return;
@@ -30,7 +194,7 @@ impl Window {
                 };
                 vec![action.into(), "Ungroup Tabs".into(), "Close Tabs".into()]
             }
-            Row::Group(_) => [
+            Row::Group(k) => [
                 "New Tab in Group",
                 "Rename Group",
                 "Change Color",
@@ -39,6 +203,11 @@ impl Window {
                 "Ungroup Tabs",
                 "Close Group",
                 "Open in New Window",
+                if self.ws.group(k).is_some_and(|g| g.collapsed) {
+                    "Expand Group"
+                } else {
+                    "Collapse Group"
+                },
             ]
             .map(String::from)
             .to_vec(),
@@ -124,16 +293,124 @@ impl Window {
             }
             items.extend(LIBRARY_ACTIONS.iter().map(|(name, _)| (*name).to_owned()));
         }
-        for title in &mut items {
-            *title = title.replace(['\n', '\r'], " ");
+        // The native menu receives explicit actions and state. Group IDs remain
+        // stable when groups are reordered while a menu is open.
+        let mut entries = Vec::new();
+        for (index, title) in items.iter().enumerate() {
+            if matches!(row, Row::Tab(_)) && matches!(index, 3 | 4)
+                || matches!(row, Row::Group(_)) && matches!(index, 4 | 5 | 7)
+                || row == Row::Options && matches!(index, 1 | 4 | 5 | 8)
+            {
+                entries.push(serde_json::json!({"separator":true}));
+            }
+            let checked = title.starts_with("✓  ");
+            let title = title
+                .strip_prefix("✓  ")
+                .unwrap_or(title)
+                .replace(['\n', '\r'], " ");
+            let action = match row {
+                Row::Tab(_) if index >= 6 && TAB_GROUPS => self
+                    .ws
+                    .side
+                    .groups
+                    .get(index - 6)
+                    .and_then(|g| i32::try_from(g.id).ok())
+                    .and_then(|id| 1_000_000_i32.checked_add(id))
+                    .filter(|&id| id < 1_000_000_000),
+                Row::Options if index >= 8 && index < 8 + self.ws.side.library.saved.len() => self
+                    .ws
+                    .side
+                    .library
+                    .saved
+                    .get(index - 8)
+                    .and_then(|(g, _)| i32::try_from(g.id).ok())
+                    .and_then(|id| 1_000_000_000_i32.checked_add(id)),
+                Row::Options if index >= 8 + self.ws.side.library.saved.len() => LIBRARY_ACTIONS
+                    .get(index - 8 - self.ws.side.library.saved.len())
+                    .map(|(_, code)| 10_000 + code),
+                _ => Some(1000 + index as i32),
+            };
+            let Some(action) = action else { continue };
+            let icon = match row {
+                Row::Tab(_) => match index {
+                    0 => "pencil",
+                    1 => "pin",
+                    2 => "star",
+                    3 => "xmark",
+                    _ => "folder",
+                },
+                Row::Group(_) => match index {
+                    0 => "plus",
+                    1 => "pencil",
+                    2 => "paintpalette",
+                    3 => "square.grid.2x2",
+                    4 => "square.and.arrow.down",
+                    5 => "folder",
+                    6 => "xmark",
+                    7 => "macwindow",
+                    _ => "chevron.down",
+                },
+                Row::Topic(_) => "folder",
+                _ => "",
+            };
+            let shortcut_code = match row {
+                Row::Tab(_) if index == 0 => Some(35),
+                Row::Tab(_) if index == 3 => Some(29),
+                Row::Options if index == 0 => Some(34),
+                Row::Options if (10_000..1_000_000).contains(&action) => Some(action - 10_000),
+                _ => None,
+            };
+            let enabled = match row {
+                Row::Tab(key) if index == 4 => self
+                    .ws
+                    .index(key)
+                    .is_some_and(|i| self.ws.tabs[i].group.is_some()),
+                Row::Tab(key) if index >= 6 && TAB_GROUPS => self.ws.index(key).is_some_and(|i| {
+                    self.ws.tabs[i].group != self.ws.side.groups.get(index - 6).map(|g| g.id)
+                }),
+                Row::Group(key) if matches!(index, 4 | 7) => {
+                    self.ws.tabs.iter().any(|t| t.group == Some(key))
+                }
+                _ => true,
+            };
+            entries.push(serde_json::json!({"title":title,"action":action,"icon":icon,"checked":checked,"enabled":enabled,"shortcutCode":shortcut_code}));
         }
-        self.engine.menu(&items.join("\n"));
+        self.engine
+            .menu(&serde_json::to_string(&entries).expect("menu entries are serializable"));
     }
     pub(super) fn menu_action(&mut self, code: i32, tx: &mut Tx) {
         let Some(row) = self.ws.side.menu.take() else {
             return;
         };
-        let mut i = (code - 1000) as usize;
+        if row == Row::Options && (10_000..1_000_000).contains(&code) {
+            self.library_command(code - 10_000, tx);
+            return;
+        }
+        let mut i = if code >= 1_000_000_000 && row == Row::Options {
+            let Some(index) = self
+                .ws
+                .side
+                .library
+                .saved
+                .iter()
+                .position(|(g, _)| g.id == (code - 1_000_000_000) as Id)
+            else {
+                return;
+            };
+            8 + index
+        } else if code >= 1_000_000 && matches!(row, Row::Tab(_)) {
+            let Row::Tab(key) = row else { return };
+            let id = (code - 1_000_000) as Id;
+            if self.ws.group(id).is_some() {
+                self.ws.assign(key, Some(id));
+                self.ws.persist();
+            }
+            return;
+        } else if code >= 1000 {
+            (code - 1000) as usize
+        } else {
+            return;
+        };
         if !TAB_GROUPS {
             match row {
                 Row::Add | Row::Group(_) => return,
@@ -162,6 +439,17 @@ impl Window {
         }
         match row {
             Row::Picker => self.pick(i, tx),
+            Row::Reading => match i {
+                0 => self.show_reading_list(tx),
+                1 => reading::toggle_expanded(),
+                _ => {}
+            },
+            Row::ReadingItem(id) => match i {
+                0 => self.open_reading_item(id, tx),
+                1 => self.toggle_reading_item(id),
+                2 => self.remove_reading_item(id),
+                _ => {}
+            },
             Row::Topic(key) => match i {
                 0 => self.ws.side.topics.toggle(key),
                 1 => self.ws.side.topics.dismiss(key),
@@ -193,6 +481,7 @@ impl Window {
                         if TAB_GROUPS {
                             t.group = None;
                         }
+                        self.ws.side.topics.forget(k);
                     }
                     3 => {
                         self.close_tab(idx, tx);
@@ -243,27 +532,47 @@ impl Window {
                         self.ws.persist();
                     }
                     5 | 6 => {
-                        self.ws.side.groups.remove(idx);
+                        let keys: Vec<_> = self
+                            .ws
+                            .tabs
+                            .iter()
+                            .filter(|t| t.group == Some(k))
+                            .map(|t| t.key)
+                            .collect();
                         if i == 6 {
-                            if self.ws.tabs.iter().all(|t| t.group == Some(k)) {
+                            // A running job needs its own confirmation. Keep the group
+                            // intact until that confirmation has been resolved.
+                            if let Some(index) = keys
+                                .iter()
+                                .filter_map(|&key| self.ws.index(key))
+                                .find(|&index| {
+                                    self.ws.tabs[index]
+                                        .ids()
+                                        .any(|id| self.engine.job_running(id))
+                                })
+                            {
+                                self.close_tab(index, tx);
+                                return;
+                            }
+                            if keys.len() == self.ws.tabs.len() {
                                 self.create_tab(HOME, None, String::new(), tx);
                             }
-                            while let Some(idx) =
-                                self.ws.tabs.iter().position(|t| t.group == Some(k))
-                            {
-                                self.activate(idx, tx);
-                                self.command(29, tx);
-                            }
-                        } else {
-                            for t in &mut self.ws.tabs {
-                                if t.group == Some(k) {
-                                    t.group = None
+                            for key in keys {
+                                if let Some(index) = self.ws.index(key) {
+                                    self.close_tab(index, tx);
                                 }
                             }
+                        } else {
+                            for key in keys {
+                                self.ws.assign(key, None);
+                            }
                         }
+                        self.ws.side.groups.remove(idx);
                     }
+                    8 => self.ws.side.groups[idx].collapsed = !group.collapsed,
                     _ => {}
                 }
+                self.ws.persist();
             }
             _ => {
                 match i {

@@ -48,7 +48,7 @@ impl PortableFilters {
 fn is_portable(source: &str) -> bool {
     PORTABLE_LISTS.contains(&source)
 }
-#[derive(Default, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Debug, Default, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
 pub struct Exceptions {
     pub ads: bool,
@@ -61,12 +61,18 @@ struct Config {
     sites: BTreeMap<String, Exceptions>,
     lists: Vec<String>,
 }
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
+#[serde(default, deny_unknown_fields)]
 struct Change {
     host: String,
-    exceptions: Exceptions,
-    lists: Vec<String>,
+    exceptions: Option<Exceptions>,
+    lists: Option<Vec<String>>,
     force: bool,
+}
+
+/// Validate a source without opening it or making a network request.
+pub fn validate_source(source: &str) -> Result<(), String> {
+    lists::validate_source(source)
 }
 
 struct Rules {
@@ -251,18 +257,26 @@ impl Guard {
     }
     pub fn apply(&self, raw: &str) -> Result<(), String> {
         let change: Change = serde_json::from_str(raw).map_err(|e| e.to_string())?;
-        if !valid_sources(&change.lists) {
+        if change
+            .lists
+            .as_ref()
+            .is_some_and(|lists| !valid_sources(lists))
+        {
             return Err("Use up to eight HTTPS URLs or absolute file paths".into());
         }
         self.update_config(change.force, |config| {
-            if !change.host.is_empty() {
-                if change.exceptions == Exceptions::default() {
+            if !change.host.is_empty()
+                && let Some(exceptions) = change.exceptions
+            {
+                if exceptions == Exceptions::default() {
                     config.sites.remove(&change.host);
                 } else {
-                    config.sites.insert(change.host, change.exceptions);
+                    config.sites.insert(change.host, exceptions);
                 }
             }
-            config.lists = change.lists;
+            if let Some(lists) = change.lists {
+                config.lists = lists;
+            }
         })
     }
 
@@ -582,6 +596,24 @@ mod tests {
         assert!(g.import_filters(&bytes).is_err());
         assert_eq!(g.filter_revision(), revision);
         assert_eq!(g.state.read().unwrap().config.lists.len(), 8);
+    }
+
+    #[test]
+    fn site_and_list_edits_preserve_each_others_settings() {
+        let g = Guard::new(None);
+        g.apply(r#"{"lists":["https://easylist.to/easylist/easylist.txt"],"force":false}"#)
+            .unwrap();
+        g.apply(r#"{"host":"example.org","exceptions":{"ads":true,"cookies":false,"http":false}}"#)
+            .unwrap();
+        assert_eq!(g.state.read().unwrap().config.lists, [PORTABLE_LISTS[0]]);
+        g.apply(r#"{"lists":[],"force":true}"#).unwrap();
+        assert!(g.exceptions("example.org").ads);
+        g.apply(
+            r#"{"host":"example.org","exceptions":{"ads":false,"cookies":false,"http":false}}"#,
+        )
+        .unwrap();
+        assert_eq!(g.exceptions("example.org"), Exceptions::default());
+        assert!(g.state.read().unwrap().config.lists.is_empty());
     }
 
     #[test]

@@ -17,7 +17,7 @@ use objc2_foundation::{
 };
 use objc2_quartz_core::{CABasicAnimation, CAMediaTiming, CAMediaTimingFunction};
 
-use super::{dark_ui, duration, emit, mtm, root};
+use super::{dark_ui, duration, emit, mtm};
 use super::{tiles, toolbar};
 
 define_class!(
@@ -157,6 +157,39 @@ fn animate_open(view: &NSView) {
     layer.addAnimation_forKey(&animation, Some(&string("roam.opacity")));
 }
 
+pub(super) fn result_label() -> Retained<NSTextField> {
+    let label = NSTextField::labelWithString(&string(""), mtm());
+    label.setAlignment(NSTextAlignment::Center);
+    label.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(
+        12.0, 0.0,
+    )));
+    label.setTextColor(Some(&NSColor::secondaryLabelColor()));
+    label
+}
+
+pub(super) fn navigation() -> Retained<NSSegmentedControl> {
+    let navigation =
+        NSSegmentedControl::initWithFrame(NSSegmentedControl::alloc(mtm()), NSRect::ZERO);
+    navigation.setTrackingMode(NSSegmentSwitchTracking::Momentary);
+    navigation.setSegmentDistribution(NSSegmentDistribution::FillEqually);
+    navigation.setBorderShape(NSControlBorderShape::Capsule);
+    navigation.setSegmentCount(2);
+    for (index, symbol, title) in [
+        (0, "chevron.left", "Previous Match (⇧⌘G)"),
+        (1, "chevron.right", "Next Match (⌘G)"),
+    ] {
+        let title = string(title);
+        let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
+            &string(symbol),
+            Some(&title),
+        );
+        navigation.setImage_forSegment(image.as_deref(), index);
+        navigation.setToolTip_forSegment(Some(&title), index);
+    }
+    navigation.setEnabled(false);
+    navigation
+}
+
 fn make_find(pane: i32) -> Find {
     let allocated = FindTarget::alloc(mtm());
     // SAFETY: NSObject's initializer returns the initialized target.
@@ -182,32 +215,9 @@ fn make_find(pane: i32) -> Find {
         field.setDelegate(Some(ProtocolObject::from_ref(&*target)));
     }
     view.addSubview(&field);
-    let label = NSTextField::labelWithString(&string(""), mtm());
-    label.setAlignment(NSTextAlignment::Center);
-    label.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(
-        12.0, 0.0,
-    )));
-    label.setTextColor(Some(&NSColor::secondaryLabelColor()));
+    let label = result_label();
     view.addSubview(&label);
-    let navigation =
-        NSSegmentedControl::initWithFrame(NSSegmentedControl::alloc(mtm()), NSRect::ZERO);
-    navigation.setTrackingMode(NSSegmentSwitchTracking::Momentary);
-    navigation.setSegmentDistribution(NSSegmentDistribution::FillEqually);
-    navigation.setBorderShape(NSControlBorderShape::Capsule);
-    navigation.setSegmentCount(2);
-    for (index, symbol, title) in [
-        (0, "chevron.left", "Previous Match (⇧⌘G)"),
-        (1, "chevron.right", "Next Match (⌘G)"),
-    ] {
-        let title = string(title);
-        let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
-            &string(symbol),
-            Some(&title),
-        );
-        navigation.setImage_forSegment(image.as_deref(), index);
-        navigation.setToolTip_forSegment(Some(&title), index);
-    }
-    navigation.setEnabled(false);
+    let navigation = navigation();
     let done = NSButton::initWithFrame(NSButton::alloc(mtm()), NSRect::ZERO);
     done.setTitle(&string("Done"));
     done.setToolTip(Some(&string("Close Find (Esc)")));
@@ -289,43 +299,31 @@ pub(super) fn can_navigate() -> bool {
     state().is_some_and(|f| f.field.stringValue().length() > 0 && f.total != 0)
 }
 
+pub(super) fn header_height(width: f64, zoom: bool) -> f64 {
+    bar_layout(width, zoom).height
+}
+
 pub(super) fn position_find() {
     let Some(find) = state() else { return };
-    let Some(canvas) = tiles::canvas() else {
+    let Some((host, page, concealed)) = tiles::find_host(find.pane) else {
+        find.view.setHidden(true);
         return;
     };
-    let parent = root();
-    let area = canvas.frame();
-    let mut page = area;
-    for tile in &*canvas.subviews() {
-        let Some(info) = tiles::tile_info(&tile) else {
-            continue;
-        };
-        if info.pane != find.pane || info.concealed {
-            continue;
-        }
-        if let Some(body) = tile.subviews().firstObject()
-            && !body.isHidden()
-        {
-            page = parent.convertRect_fromView(body.bounds(), Some(&body));
-        }
-        break;
+    // SAFETY: The view remains retained while its current parent is inspected.
+    if !unsafe { find.view.superview() }.is_some_and(|parent| std::ptr::eq(&*parent, &*host)) {
+        find.view.removeFromSuperview();
+        host.addSubview(&find.view);
     }
-    let x = page.origin.x.max(area.origin.x);
-    let right = (page.origin.x + page.size.width).min(area.origin.x + area.size.width);
-    let width = (right - x).max(0.);
+    find.view.setHidden(concealed);
+    let width = page.size.width.max(0.);
     let layout = bar_layout(width, toolbar::pane_zoom());
-    let height = layout.height.min(area.size.height).min(page.size.height);
-    let y = if parent.isFlipped() {
+    let height = layout.height.min(page.size.height.max(0.));
+    let y = if host.isFlipped() {
         page.origin.y
     } else {
         page.origin.y + page.size.height - height
     };
-    let y = y.clamp(
-        area.origin.y,
-        area.origin.y + (area.size.height - height).max(0.),
-    );
-    let frame = rect(x, y, width, height);
+    let frame = rect(page.origin.x, y, width, height);
     if find.view.frame() != frame {
         find.view.setFrame(frame);
     }
@@ -405,7 +403,6 @@ pub extern "C" fn roam_find_show(pane: i32) {
         let find = make_find(pane);
         FIND.with(|state| *state.borrow_mut() = Some(find.clone()));
         tiles::set_find_pane(pane);
-        root().addSubview(&find.view);
         position_find();
         animate_open(&find.view);
     }
@@ -527,15 +524,19 @@ pub extern "C" fn roam_find_probe(pane: i32, step: i32) -> i32 {
     }) {
         return -1;
     }
-    let Some(canvas) = tiles::canvas() else {
+    let Some((host, page, concealed)) = tiles::find_host(pane) else {
         return -1;
     };
-    let area = canvas.frame();
     let frame = find.view.frame();
-    if frame.origin.x < area.origin.x
-        || frame.origin.y < area.origin.y
-        || frame.origin.x + frame.size.width > area.origin.x + area.size.width
-        || frame.origin.y + frame.size.height > area.origin.y + area.size.height
+    // SAFETY: The retained Find view is live throughout the probe.
+    let attached =
+        unsafe { find.view.superview() }.is_some_and(|parent| std::ptr::eq(&*parent, &*host));
+    if concealed
+        || !attached
+        || frame.origin.x < page.origin.x
+        || frame.origin.y < page.origin.y
+        || frame.origin.x + frame.size.width > page.origin.x + page.size.width
+        || frame.origin.y + frame.size.height > page.origin.y + page.size.height
     {
         return -1;
     }

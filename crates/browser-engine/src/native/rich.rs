@@ -1157,6 +1157,48 @@ fn draw_surfaces(state: &State) {
 
 use objc2_foundation::NSObjectProtocol;
 
+/// Replace selectable content while retaining selections in unchanged text.
+pub(super) fn replace_preserving_selection(
+    text_view: &NSTextView,
+    storage: &NSTextStorage,
+    out: &NSAttributedString,
+) {
+    // TextKit selections use UTF-16 offsets. Preserve ranges in unchanged text.
+    let selected = text_view.selectedRanges();
+    let old: Vec<u16> = storage.string().to_string().encode_utf16().collect();
+    let next: Vec<u16> = out.string().to_string().encode_utf16().collect();
+    let common = old.iter().zip(&next).take_while(|(a, b)| a == b).count();
+    let suffix = old[common..]
+        .iter()
+        .rev()
+        .zip(next[common..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    storage.beginEditing();
+    storage.setAttributedString(out);
+    storage.endEditing();
+    let mut restored = Vec::new();
+    for value in selected.iter() {
+        let Some(mut range) = value.get_range() else {
+            continue;
+        };
+        if suffix > 0 && range.location >= old.len() - suffix && range.location <= old.len() {
+            range.location = next.len() - (old.len() - range.location);
+        } else if range.location > common {
+            range.location = common.min(next.len());
+            range.length = 0;
+        }
+        range.location = range.location.min(next.len());
+        range.length = range.length.min(next.len() - range.location);
+        // SAFETY: The NSValue contains an NSRange for the text view's selection.
+        restored.push(unsafe { NSValue::valueWithRange(range) });
+    }
+    if !restored.is_empty() {
+        let ranges = NSArray::from_retained_slice(&restored);
+        text_view.setSelectedRanges(&ranges);
+    }
+}
+
 fn render(pane: &RoamRustRichPane, state: &mut State) {
     state.last_width = -1.;
     let out = plain("");
@@ -1310,40 +1352,7 @@ fn render(pane: &RoamRustRichPane, state: &mut State) {
         i += 1;
     }
 
-    // Restore the selection around a streaming edit using UTF-16 offsets, as TextKit does.
-    let selected = state.text.selectedRanges();
-    let old: Vec<u16> = state.storage.string().to_string().encode_utf16().collect();
-    let next: Vec<u16> = out.string().to_string().encode_utf16().collect();
-    let common = old.iter().zip(&next).take_while(|(a, b)| a == b).count();
-    let suffix = old[common..]
-        .iter()
-        .rev()
-        .zip(next[common..].iter().rev())
-        .take_while(|(a, b)| a == b)
-        .count();
-    state.storage.beginEditing();
-    state.storage.setAttributedString(&out);
-    state.storage.endEditing();
-    let mut restored = Vec::new();
-    for value in selected.iter() {
-        let Some(mut range) = value.get_range() else {
-            continue;
-        };
-        if suffix > 0 && range.location >= old.len() - suffix && range.location <= old.len() {
-            range.location = next.len() - (old.len() - range.location);
-        } else if range.location > common {
-            range.location = common.min(next.len());
-            range.length = 0;
-        }
-        range.location = range.location.min(next.len());
-        range.length = range.length.min(next.len() - range.location);
-        // SAFETY: The NSValue contains an NSRange for the text view's selection.
-        restored.push(unsafe { NSValue::valueWithRange(range) });
-    }
-    if !restored.is_empty() {
-        let ranges = NSArray::from_retained_slice(&restored);
-        state.text.setSelectedRanges(&ranges);
-    }
+    replace_preserving_selection(&state.text, &state.storage, &out);
 
     let mut previous = std::mem::take(&mut state.buttons);
     for (&key, block) in &state.blocks {

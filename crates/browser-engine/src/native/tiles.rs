@@ -7,8 +7,9 @@ use objc2::{AnyThread, ClassType, DefinedClass, MainThreadOnly, define_class, ms
 use objc2_app_kit::{
     NSAppearance, NSAppearanceCustomization, NSAutoresizingMaskOptions, NSBackingStoreType,
     NSBezierPath, NSButton, NSCellImagePosition, NSColor, NSCursor, NSFont, NSImage,
-    NSImageSymbolConfiguration, NSTrackingArea, NSTrackingAreaOptions, NSView, NSWindow,
-    NSWindowDelegate, NSWindowStyleMask,
+    NSImageSymbolConfiguration, NSStackView, NSStackViewDistribution, NSToolbar, NSToolbarDelegate,
+    NSToolbarItem, NSTrackingArea, NSTrackingAreaOptions, NSView, NSWindow, NSWindowController,
+    NSWindowDelegate, NSWindowStyleMask, NSWindowToolbarStyle,
 };
 use objc2_foundation::{
     NSArray, NSNotification, NSNumber, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
@@ -20,7 +21,7 @@ use objc2_quartz_core::{
 
 use super::{
     accent, address, address_hint, dark_ui, duration, emit, font, mtm, root, set_duration,
-    surface_focus, terminal, text_size, toolbar,
+    surface_focus, surfaces, terminal, text_size, toolbar,
 };
 
 fn rect(x: f64, y: f64, w: f64, h: f64) -> NSRect {
@@ -44,11 +45,19 @@ struct TileState {
     title: RefCell<Option<Retained<NSString>>>,
     icon: RefCell<Option<Retained<NSImage>>>,
     floating: RefCell<Option<Retained<NSWindow>>>,
+    controller: RefCell<Option<Retained<NSWindowController>>>,
+    floating_frame: Cell<Option<NSRect>>,
     docked: RefCell<Option<Retained<NSWindow>>>,
     target: RefCell<Option<Retained<CALayer>>>,
     buttons: RefCell<Vec<Retained<RoamPaneButton>>>,
+    header_controls: RefCell<Option<HeaderControls>>,
     hover: Cell<i32>,
     tracking: RefCell<Option<Retained<NSTrackingArea>>>,
+}
+
+struct HeaderControls {
+    stack: Retained<NSStackView>,
+    buttons: Vec<Retained<NSButton>>,
 }
 
 define_class!(
@@ -101,6 +110,27 @@ define_class!(
             emit(132, state.pane.get() as f32, if state.floating.borrow().is_some() { 90.0 } else { sender.tag() as f32 });
         }
 
+        #[unsafe(method(paneHeaderAction:))]
+        fn header_action(&self, sender: &NSButton) {
+            let pane = self.ivars().pane.get();
+            let code = sender.tag() as i32;
+            if code == -1 {
+                let body = self.subviews().firstObject();
+                let agent = body.as_deref().is_some_and(|v| is_named(v, "RoamAgent"));
+                let terminal = body.as_deref().is_some_and(terminal::is_terminal);
+                let web = self.ivars().web.get();
+                let menu = surfaces::header_menu(pane, web, terminal, agent);
+                menu.popUpMenuPositioningItem_atLocation_inView(None, NSPoint::new(0.0, 0.0), Some(sender));
+            } else {
+                emit(132, pane as f32, code as f32);
+            }
+        }
+
+        #[unsafe(method(returnToWorkspace:))]
+        fn return_to_workspace(&self, _sender: &NSToolbarItem) {
+            emit(132, self.ivars().pane.get() as f32, 90.0);
+        }
+
         #[unsafe(method(drawRect:))]
         fn draw_tile(&self, _dirty: NSRect) {
             let state = self.ivars();
@@ -111,16 +141,15 @@ define_class!(
             let icon = state.icon.borrow().clone().or_else(|| header_symbol(if agent { "sparkles" } else { "globe" }));
             if let Some(icon) = icon { draw_image(&icon, rect(11.0, 8.0, 15.0, 15.0), 1.0); }
             if let Some(title) = state.title.borrow().as_ref() {
-                draw_text(title, rect(34.0, 8.0, (w - if agent { 155.0 } else { 133.0 }).max(1.0), 17.0));
+                let reserved = if w < 250.0 { 65.0 } else { 119.0 };
+                draw_text(title, rect(34.0, 8.0, (w - 34.0 - reserved).max(1.0), 17.0));
             }
-            for (i, name) in ["xmark", "arrow.up.left.and.arrow.down.right", "plus"].iter().enumerate() {
-                let hover = state.hover.get() == i as i32 && !state.dragging.get();
+            for i in 0..4 {
+                let hover = state.hover.get() == i && !state.dragging.get();
                 if hover {
+                    let offset = if w < 250.0 && i == 3 { 1.0 } else { i as f64 };
                     NSColor::colorWithWhite_alpha(if dark_ui() { 1.0 } else { 0.0 }, if dark_ui() { 0.11 } else { 0.055 }).setFill();
-                    NSBezierPath::bezierPathWithOvalInRect(rect(w - 28.0 - i as f64 * 28.0, 4.0, 23.0, 23.0)).fill();
-                }
-                if let Some(image) = header_symbol(name) {
-                    draw_image(&image, rect(w - 23.0 - i as f64 * 28.0, 9.0, 13.0, 13.0), if hover { 1.0 } else { 0.85 });
+                    NSBezierPath::bezierPathWithOvalInRect(rect(w - 28.0 - offset * 28.0, 4.0, 23.0, 23.0)).fill();
                 }
             }
         }
@@ -133,10 +162,11 @@ define_class!(
             if let Some(old) = state.tracking.borrow_mut().take() { self.removeTrackingArea(&old); }
             if state.header.get() && !state.grid.get() && state.floating.borrow().is_none() {
                 let b = self.bounds();
-                // SAFETY: this tile owns the tracking area and implements its mouse callbacks.
+                let width = if b.size.width < 250.0 { 56.0 } else { 112.0 };
+                // SAFETY: This tile owns the tracking area and implements the callbacks.
                 let area = unsafe {
                     NSTrackingArea::initWithRect_options_owner_userInfo(
-                        NSTrackingArea::alloc(), rect(b.size.width - 86.0, 0.0, 86.0, 31.0),
+                        NSTrackingArea::alloc(), rect(b.size.width - width, 0.0, width, 31.0),
                         NSTrackingAreaOptions::MouseEnteredAndExited | NSTrackingAreaOptions::MouseMoved |
                         NSTrackingAreaOptions::ActiveInKeyWindow, Some(self), None)
                 };
@@ -161,6 +191,7 @@ define_class!(
         fn layout_tile(&self) {
             // SAFETY: NSView implements layout.
             let _: () = unsafe { msg_send![super(self), layout] };
+            layout_header(self);
             layout_buttons(self);
         }
 
@@ -184,7 +215,43 @@ define_class!(
         #[unsafe(method(windowDidResize:))]
         fn window_did_resize(&self, _notification: &NSNotification) { sync_dock(self); }
     }
+
+    // SAFETY: The tile owns the detached window controller and supplies its toolbar items.
+    unsafe impl NSToolbarDelegate for RoamTile {
+        #[unsafe(method_id(toolbarDefaultItemIdentifiers:))]
+        fn toolbar_defaults(&self, _: &NSToolbar) -> Retained<NSArray<NSString>> {
+            detached_toolbar_ids()
+        }
+
+        #[unsafe(method_id(toolbarAllowedItemIdentifiers:))]
+        fn toolbar_allowed(&self, _: &NSToolbar) -> Retained<NSArray<NSString>> {
+            detached_toolbar_ids()
+        }
+
+        #[unsafe(method_id(toolbar:itemForItemIdentifier:willBeInsertedIntoToolbar:))]
+        fn toolbar_item(&self, _: &NSToolbar, id: &NSString, _: bool) -> Option<Retained<NSToolbarItem>> {
+            self.make_toolbar_item(id)
+        }
+    }
 );
+
+impl RoamTile {
+    fn make_toolbar_item(&self, id: &NSString) -> Option<Retained<NSToolbarItem>> {
+        if id.to_string() != "RoamReturnToWorkspace" {
+            return None;
+        }
+        let item = NSToolbarItem::initWithItemIdentifier(NSToolbarItem::alloc(mtm()), id);
+        item.setLabel(&NSString::from_str("Workspace"));
+        item.setToolTip(Some(&NSString::from_str("Return to Workspace")));
+        item.setImage(symbol("rectangle.inset.filled").as_deref());
+        // SAFETY: The tile owns the controller and implements returnToWorkspace:.
+        unsafe {
+            item.setTarget(Some(self));
+            item.setAction(Some(sel!(returnToWorkspace:)));
+        }
+        Some(item)
+    }
+}
 
 define_class!(
     #[unsafe(super = NSView)]
@@ -226,32 +293,12 @@ impl RoamCanvas {
     }
 }
 
-define_class!(
-    #[unsafe(super(NSView))]
-    #[thread_kind = MainThreadOnly]
-    struct RoamRailGrip;
-
-    // SAFETY: NSView already implements NSObjectProtocol.
-    unsafe impl NSObjectProtocol for RoamRailGrip {}
-
-    impl RoamRailGrip {
-        #[unsafe(method(resetCursorRects))]
-        fn reset_cursors(&self) {
-            self.addCursorRect_cursor(self.bounds(), &NSCursor::columnResizeCursor());
-        }
-
-        #[unsafe(method(mouseDownCanMoveWindow))]
-        fn movable(&self) -> bool { false }
-    }
-);
-
 thread_local! {
     static CANVAS: RefCell<Option<Retained<RoamCanvas>>> = const { RefCell::new(None) };
     static TILES: RefCell<Vec<Retained<RoamTile>>> = const { RefCell::new(Vec::new()) };
     static RAIL: Cell<(f64, f64, bool, bool)> = const { Cell::new((0.0, 52.0, false, false)) };
     static SHIFT: Cell<f64> = const { Cell::new(0.0) };
     static FIND_PANE: Cell<i32> = const { Cell::new(-1) };
-    static GRIP: RefCell<Option<Retained<NSView>>> = const { RefCell::new(None) };
     static HEADER_FONT: RefCell<Option<Retained<NSFont>>> = const { RefCell::new(None) };
 }
 
@@ -499,8 +546,72 @@ pub(super) fn sync_all_docks() {
     }
 }
 
+// The page area includes the Find header and matches the body geometry in
+// roam_layout. Native Chromium views occupy only the remaining area.
+fn page_frame(tile: &RoamTile) -> NSRect {
+    let bounds = tile.bounds();
+    let header = tile.ivars().header.get();
+    let inset = if header { 2.0 } else { 0.0 };
+    rect(
+        inset,
+        if header { 31.0 } else { 0.0 },
+        (bounds.size.width - inset * 2.0).max(1.0),
+        (bounds.size.height - if header { 33.0 } else { 0.0 }).max(1.0),
+    )
+}
+
+fn fit_find_body(tile: &RoamTile, active: bool) {
+    // Docked Chromium uses a separate window and its placeholder stays full size.
+    if tile.ivars().docked.borrow().is_some() {
+        return;
+    }
+    let Some(body) = tile.subviews().firstObject() else {
+        return;
+    };
+    let mut frame = page_frame(tile);
+    if active {
+        let height = super::find::header_height(frame.size.width, toolbar::pane_zoom())
+            .min((frame.size.height - 1.0).max(0.0));
+        frame.origin.y += height;
+        frame.size.height -= height;
+    }
+    if body.frame() != frame {
+        body.setFrame(frame);
+    }
+}
+
+// Attach the Find header to the tile so floating panes work as well.
+pub(super) fn find_host(pane: i32) -> Option<(Retained<NSView>, NSRect, bool)> {
+    let tile = TILES.with(|tiles| {
+        tiles
+            .borrow()
+            .iter()
+            .find(|tile| tile.ivars().pane.get() == pane)
+            .cloned()
+    })?;
+    tile.subviews().firstObject()?;
+    let concealed = tile.ivars().concealed.get() || tile.ivars().grid.get();
+    let page = page_frame(&tile);
+    // SAFETY: RoamTile is an NSView subclass.
+    let host =
+        unsafe { Retained::retain((&*tile as *const RoamTile).cast_mut().cast::<NSView>()) }?;
+    Some((host, page, concealed))
+}
+
 pub(super) fn set_find_pane(pane: i32) {
-    FIND_PANE.with(|p| p.set(pane));
+    let previous = FIND_PANE.with(|p| p.replace(pane));
+    if previous != pane {
+        let tile = TILES.with(|tiles| {
+            tiles
+                .borrow()
+                .iter()
+                .find(|tile| tile.ivars().pane.get() == previous)
+                .cloned()
+        });
+        if let Some(tile) = tile {
+            fit_find_body(&tile, false);
+        }
+    }
     sync_all_docks();
 }
 
@@ -639,41 +750,6 @@ pub unsafe extern "C" fn roam_canvas(width: f32, top: f32, right: bool, hover: b
         (b.size.width - f64::from(width)).max(0.0),
         (b.size.height - f64::from(top)).max(0.0),
     );
-    if width > 0.0 {
-        GRIP.with(|g| {
-            if g.borrow().is_none() {
-                let this = RoamRailGrip::alloc(mtm()).set_ivars(());
-                // SAFETY: initialize the grip as an empty AppKit view.
-                let grip: Retained<RoamRailGrip> =
-                    unsafe { msg_send![super(this), initWithFrame: NSRect::default()] };
-                grip.setToolTip(Some(&NSString::from_str(
-                    "Drag to resize sidebar. Double-click to reset.",
-                )));
-                parent.addSubview(&grip);
-                // SAFETY: RoamRailGrip is an NSView subclass.
-                let view = unsafe {
-                    Retained::retain((&*grip as *const RoamRailGrip).cast_mut().cast::<NSView>())
-                }
-                .unwrap();
-                *g.borrow_mut() = Some(view);
-            }
-        });
-    }
-    GRIP.with(|g| {
-        if let Some(grip) = g.borrow().as_ref() {
-            grip.setHidden(width <= 0.0);
-            grip.setFrame(rect(
-                if right {
-                    frame.origin.x + frame.size.width
-                } else {
-                    left - 8.0
-                },
-                frame.origin.y,
-                8.0,
-                frame.size.height,
-            ));
-        }
-    });
     if c.frame() != frame {
         c.setFrame(frame);
     }
@@ -741,6 +817,10 @@ pub unsafe extern "C" fn roam_label(
 
 fn sync_dock(tile: &RoamTile) {
     let s = tile.ivars();
+    if s.pane.get() == FIND_PANE.with(Cell::get) {
+        fit_find_body(tile, true);
+        super::find::position_find();
+    }
     let Some(tools) = s.docked.borrow().clone() else {
         return;
     };
@@ -760,8 +840,11 @@ fn sync_dock(tile: &RoamTile) {
         return;
     };
     let mut frame = window.convertRectToScreen(body.convertRect_toView(body.bounds(), None));
-    if s.web.get() && s.pane.get() == FIND_PANE.with(Cell::get) && !floating {
-        frame.size.height = (frame.size.height - 60.0).max(1.0);
+    if s.web.get() && s.pane.get() == FIND_PANE.with(Cell::get) {
+        // Keep the viewport below the header so Chromium can scroll the first
+        // match into view. The header uses the same responsive height.
+        let height = super::find::header_height(body.bounds().size.width, toolbar::pane_zoom());
+        frame.size.height = (frame.size.height - height).max(1.0);
     }
     if frame != tools.frame() {
         tools.setFrame_display(frame, true);
@@ -853,6 +936,9 @@ pub unsafe extern "C" fn roam_float(handle: *mut c_void, floating: bool) {
         };
         // SAFETY: the tile owns the window until it is explicitly closed.
         unsafe { win.setReleasedWhenClosed(false) };
+        let controller =
+            NSWindowController::initWithWindow(NSWindowController::alloc(mtm()), Some(&win));
+        controller.setShouldCascadeWindows(false);
         let title = s
             .title
             .borrow()
@@ -861,6 +947,16 @@ pub unsafe extern "C" fn roam_float(handle: *mut c_void, floating: bool) {
         win.setTitle(&title);
         win.setDelegate(Some(ProtocolObject::from_ref(&*tile)));
         win.setInitialFirstResponder(Some(&tile));
+        let toolbar = NSToolbar::initWithIdentifier(
+            NSToolbar::alloc(mtm()),
+            &NSString::from_str("RoamDetachedPane"),
+        );
+        toolbar.setAllowsUserCustomization(false);
+        toolbar.setAutosavesConfiguration(false);
+        toolbar.setDelegate(Some(ProtocolObject::from_ref(&*tile)));
+        win.setToolbar(Some(&toolbar));
+        win.setToolbarStyle(NSWindowToolbarStyle::Unified);
+        *s.controller.borrow_mut() = Some(controller.clone());
         *s.floating.borrow_mut() = Some(win.clone());
         layer(&tile).removeAllAnimations();
         s.dragging.set(false);
@@ -902,6 +998,7 @@ pub unsafe extern "C" fn roam_float(handle: *mut c_void, floating: bool) {
         }
         s.header.set(false);
         s.grid.set(false);
+        layout_header(&tile);
         tile.setNeedsLayout(true);
         tile.updateTrackingAreas();
         layer(&tile).setBorderWidth(0.0);
@@ -913,7 +1010,13 @@ pub unsafe extern "C" fn roam_float(handle: *mut c_void, floating: bool) {
         );
         tile.setAutoresizesSubviews(true);
         win.makeFirstResponder(Some(&tile));
-        win.center();
+        if let Some(frame) = s.floating_frame.get() {
+            win.setFrame_display(frame, false);
+        } else {
+            win.center();
+        }
+        // SAFETY: The controller owns this window and its content is installed.
+        unsafe { controller.showWindow(None) };
         win.makeKeyAndOrderFront(None);
         sync_dock(&tile);
         let l = layer(&tile);
@@ -931,6 +1034,7 @@ pub unsafe extern "C" fn roam_float(handle: *mut c_void, floating: bool) {
         old.size.height -= 20.0;
         move_from(&l, old, duration());
     } else if !floating && let Some(win) = existing {
+        s.floating_frame.set(Some(win.frame()));
         if let Some(dock) = s.docked.borrow().as_ref() {
             win.removeChildWindow(dock);
         }
@@ -944,8 +1048,10 @@ pub unsafe extern "C" fn roam_float(handle: *mut c_void, floating: bool) {
             c.addSubview(&tile);
         }
         win.setDelegate(None);
+        win.setToolbar(None);
         win.close();
         s.floating.borrow_mut().take();
+        s.controller.borrow_mut().take();
         tile.setNeedsLayout(true);
     }
 }
@@ -1239,10 +1345,12 @@ pub unsafe extern "C" fn roam_layout(
             tile.setNeedsLayout(true);
         }
         s.blank.set(blank);
+        let tracking_changed =
+            s.header.get() != header || s.grid.get() != grid || resized || arriving;
         s.grid.set(grid);
-        let tracking_changed = s.header.get() != header || resized || arriving;
         s.header.set(header);
         if tracking_changed {
+            layout_header(&tile);
             tile.updateTrackingAreas();
         }
         s.hint.set(hint);
@@ -1309,14 +1417,133 @@ pub unsafe extern "C" fn roam_layout(
     sync_dock(&tile);
 }
 
+fn detached_toolbar_ids() -> Retained<NSArray<NSString>> {
+    NSArray::from_retained_slice(&[
+        NSString::from_str("RoamReturnToWorkspace"),
+        NSString::from_str("NSToolbarFlexibleSpaceItem"),
+    ])
+}
+
+fn set_zoom_button(button: &NSButton, zoom: bool) {
+    let title = NSString::from_str(if zoom { "Unzoom Pane" } else { "Zoom Pane" });
+    let icon = if zoom {
+        "arrow.down.right.and.arrow.up.left"
+    } else {
+        "arrow.up.left.and.arrow.down.right"
+    };
+    button.setImage(symbol(icon).as_deref());
+    button.setToolTip(Some(&title));
+    // SAFETY: NSButton supports the accessibility label property.
+    unsafe {
+        let _: () = msg_send![button, setAccessibilityLabel: &*title];
+    }
+}
+
+pub(super) fn set_header_zoom(zoom: bool) {
+    let tiles = TILES.with(|tiles| tiles.borrow().clone());
+    for tile in tiles {
+        if let Some(header) = tile.ivars().header_controls.borrow().as_ref()
+            && let Some(button) = header.buttons.get(2)
+        {
+            set_zoom_button(button, zoom);
+        }
+    }
+}
+
+fn layout_header(tile: &RoamTile) {
+    let s = tile.ivars();
+    if !s.header.get() || s.grid.get() || s.floating.borrow().is_some() {
+        if let Some(header) = s.header_controls.borrow().as_ref() {
+            header.stack.setHidden(true);
+        }
+        return;
+    }
+    if s.header_controls.borrow().is_none() {
+        let stack = NSStackView::initWithFrame(NSStackView::alloc(mtm()), NSRect::default());
+        stack.setSpacing(0.0);
+        stack.setDistribution(NSStackViewDistribution::FillEqually);
+        stack.setDetachesHiddenViews(true);
+        let mut buttons = Vec::new();
+        for (code, title, icon) in [
+            (-1, "Pane Actions", "ellipsis"),
+            (13, "Split Right", "plus"),
+            (16, "Zoom Pane", "arrow.up.left.and.arrow.down.right"),
+            (15, "Close Pane", "xmark"),
+        ] {
+            let button =
+                NSButton::initWithFrame(NSButton::alloc(mtm()), rect(0.0, 0.0, 28.0, 27.0));
+            button.setTitle(&NSString::from_str(""));
+            button.setBordered(false);
+            button.setImage(symbol(icon).as_deref());
+            button.setImagePosition(NSCellImagePosition::ImageOnly);
+            button.setTag(code as isize);
+            button.setToolTip(Some(&NSString::from_str(title)));
+            button.setTranslatesAutoresizingMaskIntoConstraints(false);
+            // SAFETY: the tile owns the button and implements its action.
+            unsafe {
+                button.setTarget(Some(tile));
+                button.setAction(Some(sel!(paneHeaderAction:)));
+                let _: () = msg_send![&*button, setAccessibilityLabel: &*NSString::from_str(title)];
+            }
+            stack.addArrangedSubview(&button);
+            button
+                .heightAnchor()
+                .constraintEqualToConstant(27.0)
+                .setActive(true);
+            buttons.push(button);
+        }
+        tile.addSubview(&stack);
+        set_zoom_button(&buttons[2], toolbar::pane_zoom());
+        *s.header_controls.borrow_mut() = Some(HeaderControls { stack, buttons });
+    }
+    let controls = s.header_controls.borrow();
+    let header = controls.as_ref().unwrap();
+    let width = tile.bounds().size.width;
+    let compact = width < 250.0;
+    for (i, button) in header.buttons.iter().enumerate() {
+        button.setHidden(compact && matches!(i, 1 | 2));
+    }
+    let size = if compact { 56.0 } else { 112.0 };
+    header
+        .stack
+        .setFrame(rect((width - size).max(0.0), 2.0, size, 27.0));
+    header.stack.setHidden(false);
+}
+
+/// Header controls receive their own AppKit mouse tracking. The remaining header
+/// area is reserved for the workspace's pane drag gesture.
+pub(super) fn header_control_at(point: NSPoint) -> bool {
+    TILES.with(|tiles| {
+        tiles.borrow().iter().any(|tile| {
+            let s = tile.ivars();
+            if !s.header.get() || s.concealed.get() || s.floating.borrow().is_some() {
+                return false;
+            }
+            s.header_controls.borrow().as_ref().is_some_and(|header| {
+                let p = header.stack.convertPoint_fromView(point, None);
+                let b = header.stack.bounds();
+                !header.stack.isHidden()
+                    && p.x >= b.origin.x
+                    && p.x < b.origin.x + b.size.width
+                    && p.y >= b.origin.y
+                    && p.y < b.origin.y + b.size.height
+            })
+        })
+    })
+}
+
 fn update_hover(tile: &RoamTile, event: &objc2_app_kit::NSEvent) {
     // SAFETY: NSEvent locationInWindow is an NSPoint in the window's coordinates.
     let p: NSPoint = unsafe { msg_send![event, locationInWindow] };
     let local = tile.convertPoint_fromView(p, None);
     let d = tile.bounds().size.width - local.x;
-    let index = if (0.0..86.0).contains(&d) && (0.0..31.0).contains(&local.y) {
+    let compact = tile.bounds().size.width < 250.0;
+    let width = if compact { 56.0 } else { 112.0 };
+    let index = if (0.0..width).contains(&d) && (0.0..31.0).contains(&local.y) {
         if d < 30.0 {
             0
+        } else if compact {
+            3
         } else if d < 58.0 {
             1
         } else {

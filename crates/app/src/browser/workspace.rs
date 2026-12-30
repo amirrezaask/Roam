@@ -216,7 +216,7 @@ impl Workspace {
 
 impl Window {
     pub(super) fn duration(&self) -> f32 {
-        if self.ws.side.resizing() || self.engine.reduce_motion() {
+        if self.engine.reduce_motion() {
             0.
         } else {
             self.ws.motion.seconds()
@@ -337,6 +337,7 @@ impl Window {
             }
             dirty = true;
         }
+        dirty |= self.menu_links(tx);
         self.links(tx) || dirty || hide
     }
     pub(super) fn lifecycle(&mut self, now: Instant) {
@@ -538,6 +539,39 @@ impl Window {
         let area = self.ws.area.get();
         let n = self.ws.tabs.len();
         match code {
+            150 | 152..=154 | 158 | 163 if self.focused_kind() != PaneKind::Browser => return,
+            150 => return self.engine.share_page(&self.nav.url, &self.nav.title),
+            151 => {
+                let tabs = self
+                    .ws
+                    .tabs
+                    .iter()
+                    .enumerate()
+                    .map(|(i, tab)| {
+                        serde_json::json!([
+                            tab.key(),
+                            self.ws.tab_title(tab),
+                            i == self.ws.active,
+                            self.engine.browser_identifier(tab.focused())
+                        ])
+                    })
+                    .collect();
+                return self.engine.tab_overview(
+                    &serde_json::Value::Array(tabs),
+                    browser_engine::private_window(),
+                );
+            }
+            152 => return self.engine.page_menu(&self.nav.url),
+            163 => return self.engine.save_page_pdf(id),
+            153 => return self.engine.print_page(id),
+            154 => return self.engine.reader(id),
+            155 => return self.edit_bookmarks(tx),
+            156 => return self.show_history(tx),
+            157 => return self.show_reading_list(tx),
+            158 => return self.add_reading_list(tx),
+            159 => return self.toggle_favorites_bar(tx),
+            160 => return self.engine.profile_picker(),
+            161 => return self.engine.website_settings(),
             139..=143 if self.focused_kind() == PaneKind::Browser => {
                 if self.editing {
                     self.perform(Action::Page, tx);
@@ -643,6 +677,17 @@ impl Window {
     }
     pub(super) fn input(&mut self, event: Input, tx: &mut Tx) -> bool {
         let Input { mut code, x, y } = event;
+        if code == 162 {
+            self.engine.go_to_history(self.ws.id(), x as usize);
+            return true;
+        }
+        if (150..=161).contains(&code) || code == 163 {
+            if self.editing {
+                self.perform(Action::Page, tx);
+            }
+            self.command(code, tx);
+            return true;
+        }
         if (145..=148).contains(&code) {
             use browser_engine::ExtensionPage;
             self.engine.open_extensions(match code {
@@ -1049,7 +1094,7 @@ impl Window {
                     rect: [r.x, r.y, r.w, r.h],
                     selected: tab.focused() == id,
                     grip,
-                    resizing: ws.side.resizing() || matches!(ws.drag, Some(Drag::Divider(..))),
+                    resizing: matches!(ws.drag, Some(Drag::Divider(..))),
                     hidden: pos.is_none() || (blank && self.uses_start_page()),
                     blank,
                     overview: tab.overview,

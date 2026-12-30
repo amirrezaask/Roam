@@ -37,6 +37,13 @@ define_class!(
             if let Some(core) = core { core.resized(size.width); }
         }
 
+        #[unsafe(method(menuNeedsUpdate:))]
+        fn menu_needs_update(&self, menu: &AnyObject) {
+            if let Some(core) = self.ivars().core.borrow().upgrade() {
+                core.update_button_menu(menu);
+            }
+        }
+
         #[unsafe(method(composerAction:))]
         fn action(&self, sender: &AnyObject) {
             let core = self.ivars().core.borrow().upgrade();

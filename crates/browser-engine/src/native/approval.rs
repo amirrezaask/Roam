@@ -2,19 +2,20 @@ use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::rc::{Rc, Weak};
 
+use block2::RcBlock;
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyObject, NSObjectProtocol, Sel};
 use objc2::{AnyThread, ClassType, DefinedClass, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAlert, NSBezierPath, NSBorderType, NSButton, NSColor, NSControl,
-    NSControlTextEditingDelegate, NSFont, NSFontAttributeName, NSForegroundColorAttributeName,
-    NSImage, NSImageScaling, NSImageView, NSLineBreakMode, NSPopUpButton, NSScrollView,
-    NSSecureTextField, NSSegmentStyle, NSSegmentSwitchTracking, NSSegmentedControl,
-    NSStringDrawing, NSTextField, NSTextFieldDelegate, NSTrackingArea, NSTrackingAreaOptions,
-    NSView, NSWorkspace,
+    NSAlert, NSAlertFirstButtonReturn, NSAlertSecondButtonReturn, NSAlertThirdButtonReturn,
+    NSBezierPath, NSBorderType, NSButton, NSColor, NSControl, NSControlTextEditingDelegate, NSFont,
+    NSFontAttributeName, NSForegroundColorAttributeName, NSGridCellPlacement, NSGridView, NSImage,
+    NSImageScaling, NSImageView, NSLineBreakMode, NSPopUpButton, NSScrollView, NSSecureTextField,
+    NSSegmentStyle, NSSegmentSwitchTracking, NSSegmentedControl, NSStringDrawing, NSTextField,
+    NSTextFieldDelegate, NSTrackingArea, NSTrackingAreaOptions, NSView, NSWorkspace,
 };
 use objc2_foundation::{
-    NSDictionary, NSNotification, NSPoint, NSRange, NSRect, NSSize, NSString, NSURL,
+    NSArray, NSDictionary, NSNotification, NSPoint, NSRange, NSRect, NSSize, NSString, NSURL,
 };
 use serde_json::{Map, Value, json};
 
@@ -340,12 +341,14 @@ struct Row {
     view: Retained<NSView>,
     label: Option<Retained<NSTextField>>,
     gap: f64,
+    grid: Option<(Retained<NSGridView>, Retained<NSTextField>)>,
 }
 
 type Submit = Rc<dyn Fn(Value)>;
 type Relayout = Rc<dyn Fn()>;
 
 struct Inner {
+    weak: Weak<Inner>,
     root: Retained<ApprovalCanvas>,
     document: Retained<ApprovalCanvas>,
     surface: Retained<ApprovalCanvas>,
@@ -418,6 +421,7 @@ impl Approval {
             root.setHidden(true);
             surface.setHidden(true);
             Inner {
+                weak: weak.clone(),
                 root,
                 document,
                 surface,
@@ -663,6 +667,7 @@ impl Inner {
             view: label.clone().into_super().into_super(),
             label: Some(label),
             gap: 4.0,
+            grid: None,
         });
     }
 
@@ -711,6 +716,7 @@ impl Inner {
                 view: f.clone().into_super().into_super(),
                 label: None,
                 gap: 8.0,
+                grid: None,
             });
         }
         d.fields.push(Field {
@@ -750,10 +756,40 @@ impl Inner {
             view: popup.clone().into_super().into_super().into_super(),
             label: None,
             gap: 8.0,
+            grid: None,
         });
         d.fields.push(Field {
             name,
             kind: FieldKind::Choice(popup, values),
+        });
+    }
+
+    // Arrange a structured answer in a native, labeled grid. The field stays
+    // registered with the same delegate and draft tracking as an inline answer.
+    fn grid_last_field(&self, caption: &str) {
+        let row = self.data.borrow_mut().rows.pop().expect("field row");
+        row.view.removeFromSuperview();
+        accessibility_label(&row.view, caption);
+        let label = NSTextField::wrappingLabelWithString(&ns(caption), mtm());
+        label.setFont(Some(&font(13.0, MEDIUM)));
+        label.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        label.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
+        let label_view: Retained<NSView> = label.clone().into_super().into_super();
+        label_view.setTranslatesAutoresizingMaskIntoConstraints(false);
+        row.view.setTranslatesAutoresizingMaskIntoConstraints(false);
+        let cells = NSArray::from_retained_slice(&[label_view, row.view]);
+        let rows = NSArray::from_retained_slice(&[cells]);
+        let grid = NSGridView::gridViewWithViews(&rows, mtm());
+        grid.setColumnSpacing(12.0);
+        grid.setRowSpacing(0.0);
+        grid.setXPlacement(NSGridCellPlacement::Fill);
+        grid.setYPlacement(NSGridCellPlacement::Center);
+        self.document.addSubview(&grid);
+        self.data.borrow_mut().rows.push(Row {
+            view: grid.clone().into_super(),
+            label: None,
+            gap: 8.0,
+            grid: Some((grid, label)),
         });
     }
 
@@ -848,13 +884,16 @@ impl Inner {
         } else {
             "Allow once"
         }));
-        secondary.setHidden(!(command || file || permission));
+        // Scope choices are made in an explicit native confirmation sheet.
+        secondary.setHidden(true);
         secondary.setTitle(&ns(if permission {
             "Grant for turn"
         } else {
             "Allow for session"
         }));
-        allow.setHidden(permission);
+        if command || file || permission {
+            allow.setTitle(&ns("Review…"));
+        }
         self.add_text(string(&params["reason"]), false, false);
         if command {
             let command_text = params["command"]
@@ -965,6 +1004,7 @@ impl Inner {
                         choices.push(("Other…".into(), Value::Null));
                     }
                     self.add_choice(key.clone(), choices);
+                    self.grid_last_field("Choice");
                     if self
                         .data
                         .borrow()
@@ -973,6 +1013,7 @@ impl Inner {
                         .is_some_and(Value::is_null)
                     {
                         self.add_entry(field("other", name), q["isSecret"] == true, "Other answer");
+                        self.grid_last_field("Other");
                     }
                 } else {
                     self.add_entry(
@@ -980,6 +1021,9 @@ impl Inner {
                         q["isSecret"] == true,
                         if inline { "Reply…" } else { "Answer" },
                     );
+                    if !inline {
+                        self.grid_last_field("Answer");
+                    }
                 }
             }
             let has_dictation = self.data.borrow().dictation.is_some();
@@ -1017,11 +1061,7 @@ impl Inner {
                     for (name, spec) in sorted {
                         let label = spec["title"].as_str().unwrap_or(name);
                         let required = array(&schema["required"]).iter().any(|v| v == name);
-                        self.add_text(
-                            &format!("{label}{}", if required { " *" } else { "" }),
-                            false,
-                            false,
-                        );
+                        let caption = format!("{label}{}", if required { " *" } else { "" });
                         self.add_text(string(&spec["description"]), false, true);
                         let key = field("field", name);
                         let enums = array(&spec["enum"]);
@@ -1058,6 +1098,7 @@ impl Inner {
                         } else {
                             self.add_entry(key, false, label);
                         }
+                        self.grid_last_field(&caption);
                     }
                 } else {
                     self.add_text(&pretty(schema), true, true);
@@ -1219,6 +1260,44 @@ fn response(request: &Value, draft: &Map<String, Value>) -> Option<Value> {
         }
         _ => None,
     }
+}
+
+fn permission_result(request: &Value) -> Value {
+    let mut permissions = Map::new();
+    for key in ["network", "fileSystem"] {
+        if request["params"]["permissions"][key].is_object() {
+            permissions.insert(
+                key.to_owned(),
+                request["params"]["permissions"][key].clone(),
+            );
+        }
+    }
+    json!({"permissions": permissions, "scope": "turn"})
+}
+
+fn confirmation_result(request: &Value, response: isize) -> Option<Value> {
+    let method = string(&request["method"]);
+    if !matches!(method, COMMAND | FILE | PERMISSION) {
+        return None;
+    }
+    if response == NSAlertFirstButtonReturn {
+        return Some(if method == PERMISSION {
+            json!({"permissions": {}, "scope": "turn"})
+        } else {
+            json!({"decision": "decline"})
+        });
+    }
+    if response == NSAlertSecondButtonReturn {
+        return Some(if method == PERMISSION {
+            permission_result(request)
+        } else {
+            json!({"decision": "accept"})
+        });
+    }
+    if response == NSAlertThirdButtonReturn && method != PERMISSION {
+        return Some(json!({"decision": "acceptForSession"}));
+    }
+    None
 }
 
 fn same_control(a: &NSControl, b: &NSControl) -> bool {
@@ -1495,18 +1574,128 @@ impl Inner {
         self.send(result, reject);
     }
 
+    fn confirm(&self) {
+        let (key, request, details, enabled) = {
+            let d = self.data.borrow();
+            let Some(request) = d.request().cloned() else {
+                return;
+            };
+            let details = d
+                .rows
+                .iter()
+                .filter_map(|row| row.label.as_ref())
+                .map(|label| label.stringValue().to_string())
+                .collect::<Vec<_>>()
+                .join("\n\n");
+            (
+                d.key.clone(),
+                request,
+                details,
+                d.allow.as_ref().is_some_and(|b| b.isEnabled()),
+            )
+        };
+        let method = string(&request["method"]);
+        if !matches!(method, COMMAND | FILE | PERMISSION) || !enabled {
+            return;
+        }
+        let Some(window) = self.root.window() else {
+            return;
+        };
+        if window.attachedSheet().is_some() {
+            return;
+        }
+        let alert = NSAlert::new(mtm());
+        let title = match method {
+            COMMAND if request["params"]["kind"] == "writeStdin" => {
+                "Allow input to a running command?"
+            }
+            COMMAND => "Allow this command?",
+            FILE => "Allow these file changes?",
+            _ => "Grant additional permissions?",
+        };
+        alert.setMessageText(&ns(title));
+        alert.setInformativeText(&ns(if method == PERMISSION {
+            "Granting applies to the current turn."
+        } else {
+            "Choose the scope of this approval."
+        }));
+        if !details.is_empty() {
+            let label = NSTextField::wrappingLabelWithString(&ns(&details), mtm());
+            label.setFont(Some(&font(13.0, REGULAR)));
+            label.setTextColor(Some(&NSColor::labelColor()));
+            label.setSelectable(true);
+            label.setLineBreakMode(NSLineBreakMode::ByWordWrapping);
+            let height = label
+                .sizeThatFits(NSSize::new(416.0, 1.0e6))
+                .height
+                .ceil()
+                .max(24.0)
+                + 8.0;
+            let document = ApprovalCanvas::create(0, Weak::new());
+            document.setFrame(rect(0.0, 0.0, 432.0, height));
+            label.setFrame(rect(8.0, 4.0, 416.0, height - 8.0));
+            document.addSubview(&label);
+            let scroll = NSScrollView::new(mtm());
+            scroll.setBorderType(NSBorderType::NoBorder);
+            scroll.setHasVerticalScroller(true);
+            scroll.setAutohidesScrollers(true);
+            scroll.setFrame(rect(0.0, 0.0, 432.0, height.min(240.0)));
+            scroll.setDocumentView(Some(&document));
+            alert.setAccessoryView(Some(&scroll));
+        }
+        // The default action refuses the request. Granting requires selecting
+        // a separate, explicitly named scope.
+        alert.addButtonWithTitle(&ns(if method == PERMISSION {
+            "Deny"
+        } else {
+            "Decline"
+        }));
+        alert.addButtonWithTitle(&ns(if method == PERMISSION {
+            "Grant for turn"
+        } else {
+            "Allow once"
+        }));
+        if method != PERMISSION {
+            alert.addButtonWithTitle(&ns("Allow for session"));
+        }
+        let weak = self.weak.clone();
+        let completion = RcBlock::new(move |response: isize| {
+            let Some(owner) = weak.upgrade() else { return };
+            // A request may be replaced or removed while its sheet is open.
+            // Consent only applies to the exact request displayed.
+            let current = {
+                let d = owner.data.borrow();
+                d.key == key
+                    && d.request() == Some(&request)
+                    && d.draft().get("__sent__") != Some(&json!(true))
+                    && d.allow.as_ref().is_some_and(|b| b.isEnabled())
+            };
+            if !current {
+                return;
+            }
+            if let Some(result) = confirmation_result(&request, response) {
+                owner.send(Some(result), false);
+            }
+        });
+        alert.beginSheetModalForWindow_completionHandler(&window, Some(&completion));
+    }
+
     fn allow(&self) {
+        if self
+            .data
+            .borrow()
+            .request()
+            .is_some_and(|r| matches!(string(&r["method"]), COMMAND | FILE | PERMISSION))
+        {
+            self.confirm();
+            return;
+        }
         let result = {
             let d = self.data.borrow();
             let Some(r) = d.request() else {
                 return;
             };
-            match string(&r["method"]) {
-                COMMAND | FILE if d.allow.as_ref().is_some_and(|b| b.isEnabled()) => {
-                    Some(json!({"decision": "accept"}))
-                }
-                _ => response(r, &d.draft()),
-            }
+            response(r, &d.draft())
         };
         if let Some(result) = result {
             self.send(Some(result), false);
@@ -1519,19 +1708,8 @@ impl Inner {
             return;
         };
         match string(&r["method"]) {
-            COMMAND | FILE => self.send(Some(json!({"decision": "acceptForSession"})), false),
-            PERMISSION => {
-                let mut permissions = Map::new();
-                for key in ["network", "fileSystem"] {
-                    if r["params"]["permissions"][key].is_object() {
-                        permissions.insert(key.to_owned(), r["params"]["permissions"][key].clone());
-                    }
-                }
-                self.send(
-                    Some(json!({"permissions": permissions, "scope": "turn"})),
-                    false,
-                );
-            }
+            // Confirmation scopes are only granted from the native sheet.
+            COMMAND | FILE | PERMISSION => {}
             MCP if r["params"]["mode"] == "url" => {
                 if let Some(url) = valid_url(string(&r["params"]["url"]))
                     && NSWorkspace::sharedWorkspace().openURL(&url)
@@ -1576,14 +1754,28 @@ impl Inner {
         let d = self.data.borrow();
         let mut y = 0.0;
         for row in &d.rows {
-            let height = row.label.as_ref().map_or(26.0, |label| {
+            let height = if let Some((grid, label)) = &row.grid {
+                let caption_width = (width * 0.32).clamp(64.0, 144.0);
+                if place {
+                    grid.columnAtIndex(0).setWidth(caption_width);
+                    grid.columnAtIndex(1)
+                        .setWidth((width - caption_width - 12.0).max(1.0));
+                }
                 label
-                    .sizeThatFits(NSSize::new(width.max(1.0), 1.0e6))
+                    .sizeThatFits(NSSize::new(caption_width, 1.0e6))
                     .height
                     .ceil()
-                    .max(18.0)
-                    + 3.0
-            });
+                    .max(26.0)
+            } else {
+                row.label.as_ref().map_or(26.0, |label| {
+                    label
+                        .sizeThatFits(NSSize::new(width.max(1.0), 1.0e6))
+                        .height
+                        .ceil()
+                        .max(18.0)
+                        + 3.0
+                })
+            };
             if place {
                 row.view.setFrame(rect(0.0, y, width.max(1.0), height));
             }
@@ -1899,5 +2091,67 @@ impl Approval {
             .is_some_and(|e| e["result"]["answers"] == json!({}));
         window.close();
         ok
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn confirmations_preserve_scope_and_refuse_unknown_responses() {
+        for method in [COMMAND, FILE] {
+            let request = json!({"method": method});
+            assert_eq!(
+                confirmation_result(&request, NSAlertFirstButtonReturn),
+                Some(json!({"decision": "decline"}))
+            );
+            assert_eq!(
+                confirmation_result(&request, NSAlertSecondButtonReturn),
+                Some(json!({"decision": "accept"}))
+            );
+            assert_eq!(
+                confirmation_result(&request, NSAlertThirdButtonReturn),
+                Some(json!({"decision": "acceptForSession"}))
+            );
+            assert_eq!(confirmation_result(&request, -1), None);
+        }
+        let request = json!({"method": PERMISSION, "params": {"permissions": {
+            "network": {"enabled": true}, "fileSystem": {"read": ["/tmp"]}, "unknown": {"enabled": true}
+        }}});
+        assert_eq!(
+            confirmation_result(&request, NSAlertFirstButtonReturn),
+            Some(json!({"permissions": {}, "scope": "turn"}))
+        );
+        assert_eq!(
+            confirmation_result(&request, NSAlertSecondButtonReturn),
+            Some(json!({
+                "permissions": {"network": {"enabled": true}, "fileSystem": {"read": ["/tmp"]}}, "scope": "turn"
+            }))
+        );
+        assert_eq!(
+            confirmation_result(&request, NSAlertThirdButtonReturn),
+            None
+        );
+        assert_eq!(
+            confirmation_result(&json!({"method": QUESTION}), NSAlertSecondButtonReturn),
+            None
+        );
+    }
+
+    #[test]
+    fn secret_question_requires_an_explicit_answer() {
+        let request = json!({"method": QUESTION, "params": {"questions": [
+            {"id": "secret", "isSecret": true, "question": "Enter a value"}
+        ]}});
+        let mut draft = Map::new();
+        assert_eq!(response(&request, &draft), None);
+        draft.insert(field("question", "secret"), json!("private"));
+        assert_eq!(
+            response(&request, &draft),
+            Some(json!({"answers": {"secret": {"answers": ["private"]}}}))
+        );
+        draft.insert("__sent__".into(), json!(true));
+        assert_eq!(response(&request, &draft), None);
     }
 }

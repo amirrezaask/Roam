@@ -8,8 +8,9 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Sel};
 use objc2::{AnyThread, ClassType, DefinedClass, MainThreadOnly, define_class, msg_send};
 use objc2_app_kit::{
-    NSAlert, NSButton, NSEvent, NSMenu, NSMenuItem, NSPasteboard, NSSearchField, NSView,
-    NSWorkspace,
+    NSAlert, NSBezelStyle, NSButton, NSControlBorderShape, NSEvent, NSMenu, NSMenuItem,
+    NSPasteboard, NSPathControl, NSSearchField, NSSegmentedControl, NSTextField, NSView,
+    NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectView, NSWorkspace,
 };
 use objc2_foundation::{NSNotification, NSPoint, NSRange, NSRect, NSSize, NSString, NSURL};
 use std::cell::{Cell, RefCell};
@@ -48,6 +49,7 @@ struct TerminalState {
     interpreting: Cell<bool>,
     clicked_link: Cell<bool>,
     matches: Cell<isize>,
+    selected_match: Cell<isize>,
     presented: AtomicU64,
     directory: RefCell<String>,
     title: RefCell<String>,
@@ -55,8 +57,17 @@ struct TerminalState {
     committed: RefCell<Option<String>>,
     last_command: RefCell<String>,
     last_status: RefCell<String>,
-    search: RefCell<Option<Retained<NSSearchField>>>,
+    search: RefCell<Option<FindBar>>,
     escape_button: RefCell<Option<Retained<NSButton>>>,
+}
+
+#[derive(Clone)]
+struct FindBar {
+    view: Retained<NSView>,
+    field: Retained<NSSearchField>,
+    label: Retained<NSTextField>,
+    navigation: Retained<NSSegmentedControl>,
+    done: Retained<NSButton>,
 }
 
 define_class!(
@@ -286,23 +297,56 @@ define_class!(
         #[unsafe(method(controlTextDidChange:))]
         fn search_changed(&self, _: &NSNotification) {
             let search = self.ivars().search.borrow().clone();
-            if let Some(search) = search {
-                let text: Retained<NSString> =
-                // SAFETY: The receiver is live and the selector arguments match the AppKit API.
-                unsafe { msg_send![&*search, stringValue] };
-                self.run(&format!("search:{text}"));
+            if let Some(search) = search && !search_marked(&search.field) {
+                search.navigation.setEnabled(false);
+                search.label.setStringValue(&NSString::from_str(""));
+                self.ivars().matches.set(0);
+                self.ivars().selected_match.set(-1);
+                self.cancel_search_submission();
+                let text = search.field.stringValue().to_string();
+                if text.is_empty() || text.chars().count() >= 3 {
+                    self.send_search();
+                } else {
+                    // SAFETY: The selector takes one object argument and runs on the main thread.
+                    unsafe {
+                        let _: () = msg_send![self, performSelector: objc2::sel!(submitSearch:),
+                            withObject: null::<AnyObject>(), afterDelay: 0.3f64];
+                    }
+                }
             }
         }
 
+        #[unsafe(method(submitSearch:))]
+        fn submit_search(&self, _: Option<&AnyObject>) {
+            self.send_search();
+        }
+
+        #[unsafe(method(navigateSearch:))]
+        fn navigate_search(&self, sender: &NSSegmentedControl) {
+            match sender.selectedSegment() {
+                0 => self.run("navigate_search:previous"),
+                1 => self.run("navigate_search:next"),
+                _ => {}
+            }
+        }
+
+        #[unsafe(method(closeSearch:))]
+        fn close_search(&self, _: Option<&AnyObject>) {
+            self.finish_search();
+        }
+
         #[unsafe(method(control:textView:doCommandBySelector:))]
-        fn search_command(&self, _: &AnyObject, _: &AnyObject, command: Sel) -> objc2::runtime::Bool {
+        fn search_command(&self, _: &AnyObject, editor: &AnyObject, command: Sel) -> objc2::runtime::Bool {
+            // SAFETY: AppKit supplies the field editor, which implements hasMarkedText.
+            let marked: objc2::runtime::Bool = unsafe { msg_send![editor, hasMarkedText] };
+            if marked.as_bool() { return objc2::runtime::Bool::new(false); }
             if command == objc2::sel!(cancelOperation:) {
-                self.run("end_search");
-                if let Some(search) = self.ivars().search.borrow().as_ref() { search.setHidden(true); }
-                self.first_responder();
+                let empty = self.ivars().search.borrow().as_ref()
+                    .is_none_or(|search| search.field.stringValue().length() == 0);
+                if empty { self.finish_search(); } else { self.first_responder(); }
                 return objc2::runtime::Bool::new(true);
             }
-            if command == objc2::sel!(insertNewline:) {
+            if command == objc2::sel!(insertNewline:) || command == objc2::sel!(insertLineBreak:) {
                 let app: Retained<AnyObject> =
                 // SAFETY: The receiver is live and the selector arguments match the AppKit API.
                 unsafe { msg_send![AnyClass::get(c"NSApplication").unwrap(), sharedApplication] };
@@ -314,6 +358,13 @@ define_class!(
                 return objc2::runtime::Bool::new(true);
             }
             objc2::runtime::Bool::new(false)
+        }
+
+        #[unsafe(method(directoryPathAction:))]
+        fn directory_path_action(&self, path: &NSPathControl) {
+            if let Some(item) = path.clickedPathItem() && let Some(url) = item.URL() {
+                workspace_open(&url);
+            }
         }
 
         #[unsafe(method(directoryAction:))]
@@ -496,6 +547,14 @@ fn file_url(path: &str) -> Retained<NSURL> {
 }
 fn workspace_open(url: &NSURL) {
     NSWorkspace::sharedWorkspace().openURL(url);
+}
+
+fn search_marked(field: &NSSearchField) -> bool {
+    field.currentEditor().is_some_and(|editor| {
+        // SAFETY: AppKit's field editor implements hasMarkedText.
+        let marked: objc2::runtime::Bool = unsafe { msg_send![&*editor, hasMarkedText] };
+        marked.as_bool()
+    })
 }
 
 impl RoamTerminal {
@@ -701,9 +760,44 @@ impl RoamTerminal {
             } else {
                 10.0
             };
-            let right = (self.bounds().size.width - inset).max(11.0);
-            let width = 246.0_f64.min(right - 10.0);
-            search.setFrame(rect(right - width, 10.0, width, 26.0));
+            let right = (self.bounds().size.width - inset).max(0.0);
+            let width = 560.0_f64.min(right);
+            let compact = width < 380.0;
+            let height = if compact { 76.0 } else { 44.0 };
+            search
+                .view
+                .setFrame(rect(right - width, 0.0, width, height));
+            let done_width = 56.0_f64.min(width * 0.30);
+            let done = rect(
+                (width - 10.0 - done_width).max(0.0),
+                height - 36.0,
+                done_width,
+                28.0,
+            );
+            let nav_right = if compact {
+                width - 10.0
+            } else {
+                done.origin.x - 8.0
+            };
+            let nav_width = 72.0_f64.min((nav_right * 0.48).max(0.0));
+            let nav = rect(nav_right - nav_width, 8.0, nav_width, 28.0);
+            let label_width = 92.0_f64.min((nav.origin.x - 18.0).max(0.0));
+            let label = rect(nav.origin.x - 8.0 - label_width, 13.0, label_width, 18.0);
+            let field_right = if compact {
+                done.origin.x - 8.0
+            } else {
+                label.origin.x - 8.0
+            };
+            let field_width = 300.0_f64.min((field_right - 10.0).max(0.0));
+            search.field.setFrame(rect(
+                field_right - field_width,
+                height - 35.0,
+                field_width,
+                26.0,
+            ));
+            search.label.setFrame(label);
+            search.navigation.setFrame(nav);
+            search.done.setFrame(done);
         }
     }
     fn current_offset(&self) -> bool {
@@ -808,37 +902,114 @@ impl RoamTerminal {
             }
         }
     }
+    fn cancel_search_submission(&self) {
+        // SAFETY: NSObject cancels pending requests for this live receiver and selector.
+        unsafe {
+            let _: () = msg_send![AnyClass::get(c"NSObject").unwrap(),
+                cancelPreviousPerformRequestsWithTarget: self, selector: objc2::sel!(submitSearch:),
+                object: null::<AnyObject>()];
+        }
+    }
+    fn send_search(&self) {
+        let search = self.ivars().search.borrow().clone();
+        if let Some(search) = search {
+            self.run(&format!("search:{}", search.field.stringValue()));
+        }
+    }
+    fn finish_search(&self) {
+        self.cancel_search_submission();
+        self.run("end_search");
+        self.hide_search();
+        self.first_responder();
+    }
+    fn hide_search(&self) {
+        self.cancel_search_submission();
+        let search = self.ivars().search.borrow_mut().take();
+        if let Some(search) = search {
+            search.view.removeFromSuperview();
+        }
+        self.ivars().matches.set(0);
+        self.ivars().selected_match.set(-1);
+    }
+    fn update_search_results(&self) {
+        let Some(search) = self.ivars().search.borrow().clone() else {
+            return;
+        };
+        let total = self.ivars().matches.get();
+        let selected = self.ivars().selected_match.get();
+        let text = if search.field.stringValue().length() == 0 {
+            String::new()
+        } else if total == 0 {
+            "No results".into()
+        } else if selected >= 0 && selected < total {
+            format!("{} of {total}", selected + 1)
+        } else {
+            format!("{total} {}", if total == 1 { "match" } else { "matches" })
+        };
+        search.label.setStringValue(&NSString::from_str(&text));
+        search.navigation.setEnabled(total > 0);
+    }
     fn find(&self, text: &str) {
         let existing = self.ivars().search.borrow().clone();
         let search = if let Some(search) = existing {
             search
         } else {
-            let search = NSSearchField::new(mtm());
-
+            let material =
+                NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(mtm()), NSRect::ZERO);
+            material.setMaterial(NSVisualEffectMaterial::HeaderView);
+            material.setBlendingMode(NSVisualEffectBlendingMode::WithinWindow);
+            let view: Retained<NSView> = material.into_super();
+            view.setWantsLayer(true);
+            if let Some(layer) = view.layer() {
+                layer.setZPosition(40.0);
+            }
+            let field = NSSearchField::new(mtm());
+            let label = super::find::result_label();
+            let navigation = super::find::navigation();
+            let done = NSButton::new(mtm());
             // SAFETY: The receiver is live and the selector arguments match the AppKit API.
             unsafe {
-                let _: () = msg_send![&*search, setDelegate: self];
-                let _: () = msg_send![&*search, setPlaceholderString: &*NSString::from_str("Find in Terminal")];
-                let _: () = msg_send![&*search, setAccessibilityLabel: &*NSString::from_str("Find in Terminal")];
+                let _: () = msg_send![&*field, setDelegate: self];
+                let _: () = msg_send![&*field, setPlaceholderString: &*NSString::from_str("Find in Terminal")];
+                let _: () = msg_send![&*field, setAccessibilityLabel: &*NSString::from_str("Find in Terminal")];
+                navigation.setTarget(Some(self));
+                navigation.setAction(Some(objc2::sel!(navigateSearch:)));
+                done.setTarget(Some(self));
+                done.setAction(Some(objc2::sel!(closeSearch:)));
             }
-            self.addSubview(&search);
+            field.setRecentsAutosaveName(None);
+            done.setTitle(&NSString::from_str("Done"));
+            done.setToolTip(Some(&NSString::from_str("Close Find (Esc)")));
+            done.setBezelStyle(NSBezelStyle::Glass);
+            done.setBorderShape(NSControlBorderShape::Capsule);
+            view.addSubview(&field);
+            view.addSubview(&label);
+            view.addSubview(&navigation);
+            view.addSubview(&done);
+            let search = FindBar {
+                view,
+                field,
+                label,
+                navigation,
+                done,
+            };
+            self.addSubview(&search.view);
             *self.ivars().search.borrow_mut() = Some(search.clone());
             self.layout_find();
             search
         };
-        search.setHidden(false);
-
-        // SAFETY: The receiver is live and the selector arguments match the AppKit API.
-        unsafe {
-            let _: () = msg_send![&*search, setStringValue: &*NSString::from_str(text)];
+        if !text.is_empty() || search.field.stringValue().length() == 0 {
+            search.field.setStringValue(&NSString::from_str(text));
+            self.cancel_search_submission();
+            self.run(&format!("search:{text}"));
         }
         if let Some(window) = self.window() {
             // SAFETY: The receiver is live and the selector arguments match the AppKit API.
             unsafe {
-                let _: bool = msg_send![&*window, makeFirstResponder: &*search];
+                let _: bool = msg_send![&*window, makeFirstResponder: &*search.field];
+                search.field.selectText(None);
             }
         }
-        self.run(&format!("search:{text}"));
     }
     fn toggle_pass(&self) {
         let active = !self.ivars().passthrough.get();
@@ -969,9 +1140,25 @@ impl RoamTerminal {
     }
     fn directory_menu(&self) -> Retained<NSMenu> {
         let menu = NSMenu::new(mtm());
+        menu.setAutoenablesItems(false);
         let directory = self.ivars().directory.borrow().clone();
+        let heading = add_label(&menu, "Working Directory");
+        heading.setEnabled(true);
+        let container = NSView::initWithFrame(NSView::alloc(mtm()), rect(0.0, 0.0, 360.0, 30.0));
+        let path =
+            NSPathControl::initWithFrame(NSPathControl::alloc(mtm()), rect(12.0, 2.0, 336.0, 26.0));
+        path.setURL(Some(&file_url(&directory)));
+        path.setToolTip(Some(&NSString::from_str(&directory)));
+        // SAFETY: The terminal remains alive while the menu is displayed.
+        unsafe {
+            path.setTarget(Some(self));
+            path.setAction(Some(objc2::sel!(directoryPathAction:)));
+            let _: () =
+                msg_send![&*path, setAccessibilityLabel: &*NSString::from_str("Working Directory")];
+        }
+        container.addSubview(&path);
+        heading.setView(Some(&container));
         for (index, label) in [
-            directory.as_str(),
             "Show in Finder",
             "Copy Path",
             "Previous Prompt",
@@ -982,12 +1169,13 @@ impl RoamTerminal {
         .iter()
         .enumerate()
         {
+            let index = index + 1;
             let item: Retained<NSMenuItem> =
             // SAFETY: The receiver is live and the selector arguments match the AppKit API.
             unsafe {
                 msg_send![&*menu,
                 addItemWithTitle: &*NSString::from_str(label),
-                action: if index == 0 { None } else { Some(objc2::sel!(directoryAction:)) },
+                action: Some(objc2::sel!(directoryAction:)),
                 keyEquivalent: &*NSString::from_str("")]
             };
 
@@ -1010,7 +1198,7 @@ impl RoamTerminal {
             } else {
                 format!("{name}  ·  PID {pid}  ·  {status}")
             };
-            add_label(&menu, &text);
+            add_label(&menu, &text).setEnabled(false);
         }
         menu
     }
@@ -1216,6 +1404,7 @@ pub(super) fn set_occlusion(view: &NSView, visible: bool) {
 pub(super) fn dispose(view: &NSView) {
     if let Some(t) = terminal_view(view) {
         let pane = t.ivars().pane.get();
+        t.hide_search();
 
         // SAFETY: The receiver is live and the selector arguments match the AppKit API.
         unsafe {
@@ -1517,17 +1706,37 @@ unsafe extern "C" fn action(_: ffi::App, target: ffi::Target, event: ffi::Action
     // SAFETY: The callback userdata remains valid until the surface is freed.
     unsafe { &*data.cast::<RoamTerminal>() };
     match event.tag {
+        59 => {
+            // SAFETY: Ghostty supplies a NUL-terminated search selection for this callback.
+            let needle = unsafe { event.data.title };
+            let text = if needle.is_null() {
+                String::new()
+            } else {
+                // SAFETY: The search selection remains valid during the callback.
+                unsafe { CStr::from_ptr(needle) }
+                    .to_string_lossy()
+                    .into_owned()
+            };
+            t.find(&text);
+            true
+        }
+        60 => {
+            t.hide_search();
+            true
+        }
         61 => {
             let count =
             // SAFETY: The pointer is valid under the AppKit or Ghostty callback lifetime.
             unsafe { event.data.total };
-            t.ivars().matches.set(count);
-            if let Some(search) = t.ivars().search.borrow().as_ref() {
-                // SAFETY: The receiver is live and the selector arguments match the AppKit API.
-                unsafe {
-                    let _: () = msg_send![&**search, setToolTip: &*NSString::from_str(&format!("{count} matches"))];
-                }
-            }
+            t.ivars().matches.set(count.max(0));
+            t.update_search_results();
+            true
+        }
+        62 => {
+            // SAFETY: Search selection and total use the same ssize_t union representation.
+            let selected = unsafe { event.data.total };
+            t.ivars().selected_match.set(selected);
+            t.update_search_results();
             true
         }
         27 => {

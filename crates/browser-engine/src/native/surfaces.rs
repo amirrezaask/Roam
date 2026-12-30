@@ -250,11 +250,15 @@ thread_local! {
 }
 
 pub(super) fn set_state(zoom: bool, multiple: bool, can_detach: bool) {
+    let zoom_changed = PANE_STATE.get().zoom != zoom;
     PANE_STATE.set(PaneState {
         zoom,
         multiple,
         can_detach,
     });
+    if zoom_changed {
+        tiles::set_header_zoom(zoom);
+    }
 }
 
 struct PaneAction {

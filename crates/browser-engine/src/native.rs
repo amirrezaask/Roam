@@ -30,8 +30,11 @@ mod landscape;
 mod media;
 mod menus;
 mod notifications;
+mod overview;
+mod page_actions;
 mod privacy;
 mod probes;
+mod profile_picker;
 mod profiles;
 mod rich;
 mod settings;
@@ -40,6 +43,7 @@ mod terminal;
 mod tiles;
 mod timeline;
 mod toolbar;
+pub(crate) mod websites;
 mod widgets;
 use events::emit;
 use profiles::font;
@@ -60,7 +64,7 @@ thread_local! {
 fn mtm() -> MainThreadMarker {
     MainThreadMarker::new().expect("AppKit requires the main thread")
 }
-fn root() -> Retained<NSView> {
+pub(super) fn root() -> Retained<NSView> {
     ROOT.with_borrow(|r| r.clone().expect("workspace root is installed"))
 }
 fn external_links_enabled() -> bool {

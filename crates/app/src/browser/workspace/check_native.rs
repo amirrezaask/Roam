@@ -107,3 +107,85 @@ impl Check {
         true
     }
 }
+
+impl Check {
+    pub(super) fn check_library_windows(&mut self, s: &mut Window, tx: &mut Tx) -> bool {
+        use objc2_app_kit::{NSApplication, NSButton};
+        use objc2_foundation::MainThreadMarker;
+        let app = NSApplication::sharedApplication(MainThreadMarker::new().unwrap());
+        assert!(
+            self.after.elapsed() < Duration::from_secs(if self.step == 0 { 10 } else { 4 }),
+            "library fixture stalled at {} url={} editing={} windows={:?}",
+            self.step,
+            s.nav.url,
+            s.editing,
+            app.windows()
+                .iter()
+                .map(|w| (
+                    w.title().to_string(),
+                    w.isVisible(),
+                    w.attachedSheet().map(|v| v.title().to_string())
+                ))
+                .collect::<Vec<_>>()
+        );
+        if self.step == 0
+            && (s.nav.url != self.url
+                || s.nav.loading
+                || s.engine.page_title(s.ws.id()) != "Roam local fixture")
+        {
+            return false;
+        }
+        let windows = [
+            (57, "Bookmark", "Save"),
+            (155, "Bookmarks", "Done"),
+            (156, "Browsing History", ""),
+            (157, "Reading List", ""),
+            (151, "Tab Overview", ""),
+            (161, "Website Permissions", ""),
+        ];
+        if let Some(&(command, title, action)) = windows.get(self.step / 2) {
+            if self.step.is_multiple_of(2) {
+                if command == 157 {
+                    s.command(158, tx);
+                }
+                s.command(command, tx);
+            } else {
+                let Some(window) = app.windows().iter().find_map(|w| {
+                    if w.isVisible() && w.title().to_string() == title {
+                        Some(w)
+                    } else {
+                        w.attachedSheet().filter(|v| v.title().to_string() == title)
+                    }
+                }) else {
+                    return false;
+                };
+                if action.is_empty() {
+                    window.performClose(None);
+                } else {
+                    let button = window
+                        .contentView()
+                        .unwrap()
+                        .subviews()
+                        .iter()
+                        .filter_map(|v| v.downcast::<NSButton>().ok())
+                        .find(|b| b.title().to_string() == action)
+                        .unwrap();
+                    // SAFETY: AppKit allows a nil sender on the live fixture button.
+                    unsafe { button.performClick(None) };
+                }
+                eprintln!("Verified {title}");
+            }
+        } else {
+            assert!(
+                s.ws.menu_bookmarks()
+                    .iter()
+                    .any(|(_, url)| url == &self.url)
+            );
+            println!("Roam library windows verified");
+            tx.quit();
+        }
+        self.step += 1;
+        self.after = Instant::now() + Duration::from_millis(600);
+        true
+    }
+}

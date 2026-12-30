@@ -1,8 +1,10 @@
 mod check;
 mod completion;
+mod favorites;
 mod input;
 mod menu;
 mod palette;
+pub(super) mod reading;
 mod search;
 mod session;
 mod storage;
@@ -10,6 +12,7 @@ mod strip;
 mod terminal;
 mod topics;
 mod view;
+mod visits;
 use super::*;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -109,6 +112,30 @@ pub(super) struct Link {
     pub(super) name: String,
     pub(super) url: String,
 }
+#[derive(Clone, Copy, Default, Serialize, Deserialize, PartialEq)]
+enum StartBackground {
+    #[default]
+    Automatic,
+    Daylight,
+    Dusk,
+    Plain,
+}
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(default)]
+struct StartOptions {
+    favorites: bool,
+    recent: bool,
+    background: StartBackground,
+}
+impl Default for StartOptions {
+    fn default() -> Self {
+        Self {
+            favorites: true,
+            recent: false,
+            background: StartBackground::Automatic,
+        }
+    }
+}
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(super) struct Library {
     pub(super) saved: Vec<(Group, Vec<Link>)>,
@@ -123,6 +150,10 @@ pub(super) struct Library {
     mode: Mode,
     #[serde(default)]
     switching: Switching,
+    #[serde(default)]
+    start: StartOptions,
+    #[serde(default)]
+    favorites_bar: bool,
 }
 #[derive(Default, Clone, Copy, Serialize, Deserialize, PartialEq)]
 enum Switching {
@@ -143,6 +174,8 @@ enum Row {
     Topic(Id),
     Tab(Id),
     Group(Id),
+    Reading,
+    ReadingItem(i64),
     Heading(&'static str),
     Add,
     Options,
@@ -156,7 +189,6 @@ pub(super) enum Editor {
     Group,
     Name(Id),
     Rename(Id),
-    Tags,
 }
 pub(super) struct Sidebar {
     topics: topics::Topics,
@@ -176,8 +208,6 @@ pub(super) struct Sidebar {
     secondary: bool,
     pub(super) restoring: std::collections::BTreeSet<Id>,
     offset: Cell<usize>,
-    wheel: f32,
-    resize_offset: Option<f32>,
     pub(super) measured: Cell<f32>,
     pub(super) icons: BTreeMap<Id, Favicon>,
     delta: Option<f32>,
@@ -226,8 +256,6 @@ impl Sidebar {
             secondary: std::env::args().nth(1).as_deref() == Some("--open-group"),
             restoring: std::collections::BTreeSet::new(),
             offset: Cell::new(0),
-            wheel: 0.,
-            resize_offset: None,
             measured: Cell::new(0.),
             icons: BTreeMap::new(),
             delta: None,
@@ -255,14 +283,11 @@ impl Sidebar {
     fn bounded_width(w: f32, width: f32) -> f32 {
         width.round().clamp(180., 400.).min((w * 0.45).floor())
     }
-    pub(super) fn resizing(&self) -> bool {
-        self.resize_offset.is_some()
-    }
     pub(super) fn right(&self) -> bool {
         self.library.right
     }
     pub(super) fn tracking(&self) -> bool {
-        self.resizing() || self.drag.is_some()
+        self.drag.is_some()
     }
     fn track_row(&mut self, delta: f32, hit: Option<Row>) -> bool {
         // The threshold only starts a drag. Crossing the origin must not freeze it.
@@ -275,25 +300,6 @@ impl Sidebar {
         changed
     }
 
-    // Move neighbors into the opening without changing hit testing or saved order.
-    fn preview_order(&self, rows: &mut [Row]) -> Option<(Row, usize, f32)> {
-        let (source, _) = self.drag?;
-        let delta = self.delta?;
-        let from = rows.iter().position(|&r| r == source)?;
-        if let (Row::Tab(_), Some(target @ Row::Tab(_))) = (source, self.target)
-            && let Some(to) = rows.iter().position(|&r| r == target)
-        {
-            let span = &mut rows[from.min(to)..=from.max(to)];
-            if span.iter().all(|r| matches!(r, Row::Tab(_))) {
-                if from < to {
-                    span.rotate_left(1);
-                } else {
-                    span.rotate_right(1);
-                }
-            }
-        }
-        Some((source, from, delta))
-    }
     pub(super) fn busy(&self) -> bool {
         self.tracking() || self.preview.is_some()
     }
@@ -381,7 +387,7 @@ impl Workspace {
             t.ids().find(has_content).unwrap_or(focus)
         }
     }
-    fn tab_title(&self, t: &Tab) -> String {
+    pub(super) fn tab_title(&self, t: &Tab) -> String {
         if !t.name.is_empty() {
             return t.name.clone();
         }
@@ -414,7 +420,9 @@ impl Workspace {
                 rows.extend(list.map(|t| Row::Tab(t.key)));
             }
         }
-        if TAB_GROUPS {
+        rows.push(Row::Heading("Library"));
+        rows.push(Row::Reading);
+        if TAB_GROUPS && !self.side.groups.is_empty() {
             rows.push(Row::Heading("Groups"));
             for g in &self.side.groups {
                 rows.push(Row::Group(g.id));
@@ -422,16 +430,18 @@ impl Workspace {
                     rows.extend(
                         self.tabs
                             .iter()
-                            .filter(|t| t.group == Some(g.id))
+                            .filter(|t| !t.pinned && t.group == Some(g.id))
                             .map(|t| Row::Tab(t.key)),
                     )
                 }
             }
-            if self.side.groups.is_empty() {
-                rows.push(Row::Add)
-            }
         }
-        if !rows.is_empty() && self.tabs.iter().any(|t| !t.pinned) {
+        if !rows.is_empty()
+            && self
+                .tabs
+                .iter()
+                .any(|t| !t.pinned && t.visible_group().is_none())
+        {
             rows.push(Row::Heading("Tabs"));
         }
         let ordinary = self
@@ -489,6 +499,9 @@ impl Workspace {
         if y < self.row_y(0) {
             return None;
         }
+        if let Some(row) = view::hit_rail(y - self.row_y(0)) {
+            return row;
+        }
         let i = ((y - self.row_y(0)) / self.prefs.row()).floor() as usize;
         if i >= self.capacity() {
             return None;
@@ -535,6 +548,9 @@ impl Workspace {
             }
             order.sort_by_key(|&i| {
                 let key = self.tabs[i].key;
+                if self.tabs[i].pinned || self.tabs[i].visible_group().is_some() {
+                    return first[&key];
+                }
                 self.side
                     .topics
                     .containing(key)
@@ -551,6 +567,9 @@ impl Workspace {
         (if self.side.right() { 0. } else { rail }, w - rail)
     }
     fn assign(&mut self, key: Id, group: Option<Id>) {
+        if group.is_some_and(|id| self.group(id).is_none()) {
+            return;
+        }
         if let Some(t) = self.tabs.iter_mut().find(|t| t.key == key) {
             if TAB_GROUPS {
                 t.group = group;
@@ -558,6 +577,7 @@ impl Workspace {
             t.pinned = false;
             t.favorite = false;
         }
+        self.side.topics.forget(key);
         if !TAB_GROUPS {
             return;
         }
@@ -591,6 +611,9 @@ impl Workspace {
                 );
                 let mut t = self.tabs.remove(i);
                 (t.group, t.pinned, t.favorite) = info;
+                if t.group.is_some() || t.pinned {
+                    self.side.topics.forget(k);
+                }
                 self.tabs.insert(j, t);
                 self.active = self.index(active).unwrap();
             }
@@ -675,6 +698,8 @@ impl Window {
         let old = self.ws.tabs[self.ws.active].key;
         self.ws.side.recent.retain(|v| *v != key && *v != old);
         if old != key {
+            self.engine
+                .capture_tab_preview(self.ws.id(), browser_engine::private_window());
             self.ws.side.recent.insert(0, old)
         }
         self.ws.side.recent.insert(0, key);
@@ -746,7 +771,6 @@ impl Window {
         self.results(value);
         self.editing = true;
         self.engine.prompt(match editor {
-            Editor::Tags => "Bookmark tags, separated by commas",
             Editor::Group => "Name a new group",
             Editor::Rename(_) => "Rename group",
             Editor::Name(_) => "Name this tab",
@@ -845,6 +869,9 @@ mod tests {
             ws.tabs.push(Tab::new(key, key));
             ws.panes.insert(key, Pane::browser(Navigation::default()));
         }
+        ws
+    }
+    fn groups(ws: &mut Workspace) {
         for id in [10, 11] {
             ws.side.groups.push(Group {
                 id,
@@ -854,7 +881,6 @@ mod tests {
                 collapsed: false,
             });
         }
-        ws
     }
     #[test]
     fn topics_share_order_and_collapse_state_across_layouts() {
@@ -872,7 +898,7 @@ mod tests {
         assert!(ws.update_topics(Instant::now()));
         assert_eq!(ws.side.topics.header(1).unwrap().name, "127.0.0.1");
         assert_eq!(ws.order(), [0, 1, 3, 2]);
-        assert_eq!(ws.rows(), ws.topic_rows(&ws.members()));
+        assert_eq!(&ws.rows()[3..], ws.topic_rows(&ws.members()).as_slice());
         ws.side.topics.toggle(1);
         ws.prefs.look.tabs = "Horizontal".into();
         assert_eq!(
@@ -889,6 +915,7 @@ mod tests {
     #[test]
     fn horizontal_tabs_include_all_restored_tabs_without_changing_panes() {
         let mut ws = workspace();
+        groups(&mut ws);
         assert!(!ws.horizontal());
         ws.prefs.look.tabs = "Horizontal".into();
         ws.tabs[1].group = Some(10);
@@ -898,8 +925,8 @@ mod tests {
         ws.tab_mut().insert(12, Right);
         assert_eq!(ws.chrome_height(), 88.);
         assert_eq!(ws.sidebar_width(1180.), 0.);
-        assert_eq!(ws.members(), [0, 1, 2, 3]);
-        assert!(ws.picker_items().iter().all(|s| !s.contains("Group")));
+        assert_eq!(ws.members(), [1, 3]);
+        assert!(ws.picker_items().iter().any(|s| s.contains("Group 10")));
         ws.prefs.look.tabs = "Vertical".into();
         assert_eq!(ws.chrome_height(), 52.);
         assert!(ws.sidebar_width(1180.) > 0.);
@@ -908,18 +935,15 @@ mod tests {
     #[test]
     fn collapsed_group_keeps_canvas_and_keyboard_order() {
         let mut ws = workspace();
+        groups(&mut ws);
         ws.active = 2;
         ws.tab_mut().insert(12, Right);
         ws.tabs[2].group = Some(10);
         ws.side.groups[0].collapsed = true;
-        assert!(ws.rows().contains(&Row::Tab(2)));
-        assert!(
-            !ws.rows()
-                .iter()
-                .any(|r| matches!(r, Row::Group(_) | Row::Add | Row::Heading("Groups")))
-        );
+        assert!(!ws.rows().contains(&Row::Tab(2)));
+        assert!(ws.rows().contains(&Row::Group(10)));
         assert_eq!(ws.id(), 12);
-        assert_eq!(ws.switch(true), 3);
+        assert_eq!(ws.switch(true), 0);
         ws.reorder(Row::Tab(2), Row::Group(11));
         assert_eq!(ws.tab().ids().collect::<Vec<_>>(), [2, 12]);
         assert!(ws.rows().contains(&Row::Tab(2)));
@@ -927,16 +951,44 @@ mod tests {
     #[test]
     fn reordering_tabs_and_groups_preserves_selection() {
         let mut ws = workspace();
+        groups(&mut ws);
         ws.active = 1;
         ws.tabs[1].group = Some(10);
         ws.tabs[2].group = Some(11);
         ws.reorder(Row::Group(10), Row::Group(11));
-        assert_eq!(ws.order(), [0, 1, 2, 3]);
+        assert_eq!(ws.order(), [2, 1, 0, 3]);
         ws.reorder(Row::Tab(1), Row::Tab(2));
         assert_eq!(ws.id(), 1);
-        assert_eq!(ws.tabs[ws.active].group, Some(10));
+        assert_eq!(ws.tabs[ws.active].group, Some(11));
         ws.reorder(Row::Tab(1), Row::Heading("Tabs"));
-        assert_eq!(ws.tabs[ws.active].group, Some(10));
+        assert_eq!(ws.tabs[ws.active].group, None);
+    }
+
+    #[test]
+    fn manual_groups_remove_automatic_topic_membership() {
+        let mut ws = workspace();
+        groups(&mut ws);
+        for key in [1, 3] {
+            ws.panes.insert(
+                key,
+                Pane::browser(Navigation {
+                    url: format!("https://example.org/{key}"),
+                    ..Default::default()
+                }),
+            );
+        }
+        ws.update_topics(Instant::now());
+        assert!(ws.side.topics.containing(1).is_some());
+        ws.assign(1, Some(10));
+        assert!(ws.side.topics.containing(1).is_none());
+        ws.update_topics(Instant::now());
+        assert!(ws.side.topics.containing(1).is_none());
+        assert_eq!(
+            ws.rows().iter().filter(|&&row| row == Row::Tab(1)).count(),
+            1
+        );
+        ws.assign(1, Some(999));
+        assert_eq!(ws.tabs[1].group, Some(10));
     }
     #[test]
     fn single_tab_reclaims_both_bars_even_with_split_panes() {
@@ -1066,23 +1118,17 @@ mod tests {
         assert_eq!(ws.link(&ws.tabs[0]).unwrap().url, HOME);
     }
     #[test]
-    fn drag_follows_reversals_and_only_previews_order() {
+    fn drag_follows_reversals_without_changing_saved_order() {
         let mut ws = workspace();
         let original = ws.rows();
         let side = &mut ws.side;
         side.drag = Some((Row::Tab(1), 100.));
         assert!(side.tracking());
         assert!(!side.track_row(3., Some(Row::Tab(1))));
-        for (delta, to, order) in [
-            (80., 3, [0, 2, 3, 1]),
-            (0., 1, [0, 1, 2, 3]),
-            (-2., 1, [0, 1, 2, 3]),
-            (-40., 0, [1, 0, 2, 3]),
-        ] {
-            assert!(side.track_row(delta, Some(Row::Tab(to))));
-            let mut rows = original.clone();
-            assert_eq!(side.preview_order(&mut rows), Some((Row::Tab(1), 1, delta)));
-            assert_eq!(rows, order.map(Row::Tab));
+        for (delta, target) in [(80., 3), (0., 1), (-2., 1), (-40., 0)] {
+            assert!(side.track_row(delta, Some(Row::Tab(target))));
+            assert_eq!(side.delta, Some(delta));
+            assert_eq!(side.target, Some(Row::Tab(target)));
         }
         assert_eq!(ws.rows(), original);
     }
@@ -1093,8 +1139,8 @@ mod tests {
             ws.prefs.look.density = density.into();
             ws.side.offset.set(1);
             assert_eq!(ws.hit_row(44., ws.row_y(0) - 1.), None);
-            assert_eq!(ws.hit_row(44., ws.row_y(1) - 1.), Some(Row::Tab(1)));
-            assert_eq!(ws.hit_row(44., ws.row_y(1)), Some(Row::Tab(2)));
+            assert_eq!(ws.hit_row(44., ws.row_y(3) - 1.), Some(Row::Tab(0)));
+            assert_eq!(ws.hit_row(44., ws.row_y(3)), Some(Row::Tab(1)));
         }
     }
     #[test]
@@ -1104,6 +1150,7 @@ mod tests {
             h: 124.,
             ..ws.area.get()
         });
+        ws.side.offset.set(3);
         assert_eq!(ws.capacity(), 3);
         assert_eq!(ws.hit_row(44., 151.), Some(Row::Tab(2)));
         assert_eq!(ws.hit_row(44., 175.), None);
@@ -1126,20 +1173,21 @@ mod tests {
         assert_eq!(ws.side.width(1180.), 246.);
         assert_eq!(ws.side.width(540.), 180.);
         assert_eq!(ws.row_y(0), 60.);
-        assert_eq!(ws.hit_row(44., 78.), Some(Row::Tab(0)));
+        assert_eq!(ws.hit_row(44., ws.row_y(3) + 10.), Some(Row::Tab(0)));
         assert_eq!(ws.hit_row(220., 750.), None);
         ws.side.library.right = true;
         ws.area.set(Rect {
             x: 0.,
             ..ws.area.get()
         });
-        assert_eq!(ws.hit_row(976., 78.), Some(Row::Tab(0)));
+        assert_eq!(ws.hit_row(976., ws.row_y(3) + 10.), Some(Row::Tab(0)));
         assert_eq!(ws.hit_row(1152., 750.), None);
         assert_eq!(ws.hit_row(44., 78.), None);
     }
     #[test]
     fn only_explicit_items_survive_serialization() {
         let mut ws = workspace();
+        groups(&mut ws);
         for (i, p) in &mut ws.panes {
             let Pane::Browser(nav) = p else {
                 unreachable!()

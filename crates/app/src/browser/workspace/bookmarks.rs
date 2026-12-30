@@ -1,11 +1,136 @@
-use rusqlite::{Connection, OpenFlags, params};
+use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
+
+mod native;
+use super::super::{Tx, Window};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Record {
+    title: String,
+    url: String,
+    tags: String,
+}
+
+fn normalize_tags(raw: &str) -> String {
+    let mut tags = raw
+        .split(',')
+        .map(|s| s.trim().trim_start_matches('#').to_lowercase())
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>();
+    tags.sort();
+    tags.dedup();
+    tags.join(", ")
+}
+
+fn records(db: &Connection) -> rusqlite::Result<Vec<Record>> {
+    let mut statement = db.prepare("SELECT title,url,tags FROM bookmarks ORDER BY rowid DESC")?;
+    let rows = statement.query_map([], |row| {
+        Ok(Record {
+            title: row.get(0)?,
+            url: row.get(1)?,
+            tags: row.get(2)?,
+        })
+    })?;
+    rows.collect()
+}
+
+fn store(db: &mut Connection, original: Option<&str>, record: &Record) -> rusqlite::Result<()> {
+    let transaction = db.transaction()?;
+    match original {
+        Some(url) if url == record.url => {
+            let count = transaction.execute(
+                "UPDATE bookmarks SET title=?,tags=? WHERE url=?",
+                params![record.title, record.tags, url],
+            )?;
+            if count == 0 {
+                return Err(rusqlite::Error::QueryReturnedNoRows);
+            }
+        }
+        Some(url) => {
+            let count = transaction.execute(
+                "UPDATE bookmarks SET url=?,title=?,tags=? WHERE url=?",
+                params![record.url, record.title, record.tags, url],
+            )?;
+            if count == 0 {
+                return Err(rusqlite::Error::QueryReturnedNoRows);
+            }
+        }
+        None => {
+            transaction.execute(
+                "INSERT INTO bookmarks(url,title,tags) VALUES (?,?,?)",
+                params![record.url, record.title, record.tags],
+            )?;
+        }
+    }
+    transaction.commit()
+}
+
+impl Window {
+    pub(in crate::browser) fn edit_bookmarks(&mut self, _tx: &mut Tx) {
+        if !self
+            .ws
+            .bookmarks
+            .location()
+            .is_some_and(|path| native::organize(&path))
+        {
+            self.engine.address_error("Bookmarks unavailable");
+        }
+    }
+
+    pub(in crate::browser) fn poll_bookmark_actions(&mut self, tx: &mut Tx) -> bool {
+        let changed = native::take_changed();
+        if changed {
+            self.ws.bookmarks.changed();
+        }
+        let Some(url) = native::take_open() else {
+            return changed;
+        };
+        if let Ok(url) = super::super::destination(&url) {
+            self.create_tab(&url, None, String::new(), tx);
+            true
+        } else {
+            changed
+        }
+    }
+
+    pub(in crate::browser::workspace) fn bookmark_page(&mut self) -> bool {
+        let url = self.nav.url.clone();
+        let record = self.ws.bookmarks.connection().and_then(|db| {
+            db.query_row(
+                "SELECT title,url,tags FROM bookmarks WHERE url=?",
+                [&url],
+                |row| {
+                    Ok(Record {
+                        title: row.get(0)?,
+                        url: row.get(1)?,
+                        tags: row.get(2)?,
+                    })
+                },
+            )
+            .optional()
+        });
+        let Ok(existing) = record else { return false };
+        let original = existing.as_ref().map(|record| record.url.clone());
+        let record = existing.unwrap_or_else(|| Record {
+            title: if self.nav.title.is_empty() {
+                url.clone()
+            } else {
+                self.nav.title.clone()
+            },
+            url,
+            tags: String::new(),
+        });
+        self.ws
+            .bookmarks
+            .location()
+            .is_some_and(|path| native::edit(&path, &record, original))
+    }
+}
 
 pub(super) struct Bookmarks {
     db: Option<Connection>,
     location: Option<PathBuf>,
-    pub pending: Option<(String, String)>,
     revision: std::cell::Cell<u64>,
 }
 impl Bookmarks {
@@ -35,7 +160,6 @@ impl Bookmarks {
         Self {
             db: db.filter(|db| db.execute_batch(schema).is_ok()),
             location,
-            pending: None,
             revision: std::cell::Cell::new(0),
         }
     }
@@ -48,32 +172,27 @@ impl Bookmarks {
     pub(super) fn changed(&self) {
         self.revision.set(self.revision.get().wrapping_add(1));
     }
-    pub fn tags(&self, url: &str) -> rusqlite::Result<Option<String>> {
-        use rusqlite::OptionalExtension;
-        self.connection()?
-            .query_row("SELECT tags FROM bookmarks WHERE url=?", [url], |r| {
-                r.get(0)
-            })
-            .optional()
-    }
-    pub fn save(&mut self, raw: &str) -> rusqlite::Result<()> {
-        let Some((url, title)) = &self.pending else {
-            return Err(rusqlite::Error::InvalidQuery);
-        };
-        let mut tags = raw
-            .split(',')
-            .map(|s| s.trim().trim_start_matches('#').to_lowercase())
-            .filter(|s| !s.is_empty())
-            .collect::<Vec<_>>();
-        tags.sort();
-        tags.dedup();
-        self.connection()?.execute(
-            "INSERT OR REPLACE INTO bookmarks(url,title,tags) VALUES (?,?,?)",
-            params![url, title, tags.join(", ")],
-        )?;
+    #[cfg(test)]
+    pub(super) fn test_save(&mut self, url: &str, title: &str, tags: &str) {
+        let db = self.db.as_mut().unwrap();
+        let exists = db
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM bookmarks WHERE url=?)",
+                [url],
+                |r| r.get::<_, bool>(0),
+            )
+            .unwrap();
+        store(
+            db,
+            exists.then_some(url),
+            &Record {
+                title: title.into(),
+                url: url.into(),
+                tags: normalize_tags(tags),
+            },
+        )
+        .unwrap();
         self.changed();
-        self.pending = None;
-        Ok(())
     }
     pub fn remove(&self, url: &str) -> rusqlite::Result<bool> {
         let removed = self
@@ -176,8 +295,7 @@ mod tests {
             ("https://first.test/", "École", "Rust"),
             ("https://second.test/", "ÉCOLE deux", "Design"),
         ] {
-            db.pending = Some((url.into(), title.into()));
-            db.save(tags).unwrap();
+            db.test_save(url, title, tags);
         }
         let rows = db.search("école").unwrap();
         assert_eq!(rows.len(), 2);
@@ -189,16 +307,32 @@ mod tests {
     fn update_search_and_remove() {
         let mut db = Bookmarks::new();
         for tags in ["Old", "Rust, #design, RUST"] {
-            db.pending = Some(("https://example.test/".into(), "Example".into()));
-            db.save(tags).unwrap();
+            db.test_save("https://example.test/", "Example", tags);
         }
         assert!(db.search("old").unwrap().is_empty());
         assert_eq!(db.search("DESIGN").unwrap().len(), 1);
         assert_eq!(
-            db.tags("https://example.test/").unwrap().as_deref(),
-            Some("design, rust")
+            records(db.connection().unwrap()).unwrap()[0].tags,
+            "design, rust"
         );
         assert!(db.remove("https://example.test/").unwrap());
         assert!(db.search("").unwrap().is_empty());
+    }
+
+    #[test]
+    fn changing_url_cannot_replace_another_bookmark() {
+        let mut bookmarks = Bookmarks::new();
+        bookmarks.test_save("https://one.test/", "One", "first");
+        bookmarks.test_save("https://two.test/", "Two", "second");
+        let db = bookmarks.db.as_mut().unwrap();
+        let replacement = Record {
+            url: "https://two.test/".into(),
+            title: "Changed".into(),
+            tags: String::new(),
+        };
+        assert!(store(db, Some("https://one.test/"), &replacement).is_err());
+        assert_eq!(records(db).unwrap().len(), 2);
+        assert!(records(db).unwrap().iter().any(|r| r.title == "One"));
+        assert!(records(db).unwrap().iter().any(|r| r.title == "Two"));
     }
 }

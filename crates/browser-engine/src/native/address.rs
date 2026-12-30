@@ -4,18 +4,17 @@ use std::rc::Rc;
 
 use objc2::rc::{Allocated, Retained};
 use objc2::runtime::{AnyObject, Bool, ProtocolObject, Sel};
-use objc2::{AnyThread, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAppearance, NSApplication, NSAutoresizingMaskOptions, NSButton, NSCellImagePosition, NSColor,
-    NSControl, NSControlTextEditingDelegate, NSEvent, NSEventModifierFlags, NSEventType,
-    NSFocusRingType, NSImage, NSImageScaling, NSImageSymbolConfiguration, NSImageView,
-    NSLineBreakMode, NSMenu, NSMenuItem, NSSearchField, NSSearchFieldDelegate, NSTextAlignment,
-    NSTextField, NSTextFieldDelegate, NSTextView, NSTrackingArea, NSTrackingAreaOptions, NSView,
-    NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectView,
+    NSAppearance, NSApplication, NSAutoresizingMaskOptions, NSColor, NSControl,
+    NSControlTextEditingDelegate, NSEvent, NSEventModifierFlags, NSEventType, NSFocusRingType,
+    NSImage, NSImageScaling, NSImageView, NSLineBreakMode, NSMenu, NSMenuItem, NSScrollView,
+    NSSearchField, NSSearchFieldDelegate, NSTableColumn, NSTableView, NSTableViewDataSource,
+    NSTableViewDelegate, NSTableViewStyle, NSTextAlignment, NSTextField, NSTextFieldDelegate,
+    NSTextView, NSView, NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectView,
 };
 use objc2_foundation::{
-    NSAttributedString, NSDictionary, NSMutableAttributedString, NSNotification, NSNumber, NSPoint,
-    NSRange, NSRect, NSSize, NSString,
+    NSIndexSet, NSNotification, NSNumber, NSPoint, NSRange, NSRect, NSSize, NSString,
 };
 use objc2_quartz_core::{
     CABasicAnimation, CAMediaTiming, CAMediaTimingFunction, kCACornerCurveContinuous,
@@ -77,6 +76,12 @@ struct LibraryPanel {
     empty: Retained<NSTextField>,
 }
 
+struct ResultRow {
+    title: String,
+    detail: Option<String>,
+    symbol: Option<&'static str>,
+}
+
 struct Address {
     library: Option<LibraryPanel>,
     editor_settings: Cell<Option<EditorSettings>>,
@@ -84,22 +89,23 @@ struct Address {
     panel: Retained<NSView>,
     field: Retained<NSTextField>,
     error: Retained<NSTextField>,
-    results: Retained<NSView>,
-    ring: Option<Retained<NSView>>,
+    results: Retained<NSScrollView>,
+    table: Retained<AddressTable>,
     symbols: Option<(Retained<NSImageView>, Retained<NSImageView>)>,
     anchored: bool,
     covers: Cell<bool>,
     chosen: Cell<usize>,
     typed: RefCell<String>,
     destinations: RefCell<Vec<String>>,
-    rows: RefCell<Vec<Retained<NSButton>>>,
+    rows: RefCell<Vec<ResultRow>>,
     deleting: Cell<bool>,
-    hovered: Cell<Option<usize>>,
 }
 
 thread_local! {
     static ADDRESS: RefCell<Option<Rc<Address>>> = const { RefCell::new(None) };
-    static LOCATION: RefCell<Option<Retained<NSButton>>> = const { RefCell::new(None) };
+    static LOCATION: RefCell<Option<Retained<NSView>>> = const { RefCell::new(None) };
+    static LOCATION_FIELD: RefCell<Option<Retained<NSTextField>>> = const { RefCell::new(None) };
+    static LOCATION_VALUE: RefCell<String> = const { RefCell::new(String::new()) };
     static TEXT: RefCell<CString> = RefCell::new(CString::default());
 }
 
@@ -107,36 +113,95 @@ fn current() -> Option<Rc<Address>> {
     ADDRESS.with(|slot| slot.borrow().clone())
 }
 
-pub(super) fn set_location(location: &NSButton) {
-    // The toolbar may replace its button when the layout changes.
-    if self::location()
-        .as_deref()
-        .is_some_and(|previous| std::ptr::eq(previous, location))
-    {
-        return;
-    }
-    let editing = anchored();
-    if editing && let Some(previous) = self::location() {
-        previous.setAlphaValue(1.0);
-        // SAFETY: NSButton supports the accessibility hidden property.
-        unsafe {
-            let _: () = msg_send![&*previous, setAccessibilityHidden: Bool::new(false)];
+define_class!(
+    // SAFETY: NSTextField supports subclassing and the field is owned by AppKit's toolbar.
+    #[unsafe(super(NSTextField))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = ()]
+    struct LocationField;
+
+    impl LocationField {
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, event: &NSEvent) {
+            if anchored() {
+                // SAFETY: Forward the live event to the NSTextField superclass.
+                let _: () = unsafe { msg_send![super(self), mouseDown: event] };
+            } else {
+                emit(1, 0.0, 0.0);
+            }
+        }
+
+        #[unsafe(method(accessibilityPerformPress))]
+        fn accessibility_press(&self) -> Bool {
+            if anchored() {
+                return Bool::NO;
+            }
+            emit(1, 0.0, 0.0);
+            Bool::YES
         }
     }
-    // SAFETY: The caller holds a live toolbar button.
-    let retained = unsafe { Retained::retain(location as *const NSButton as *mut NSButton) };
+);
+
+pub(super) fn location_field() -> Retained<NSTextField> {
+    LOCATION_FIELD.with_borrow_mut(|slot| {
+        slot.get_or_insert_with(|| {
+            let field = LocationField::alloc(mtm()).set_ivars(());
+            // SAFETY: Use NSTextField's designated initializer for this subclass.
+            let field: Retained<LocationField> =
+                unsafe { msg_send![super(field), initWithFrame: NSRect::ZERO] };
+            field.setBordered(false);
+            field.setDrawsBackground(false);
+            field.setFocusRingType(NSFocusRingType::None);
+            field.setEditable(false);
+            field.setSelectable(false);
+            field.setUsesSingleLineMode(true);
+            field.setAutomaticTextCompletionEnabled(false);
+            field.setAlignment(NSTextAlignment::Center);
+            field.setFont(Some(&font(13.0, 0.0)));
+            // SAFETY: NSTextField supports accessibility labels.
+            unsafe {
+                let _: () = msg_send![&*field, setAccessibilityLabel: &*ns("Address or search")];
+            }
+            field.into_super()
+        })
+        .clone()
+    })
+}
+
+pub(super) fn update_location(value: &str) {
+    LOCATION_VALUE.with_borrow_mut(|current| value.clone_into(current));
+    if !anchored() {
+        let field = location_field();
+        let display = display_origin(value);
+        if field.stringValue().to_string() != display {
+            field.setStringValue(&ns(&display));
+        }
+    }
+}
+
+fn display_origin(value: &str) -> String {
+    match url::Url::parse(value) {
+        Ok(url) if matches!(url.scheme(), "http" | "https") => {
+            let Some(host) = url.host_str() else {
+                return value.to_owned();
+            };
+            match url.port() {
+                Some(port) => format!("{host}:{port}"),
+                None => host.to_owned(),
+            }
+        }
+        _ => value.to_owned(),
+    }
+}
+
+pub(super) fn set_location(location: &NSView) {
+    // SAFETY: The caller holds a live toolbar view.
+    let retained = unsafe { Retained::retain(location as *const NSView as *mut NSView) };
     LOCATION.with(|slot| *slot.borrow_mut() = retained);
-    if editing {
-        location.setAlphaValue(0.0);
-        // SAFETY: The replacement is hidden while the field is active.
-        unsafe {
-            let _: () = msg_send![location, setAccessibilityHidden: Bool::new(true)];
-        }
-    }
     relayout();
 }
 
-fn location() -> Option<Retained<NSButton>> {
+fn location() -> Option<Retained<NSView>> {
     LOCATION.with(|slot| slot.borrow().clone())
 }
 
@@ -186,15 +251,6 @@ define_class!(
             let hit: Option<&NSView> = unsafe { msg_send![super(self), hitTest: point] };
             let Some(a) = current() else { return hit };
             if !a.anchored { return hit }
-            if let Some(ring) = &a.ring && hit.is_some_and(|v| std::ptr::eq(v, &**ring)) {
-                // SAFETY: The overlay's superview is read on the AppKit main thread.
-                let parent = unsafe { self.superview() };
-                let local = self.convertPoint_fromView(point, parent.as_deref());
-                let f = ring.frame();
-                return if local.x >= f.origin.x + 37.0 && local.x <= f.origin.x + f.size.width - 37.0 {
-                    hit
-                } else { None };
-            }
             if hit.is_some_and(|v| std::ptr::eq(v, &**self as &NSView)) { None } else { hit }
         }
 
@@ -214,13 +270,6 @@ define_class!(
             } else if let Some(window) = self.window() {
                 window.makeFirstResponder(Some(&a.field));
             }
-        }
-
-        #[unsafe(method(chooseAddress:))]
-        fn choose_address(&self, sender: &NSButton) {
-            let Some(a) = current() else { return };
-            let new_tab = a.anchored && NSEvent::modifierFlags_class().contains(NSEventModifierFlags::Command);
-            submit(&a, sender.tag().max(0) as usize, if new_tab { 39 } else { 32 });
         }
 
         #[unsafe(method(sidebarAction:))]
@@ -270,6 +319,20 @@ define_class!(
     unsafe impl NSTextFieldDelegate for AddressOverlay {}
     // SAFETY: NSSearchField uses the same text editing callbacks as NSTextField.
     unsafe impl NSSearchFieldDelegate for AddressOverlay {}
+
+    unsafe impl NSTableViewDataSource for AddressOverlay {
+        #[unsafe(method(numberOfRowsInTableView:))]
+        fn number_of_rows(&self, _: &NSTableView) -> isize {
+            current().map_or(0, |a| a.rows.borrow().len() as isize)
+        }
+    }
+
+    unsafe impl NSTableViewDelegate for AddressOverlay {
+        #[unsafe(method_id(tableView:viewForTableColumn:row:))]
+        fn table_view_for_row(&self, _: &NSTableView, _: Option<&NSTableColumn>, row: isize) -> Option<Retained<NSView>> {
+            result_cell_for_row(row)
+        }
+    }
 );
 
 fn handle_command(selector: Sel) -> bool {
@@ -402,194 +465,145 @@ fn submit(a: &Address, index: usize, code: i32) {
 }
 
 define_class!(
-    // SAFETY: NSButton supports subclassing and the tracking owner lives with the row.
-    #[unsafe(super(NSButton))]
+    // SAFETY: NSTableView supports subclassing. The editor retains keyboard focus.
+    #[unsafe(super(NSTableView))]
     #[thread_kind = MainThreadOnly]
-    struct AddressRow;
+    #[ivars = ()]
+    struct AddressTable;
 
-    impl AddressRow {
-        #[unsafe(method(mouseEntered:))]
-        fn mouse_entered(&self, _event: &NSEvent) {
-            if let Some(a) = current() {
-                a.hovered.set(Some(self.tag() as usize));
-                highlight(&a);
-            }
-        }
+    impl AddressTable {
+        #[unsafe(method(acceptsFirstResponder))]
+        fn accepts_first_responder(&self) -> bool { false }
 
-        #[unsafe(method(mouseExited:))]
-        fn mouse_exited(&self, _event: &NSEvent) {
-            if let Some(a) = current() && a.hovered.get() == Some(self.tag() as usize) {
-                a.hovered.set(None);
-                highlight(&a);
-            }
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, event: &NSEvent) {
+            let Some(a) = current() else { return };
+            let point = self.convertPoint_fromView(event.locationInWindow(), None);
+            let row = self.rowAtPoint(point);
+            if row < 0 || row as usize >= a.rows.borrow().len() { return }
+            a.chosen.set(row as usize);
+            highlight(&a);
+            let new_tab = a.anchored && event.modifierFlags().contains(NSEventModifierFlags::Command);
+            submit(&a, row as usize, if new_tab { 39 } else { 32 });
         }
     }
 );
 
-fn highlight(a: &Address) {
-    for (index, row) in a.rows.borrow().iter().enumerate() {
-        let chosen = index == a.chosen.get();
-        let color = if chosen {
-            NSColor::controlAccentColor().colorWithAlphaComponent(if dark_ui() {
-                0.32
-            } else {
-                0.16
-            })
-        } else if a.hovered.get() == Some(index) {
-            NSColor::labelColor().colorWithAlphaComponent(0.08)
-        } else {
-            NSColor::clearColor()
-        };
-        layer_color(row, sel!(setBackgroundColor:), &color);
-        // SAFETY: NSButton supports the accessibility selected property.
-        unsafe {
-            let _: () = msg_send![row, setAccessibilitySelected: Bool::new(chosen)];
+fn make_results(overlay: &AddressOverlay) -> (Retained<NSScrollView>, Retained<AddressTable>) {
+    let scroll = NSScrollView::new(mtm());
+    scroll.setDrawsBackground(false);
+    scroll.setHasVerticalScroller(true);
+    scroll.setHasHorizontalScroller(false);
+    scroll.setAutohidesScrollers(true);
+    let table = AddressTable::alloc(mtm()).set_ivars(());
+    // SAFETY: Initialize the allocated subclass with NSTableView's initializer.
+    let table: Retained<AddressTable> =
+        unsafe { msg_send![super(table), initWithFrame: NSRect::ZERO] };
+    table.setBackgroundColor(&NSColor::clearColor());
+    table.setStyle(NSTableViewStyle::FullWidth);
+    table.setRowHeight(44.0);
+    table.setIntercellSpacing(NSSize::new(0.0, 0.0));
+    table.setAllowsMultipleSelection(false);
+    table.setAllowsEmptySelection(true);
+    table.setFocusRingType(NSFocusRingType::None);
+    // SAFETY: The header is intentionally absent from this single-column results list.
+    unsafe {
+        let _: () = msg_send![&*table, setHeaderView: None::<&AnyObject>];
+    }
+    let column = NSTableColumn::initWithIdentifier(NSTableColumn::alloc(mtm()), &ns("results"));
+    column.setWidth(400.0);
+    table.addTableColumn(&column);
+    // SAFETY: The overlay outlives the table and supplies both protocols.
+    unsafe {
+        table.setDataSource(Some(ProtocolObject::from_ref(overlay)));
+        table.setDelegate(Some(ProtocolObject::from_ref(overlay)));
+    }
+    scroll.setDocumentView(Some(&table));
+    (scroll, table)
+}
+
+fn result_cell_for_row(row: isize) -> Option<Retained<NSView>> {
+    let a = current()?;
+    let rows = a.rows.borrow();
+    let row = rows.get(usize::try_from(row).ok()?)?;
+    Some(result_cell(row, a.table.bounds().size.width))
+}
+
+fn result_cell(row: &ResultRow, width: f64) -> Retained<NSView> {
+    let cell = NSView::initWithFrame(NSView::alloc(mtm()), rect(0.0, 0.0, width, 44.0));
+    let inset = if let Some(name) = row.symbol {
+        if let Some(icon) = symbol(name) {
+            icon.setFrame(rect(10.0, 12.0, 20.0, 20.0));
+            cell.addSubview(&icon);
         }
-    }
-}
-
-fn row_height(a: &Address) -> f64 {
-    if a.library.is_some() {
         40.0
-    } else if a.anchored {
-        36.0
     } else {
-        32.0
+        12.0
+    };
+    let title = NSTextField::labelWithString(&ns(&row.title), mtm());
+    title.setFont(Some(&font(13.0, 0.23)));
+    title.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+    title.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
+    if let Some(detail) = &row.detail {
+        title.setFrame(rect(inset, 22.0, width - inset - 10.0, 17.0));
+        let subtitle = NSTextField::labelWithString(&ns(detail), mtm());
+        subtitle.setFont(Some(&font(11.0, 0.0)));
+        subtitle.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        subtitle.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+        subtitle.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
+        subtitle.setFrame(rect(inset, 5.0, width - inset - 10.0, 15.0));
+        cell.addSubview(&subtitle);
+        title.setToolTip(Some(&ns(detail)));
+    } else {
+        title.setFrame(rect(inset, 13.0, width - inset - 10.0, 18.0));
+    }
+    cell.addSubview(&title);
+    cell
+}
+
+fn highlight(a: &Address) {
+    if a.rows.borrow().is_empty() {
+        // SAFETY: The table is owned by this address panel.
+        unsafe { a.table.deselectAll(None) };
+    } else {
+        let index = a.chosen.get().min(a.rows.borrow().len() - 1);
+        let indexes = NSIndexSet::indexSetWithIndex(index);
+        a.table
+            .selectRowIndexes_byExtendingSelection(&indexes, false);
+        a.table.scrollRowToVisible(index as isize);
     }
 }
 
-fn show_rows(a: &Address, labels: &[String]) {
-    let old = std::mem::take(&mut *a.rows.borrow_mut());
-    for row in old {
-        row.removeFromSuperview();
-    }
-    a.hovered.set(None);
+fn show_entries(a: &Address, rows: Vec<ResultRow>) {
+    *a.rows.borrow_mut() = rows;
     a.chosen.set(0);
     a.destinations.borrow_mut().clear();
-    let height = a.overlay.bounds().size.height;
-    let mut rows = Vec::new();
-    for (index, label) in labels.iter().enumerate() {
-        let reserve = if a.library.is_some() { 134. } else { 104. };
-        if row_height(a) * (index + 1) as f64 > height - reserve {
-            break;
-        }
-        // SAFETY: AddressRow is an NSButton subclass initialized with NSButton's initializer.
-        let row: Retained<AddressRow> =
-            unsafe { msg_send![AddressRow::alloc(mtm()), initWithFrame: NSRect::ZERO] };
-        row.setBordered(false);
-        row.setAlignment(NSTextAlignment::Left);
-        row.setTitle(&ns(&format!("   {label}")));
-        row.setFont(Some(&font(13.0, 0.0)));
-        if let Some(library) = &a.library {
-            let icon = match library.source {
-                Library::Bookmarks => "bookmark",
-                Library::History => "clock.arrow.circlepath",
-            };
-            row.setImage(
-                NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns(icon), None)
-                    .as_deref(),
-            );
-            row.setImagePosition(NSCellImagePosition::ImageLeading);
-            row.setContentTintColor(Some(&NSColor::controlAccentColor()));
-            if let Some((title, url)) = label.rsplit_once("   ·   ") {
-                suggestion_title(&row, title, url);
-            } else {
-                row.setToolTip(Some(&ns(label)));
-            }
-        }
-        row.setTag(index as isize);
-        row.setWantsLayer(true);
-        layer_style(&row, 8.0, 0.0);
-        // SAFETY: The retained overlay implements chooseAddress:, and the row owns its tracking area.
-        unsafe {
-            row.setTarget(Some(&*a.overlay));
-            row.setAction(Some(sel!(chooseAddress:)));
-            row.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-            let tracking = NSTrackingArea::initWithRect_options_owner_userInfo(
-                NSTrackingArea::alloc(),
-                NSRect::ZERO,
-                NSTrackingAreaOptions::MouseEnteredAndExited
-                    | NSTrackingAreaOptions::ActiveInKeyWindow
-                    | NSTrackingAreaOptions::InVisibleRect,
-                Some(&*row),
-                None,
-            );
-            row.addTrackingArea(&tracking);
-        }
-        a.results.addSubview(&row);
-        let row: Retained<NSButton> = Retained::into_super(row);
-        rows.push(row);
-    }
-    *a.rows.borrow_mut() = rows;
+    a.table.reloadData();
     highlight(a);
     a.overlay.setNeedsLayout(true);
 }
 
-fn style_suggestion(button: &NSButton, index: usize) {
-    let symbol = if index == 0 {
-        "magnifyingglass"
-    } else {
-        "clock.arrow.circlepath"
-    };
-    let label = if index == 0 {
-        "Open or search"
-    } else {
-        "Browsing history"
-    };
-    let image =
-        NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns(symbol), Some(&ns(label)));
-    button.setImage(image.as_deref());
-    let color = if index == 0 {
-        NSColor::labelColor()
-    } else {
-        NSColor::secondaryLabelColor()
-    };
-    button.setContentTintColor(Some(&color));
-    button.setImagePosition(NSCellImagePosition::ImageLeft);
-    button.setImageScaling(NSImageScaling::ScaleProportionallyDown);
-    let config = NSImageSymbolConfiguration::configurationWithPointSize_weight(13.0, 0.23);
-    button.setSymbolConfiguration(Some(&config));
-    // SAFETY: NSButton supports the accessibility label property.
-    unsafe {
-        let _: () = msg_send![button, setAccessibilityLabel: &*ns(label)];
-    }
-}
-
-fn attributed_part(
-    text: &str,
-    size: f64,
-    weight: f64,
-    color: &NSColor,
-) -> Retained<NSAttributedString> {
-    let font = font(size, weight);
-    let keys = [ns("NSFont"), ns("NSColor")];
-    let attributes =
-        NSDictionary::<NSString, AnyObject>::from_slices(&[&*keys[0], &*keys[1]], &[&*font, color]);
-    // SAFETY: The dictionary contains AppKit font and foreground color attributes.
-    unsafe {
-        NSAttributedString::initWithString_attributes(
-            NSAttributedString::alloc(),
-            &ns(text),
-            Some(&attributes),
-        )
-    }
-}
-
-fn suggestion_title(button: &NSButton, title: &str, url: &str) {
-    let first = attributed_part(
-        &format!("   {title}   "),
-        13.0,
-        0.23,
-        &NSColor::labelColor(),
-    );
-    let last = attributed_part(url, 12.0, 0.0, &NSColor::secondaryLabelColor());
-    let label = NSMutableAttributedString::initWithAttributedString(
-        NSMutableAttributedString::alloc(),
-        &first,
-    );
-    label.appendAttributedString(&last);
-    button.setAttributedTitle(&label);
-    button.setToolTip(Some(&ns(url)));
+fn show_rows(a: &Address, labels: &[String]) {
+    let symbol = a.library.as_ref().map(|library| match library.source {
+        Library::Bookmarks => "bookmark",
+        Library::History => "clock.arrow.circlepath",
+    });
+    let rows = labels
+        .iter()
+        .map(|label| {
+            let (title, detail) = label
+                .rsplit_once("   ·   ")
+                .map_or((label.as_str(), None), |(title, detail)| {
+                    (title, Some(detail.to_owned()))
+                });
+            ResultRow {
+                title: title.to_owned(),
+                detail,
+                symbol,
+            }
+        })
+        .collect();
+    show_entries(a, rows);
 }
 
 fn show_direct(a: &Address, value: &str) {
@@ -597,10 +611,14 @@ fn show_direct(a: &Address, value: &str) {
     if query.is_empty() {
         show_rows(a, &[]);
     } else {
-        show_rows(a, &[query]);
-        if let Some(row) = a.rows.borrow().first() {
-            style_suggestion(row, 0);
-        }
+        show_entries(
+            a,
+            vec![ResultRow {
+                title: query,
+                detail: None,
+                symbol: Some("magnifyingglass"),
+            }],
+        );
     }
 }
 
@@ -616,7 +634,7 @@ fn layout(a: &Address) {
     let bounds = a.overlay.bounds();
     let width = bounds.size.width;
     let height = bounds.size.height;
-    let extra = a.rows.borrow().len() as f64 * row_height(a);
+    let full_results = a.rows.borrow().len() as f64 * 44.0;
     let error = !a.error.isHidden();
     if a.anchored {
         let target = location()
@@ -624,42 +642,23 @@ fn layout(a: &Address) {
             .map_or(rect(100.0, 10.0, width - 200.0, 32.0), |v| {
                 a.overlay.convertRect_fromView(v.bounds(), Some(&v))
             });
-        if let Some(ring) = &a.ring {
-            ring.setFrame(rect(
-                target.origin.x - 37.0,
-                7.0,
-                target.size.width + 74.0,
-                38.0,
-            ));
-        }
-        a.field.setFrame(rect(
-            target.origin.x + 3.0,
-            17.0,
-            target.size.width - 6.0,
-            19.0,
-        ));
         let w = (width - 20.0)
-            .min(390.0_f64.max(target.size.width + 72.0))
+            .min(390.0_f64.max(target.size.width))
             .max(0.0);
         let x = (target.origin.x + target.size.width / 2.0 - w / 2.0)
             .round()
             .clamp(10.0, (width - w - 10.0).max(10.0));
+        let top = (target.origin.y + target.size.height + 6.0).max(0.0);
+        let extra =
+            full_results.min((height - top - 22.0 - if error { 32.0 } else { 0.0 }).max(0.0));
         let h = extra + if error { 40.0 } else { 12.0 };
         let open = extra > 0.0 || error;
         let opening = a.panel.isHidden() && open;
         a.panel.setHidden(!open);
         let changed = a.covers.replace(open) != open;
-        a.panel.setFrame(rect(x, 50.0, w, h));
+        a.panel.setFrame(rect(x, top, w, h));
         a.results
-            .setFrame(rect(6.0, h - extra - 6.0, w - 12.0, extra));
-        for (i, row) in a.rows.borrow().iter().enumerate() {
-            row.setFrame(rect(
-                0.0,
-                extra - row_height(a) * (i + 1) as f64,
-                w - 12.0,
-                row_height(a) - 1.0,
-            ));
-        }
+            .setFrame(rect(6.0, if error { 34.0 } else { 6.0 }, w - 12.0, extra));
         a.error.setFrame(rect(14.0, 8.0, w - 28.0, 20.0));
         if opening {
             animate_scalar(&a.panel, "opacity", 0.0, 1.0, super::duration() * 0.45);
@@ -669,40 +668,33 @@ fn layout(a: &Address) {
         }
     } else {
         let w = 600.0_f64.min(width - 48.0).max(0.0);
-        let empty = a.library.is_some() && extra == 0. && !error;
-        let h = extra
-            + if a.library.is_some() { 94. } else { 60. }
-            + if error {
-                28.
-            } else if empty {
-                40.
-            } else {
-                0.
-            };
+        let empty = a.library.is_some() && full_results == 0.0 && !error;
+        let chrome = if a.library.is_some() { 94.0 } else { 60.0 };
+        let bottom = if error {
+            28.0
+        } else if empty {
+            40.0
+        } else {
+            0.0
+        };
+        let extra = full_results.min((height - chrome - bottom - 20.0).max(0.0));
+        let h = extra + chrome + bottom;
         a.panel.setFrame(rect(
             ((width - w) / 2.0).round(),
             ((height - 60.0) * 0.32)
                 .min(height - h - 10.0)
-                .max(0.)
+                .max(0.0)
                 .round(),
             w,
             h,
         ));
         a.results
             .setFrame(rect(10.0, if error { 34.0 } else { 6.0 }, w - 20.0, extra));
-        for (i, row) in a.rows.borrow().iter().enumerate() {
-            row.setFrame(rect(
-                0.0,
-                extra - row_height(a) * (i + 1) as f64,
-                (w - 20.0).max(0.),
-                row_height(a) - 1.,
-            ));
-        }
         if let Some(library) = &a.library {
-            let inner = (w - 32.).max(0.);
-            library.title.setFrame(rect(16., h - 37., inner, 24.));
-            a.field.setFrame(rect(16., h - 77., inner, 30.));
-            library.empty.setFrame(rect(16., 15., inner, 22.));
+            let inner = (w - 32.0).max(0.0);
+            library.title.setFrame(rect(16.0, h - 37.0, inner, 24.0));
+            a.field.setFrame(rect(16.0, h - 77.0, inner, 30.0));
+            library.empty.setFrame(rect(16.0, 15.0, inner, 22.0));
             library.empty.setHidden(!empty);
         } else {
             a.field.setFrame(rect(48.0, h - 43.0, w - 96.0, 26.0));
@@ -712,6 +704,16 @@ fn layout(a: &Address) {
             search.setFrame(rect(18.0, h - 40.0, 20.0, 20.0));
             enter.setFrame(rect(w - 34.0, h - 38.0, 16.0, 16.0));
         }
+    }
+    // The table is the scroll view's document. Keep its column and document
+    // width aligned with the viewport as the window or split pane changes.
+    let viewport = a.results.contentSize();
+    a.table.setFrameSize(NSSize::new(
+        viewport.width,
+        full_results.max(viewport.height),
+    ));
+    if let Some(column) = a.table.tableColumnWithIdentifier(&ns("results")) {
+        column.setWidth(viewport.width);
     }
 }
 
@@ -795,19 +797,6 @@ fn show(value: String, anchored: bool, source: Option<Library>) {
         layer.setShadowRadius(if anchored { 14.0 } else { 26.0 });
         layer.setShadowOffset(NSSize::new(0.0, if anchored { -5.0 } else { -8.0 }));
     }
-    let ring = if anchored {
-        let ring = NSView::new(mtm());
-        layer_style(&ring, 19.0, 2.0);
-        layer_color(
-            &ring,
-            sel!(setBorderColor:),
-            &NSColor::keyboardFocusIndicatorColor().colorWithAlphaComponent(0.72),
-        );
-        overlay.addSubview(&ring);
-        Some(ring)
-    } else {
-        None
-    };
     overlay.addSubview(&panel);
     let symbols = if anchored || source.is_some() {
         None
@@ -831,7 +820,7 @@ fn show(value: String, anchored: bool, source: Option<Library>) {
         );
         title.setFont(Some(&font(17., 0.35)));
         panel.addSubview(&title);
-        let empty = NSTextField::labelWithString(&ns("No matching pages"), mtm());
+        let empty = NSTextField::labelWithString(&ns("Searching…"), mtm());
         empty.setAlignment(NSTextAlignment::Center);
         empty.setTextColor(Some(&NSColor::secondaryLabelColor()));
         panel.addSubview(&empty);
@@ -841,7 +830,13 @@ fn show(value: String, anchored: bool, source: Option<Library>) {
             empty,
         }
     });
-    let field = if library.is_some() {
+    let field = if anchored {
+        let field = location_field();
+        field.setEditable(true);
+        field.setSelectable(true);
+        field.setFocusRingType(NSFocusRingType::Default);
+        field
+    } else if library.is_some() {
         let search = NSSearchField::new(mtm());
         search.setControlSize(objc2_app_kit::NSControlSize::Large);
         search.into_super()
@@ -863,6 +858,9 @@ fn show(value: String, anchored: bool, source: Option<Library>) {
         },
         0.0,
     )));
+    if anchored {
+        field.setAlignment(NSTextAlignment::Left);
+    }
     field.setPlaceholderString(Some(&ns(if anchored {
         "Search or enter website name"
     } else {
@@ -874,12 +872,10 @@ fn show(value: String, anchored: bool, source: Option<Library>) {
         let _: () = msg_send![&*field, setAccessibilityLabel: &*ns("Address or search")];
         field.setDelegate(Some(ProtocolObject::from_ref(&*overlay)));
     }
-    if anchored {
-        overlay.addSubview(&field);
-    } else {
+    if !anchored {
         panel.addSubview(&field);
     }
-    let results = NSView::new(mtm());
+    let (results, table) = make_results(&overlay);
     panel.addSubview(&results);
     let error = NSTextField::labelWithString(&ns(""), mtm());
     error.setHidden(true);
@@ -887,13 +883,6 @@ fn show(value: String, anchored: bool, source: Option<Library>) {
     panel.addSubview(&error);
     if anchored {
         panel.setHidden(true);
-        if let Some(location) = location() {
-            location.setAlphaValue(0.0);
-            // SAFETY: NSButton supports the accessibility hidden property.
-            unsafe {
-                let _: () = msg_send![&*location, setAccessibilityHidden: Bool::new(true)];
-            }
-        }
     }
     let a = Rc::new(Address {
         library,
@@ -903,7 +892,7 @@ fn show(value: String, anchored: bool, source: Option<Library>) {
         field,
         error,
         results,
-        ring,
+        table,
         symbols,
         anchored,
         covers: Cell::new(!anchored),
@@ -912,7 +901,6 @@ fn show(value: String, anchored: bool, source: Option<Library>) {
         destinations: RefCell::new(Vec::new()),
         rows: RefCell::new(Vec::new()),
         deleting: Cell::new(false),
-        hovered: Cell::new(None),
     });
     ADDRESS.with(|slot| *slot.borrow_mut() = Some(a.clone()));
     parent.addSubview(&a.overlay);
@@ -930,8 +918,6 @@ fn show(value: String, anchored: bool, source: Option<Library>) {
             a.editor_settings
                 .set(Some(EditorSettings::for_address(editor)));
         }
-        a.field.setWantsLayer(true);
-        animate_scalar(&a.field, "opacity", 0.0, 1.0, super::duration() * 0.35);
     } else {
         animate_scalar(
             &a.panel,
@@ -957,17 +943,27 @@ unsafe fn read_bytes(bytes: *const u8, n: usize) -> String {
 pub(super) extern "C" fn roam_address_hide() {
     let a = ADDRESS.with(|slot| slot.borrow_mut().take());
     if let Some(a) = a {
-        if let Some(location) = location() {
-            location.setAlphaValue(1.0);
-            // SAFETY: NSButton supports the accessibility hidden property.
-            unsafe {
-                let _: () = msg_send![&*location, setAccessibilityHidden: Bool::new(false)];
-            }
-        }
         a.editor_settings.set(None);
-        // SAFETY: Clearing the delegate releases the field's reference to the overlay.
+        // SAFETY: The field and table have weak delegates owned by the overlay.
         unsafe {
             a.field.setDelegate(None);
+            a.table.setDelegate(None);
+            a.table.setDataSource(None);
+        }
+        if a.anchored {
+            if let Some(window) = a.field.window()
+                && let Some(editor) = a.field.currentEditor()
+                && window.firstResponder().is_some_and(|first| {
+                    Retained::as_ptr(&first).cast::<()>() == Retained::as_ptr(&editor).cast::<()>()
+                })
+            {
+                window.makeFirstResponder(None);
+            }
+            a.field.setEditable(false);
+            a.field.setSelectable(false);
+            a.field.setFocusRingType(NSFocusRingType::None);
+            a.field.setAlignment(NSTextAlignment::Center);
+            LOCATION_VALUE.with_borrow(|value| a.field.setStringValue(&ns(&display_origin(value))));
         }
         a.overlay.removeFromSuperview();
         super::tiles::sync_all_docks();
@@ -996,6 +992,16 @@ pub(super) unsafe extern "C" fn roam_results(bytes: *const u8, n: usize) {
 }
 
 #[unsafe(no_mangle)]
+pub(super) unsafe extern "C" fn roam_library_status(bytes: *const u8, n: usize) {
+    let Some(a) = current() else { return };
+    let Some(library) = &a.library else { return };
+    // SAFETY: The FFI caller supplies a readable buffer for this call.
+    let text = unsafe { read_bytes(bytes, n) };
+    library.empty.setStringValue(&ns(&text));
+    a.overlay.setNeedsLayout(true);
+}
+
+#[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn roam_suggestions(bytes: *const u8, n: usize) {
     let Some(a) = current() else { return };
     if !a.destinations.borrow().is_empty() || !a.error.isHidden() || has_marked_text() {
@@ -1019,35 +1025,29 @@ pub(super) unsafe extern "C" fn roam_suggestions(bytes: *const u8, n: usize) {
         return;
     }
     let mut values = vec![query.to_owned()];
-    let mut labels = vec![query.replace('\n', " ")];
-    let mut history = Vec::new();
+    let mut entries = vec![ResultRow {
+        title: query.replace('\n', " "),
+        detail: None,
+        symbol: Some("magnifyingglass"),
+    }];
     for row in rows {
         let (Some(title), Some(url)) = (row[0].as_str(), row[1].as_str()) else {
             continue;
         };
         values.push(url.to_owned());
-        labels.push(format!("{url}   ·   {title}"));
-        history.push((title.to_owned(), url.to_owned()));
+        entries.push(ResultRow {
+            title: if title.is_empty() {
+                url.to_owned()
+            } else {
+                title.to_owned()
+            },
+            detail: Some(url.to_owned()),
+            symbol: Some("clock.arrow.circlepath"),
+        });
     }
-    show_rows(&a, &labels);
+    show_entries(&a, entries);
     let count = a.rows.borrow().len();
-    values.truncate(count);
     *a.destinations.borrow_mut() = values;
-    for (index, button) in a.rows.borrow().iter().enumerate() {
-        style_suggestion(button, index);
-        if index == 0 {
-            continue;
-        }
-        let Some((title, url)) = history.get(index - 1) else {
-            continue;
-        };
-        let title: String = if title.chars().count() > 32 {
-            format!("{}…", title.chars().take(32).collect::<String>())
-        } else {
-            title.clone()
-        };
-        suggestion_title(button, &title, url);
-    }
     let selection = editor.selectedRange();
     if let Some(host) = model["inline"].as_str()
         && !a.deleting.get()
@@ -1081,13 +1081,23 @@ pub(super) unsafe extern "C" fn roam_prompt(bytes: *const u8, n: usize) {
 pub(super) unsafe extern "C" fn roam_menu(bytes: *const u8, n: usize) {
     // SAFETY: The FFI caller supplies a readable buffer for this call.
     let list = unsafe { read_bytes(bytes, n) };
+    let Ok(entries) = serde_json::from_str::<Vec<serde_json::Value>>(&list) else {
+        return;
+    };
     let menu = NSMenu::new(mtm());
     menu.setAutoenablesItems(false);
     // AppKit retains the target and argument while the delayed selector is pending.
     let target = overlay_view(NSRect::ZERO);
-    for (index, title) in list.split('\n').enumerate() {
-        let checked = title.starts_with("✓  ");
-        let title = title.strip_prefix("✓  ").unwrap_or(title);
+    for entry in entries {
+        if entry["separator"].as_bool() == Some(true) {
+            menu.addItem(&NSMenuItem::separatorItem(mtm()));
+            continue;
+        }
+        let (Some(title), Some(action)) = (entry["title"].as_str(), entry["action"].as_i64())
+        else {
+            continue;
+        };
+        let checked = entry["checked"].as_bool().unwrap_or_default();
         // SAFETY: sidebarAction: is implemented by the retained target.
         let item = unsafe {
             menu.addItemWithTitle_action_keyEquivalent(
@@ -1096,7 +1106,21 @@ pub(super) unsafe extern "C" fn roam_menu(bytes: *const u8, n: usize) {
                 &ns(""),
             )
         };
-        item.setTag(1000 + index as isize);
+        item.setTag(action as isize);
+        item.setEnabled(entry["enabled"].as_bool().unwrap_or(true));
+        if let Some(icon) = entry["icon"].as_str().filter(|icon| !icon.is_empty()) {
+            let image =
+                NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns(icon), None);
+            item.setImage(image.as_deref());
+        }
+        if let Some(code) = entry["shortcutCode"].as_i64() {
+            super::menus::set_shortcut(
+                &item,
+                super::settings::browser_shortcut(code as i32)
+                    .as_deref()
+                    .unwrap_or_default(),
+            );
+        }
         // SAFETY: The target implements sidebarAction: and the state values are valid.
         unsafe {
             item.setTarget(Some(&target));
@@ -1209,6 +1233,67 @@ pub(super) fn handle_event(event: &NSEvent) -> bool {
     false
 }
 
+// Exercise the actual AppKit mouse handlers using a window-coordinate event.
+fn mouse_down_event(view: &NSView, point: NSPoint) -> Option<Retained<NSEvent>> {
+    let window = view.window()?;
+    NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+        NSEventType::LeftMouseDown,
+        view.convertPoint_toView(point, None),
+        NSEventModifierFlags(0),
+        objc2_foundation::NSProcessInfo::processInfo().systemUptime(),
+        window.windowNumber(),
+        None,
+        0,
+        1,
+        1.0,
+    )
+}
+
+fn check_table_action(a: &Address, index: usize, code: i32, key: i32) -> bool {
+    if index >= a.rows.borrow().len() {
+        return false;
+    }
+    a.table.scrollRowToVisible(index as isize);
+    let frame = a.table.rectOfRow(index as isize);
+    let point = NSPoint::new(
+        frame.origin.x + frame.size.width / 2.0,
+        frame.origin.y + frame.size.height / 2.0,
+    );
+    let Some(event) = mouse_down_event(&a.table, point) else {
+        return false;
+    };
+    let count = super::events::count();
+    // SAFETY: The live table implements mouseDown: and the event belongs to its window.
+    unsafe {
+        let _: () = msg_send![&*a.table, mouseDown: &*event];
+    };
+    if super::events::count() <= count {
+        return false;
+    }
+    super::events::pop_last().is_some_and(|event| event.code == code && event.x == key as f32)
+}
+
+pub(super) fn check_location_action() -> bool {
+    let field = location_field();
+    if field.isHiddenOrHasHiddenAncestor() || !field.isEnabled() || anchored() {
+        return false;
+    }
+    let bounds = field.bounds();
+    let Some(event) = mouse_down_event(
+        &field,
+        NSPoint::new(bounds.size.width / 2.0, bounds.size.height / 2.0),
+    ) else {
+        return false;
+    };
+    let count = super::events::count();
+    // SAFETY: The persistent field implements mouseDown:.
+    unsafe {
+        let _: () = msg_send![&*field, mouseDown: &*event];
+    };
+    super::events::count() > count
+        && super::events::pop_last().is_some_and(|event| event.code == 1 && event.x == 0.0)
+}
+
 #[unsafe(no_mangle)]
 pub(super) extern "C" fn roam_check_address() -> bool {
     let Some(a) = current() else { return false };
@@ -1220,7 +1305,7 @@ pub(super) extern "C" fn roam_check_address() -> bool {
     let Some(editor) = a.field.currentEditor() else {
         return false;
     };
-    let Some(window) = a.overlay.window() else {
+    let Some(window) = a.field.window() else {
         return false;
     };
     let Some(first) = window.firstResponder() else {
@@ -1228,32 +1313,20 @@ pub(super) extern "C" fn roam_check_address() -> bool {
     };
     if !a.anchored
         || location.isHiddenOrHasHiddenAncestor()
+        || a.field.isHiddenOrHasHiddenAncestor()
         || Retained::as_ptr(&first).cast::<()>() != Retained::as_ptr(&editor).cast::<()>()
     {
         return false;
     }
-    let target = a
-        .overlay
-        .convertRect_fromView(location.bounds(), Some(&location));
-    // SAFETY: The overlay's superview is read on the AppKit main thread.
-    let parent = unsafe { a.overlay.superview() };
-    let field = a.field.frame();
+    let field = a
+        .field
+        .convertRect_toView(a.field.bounds(), Some(&location));
+    let target = location.bounds();
     field.size.width >= 90.0
-        && field.origin.x >= target.origin.x
-        && field.origin.x + field.size.width <= target.origin.x + target.size.width
-        && field.origin.y >= 0.0
-        && field.origin.y + field.size.height <= 52.0
-        && a.overlay
-            .hitTest(parent.map_or(NSPoint::ZERO, |v| {
-                a.overlay.convertPoint_toView(
-                    NSPoint::new(
-                        field.origin.x + field.size.width / 2.0,
-                        field.origin.y + field.size.height / 2.0,
-                    ),
-                    Some(&v),
-                )
-            }))
-            .is_some()
+        && field.origin.x >= -1.0
+        && field.origin.x + field.size.width <= target.size.width + 1.0
+        && field.origin.y >= -1.0
+        && field.origin.y + field.size.height <= target.size.height + 1.0
 }
 
 #[unsafe(no_mangle)]
@@ -1283,9 +1356,6 @@ pub(super) extern "C" fn roam_check_suggestions() -> bool {
     if a.rows.borrow().len() != 2 || a.destinations.borrow().len() != 2 {
         return false;
     }
-    let Some(row) = a.rows.borrow().get(1).cloned() else {
-        return false;
-    };
     let url = "https://example.test/one";
     if !handle_command(sel!(moveDown:))
         || a.field.stringValue().to_string() != url
@@ -1299,7 +1369,7 @@ pub(super) extern "C" fn roam_check_suggestions() -> bool {
     {
         return false;
     }
-    if !super::probes::check_action(&row, 32, 0) || a.field.stringValue().to_string() != url {
+    if !check_table_action(&a, 1, 32, 0) || a.field.stringValue().to_string() != url {
         return false;
     }
     fill(&a, query, utf16_len(query));
@@ -1334,8 +1404,32 @@ impl crate::Engine {
         layout(&a);
         assert!(handle_command(sel!(moveDown:)));
         assert_eq!(a.chosen.get(), 1);
-        let row = a.rows.borrow()[1].clone();
-        assert!(row.image().is_some());
-        assert!(super::probes::check_action(&row, 32, 1));
+        assert_eq!(
+            a.rows.borrow()[1].symbol,
+            Some(match a.library.as_ref().unwrap().source {
+                Library::Bookmarks => "bookmark",
+                Library::History => "clock.arrow.circlepath",
+            })
+        );
+        assert!(check_table_action(&a, 1, 32, 1));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::display_origin;
+
+    #[test]
+    fn address_display_preserves_nondefault_ports() {
+        assert_eq!(
+            display_origin("https://example.com:8443/path?q=1"),
+            "example.com:8443"
+        );
+        assert_eq!(
+            display_origin("https://example.com:443/path"),
+            "example.com"
+        );
+        assert_eq!(display_origin("http://[::1]:8080/path"), "[::1]:8080");
+        assert_eq!(display_origin("about:blank"), "about:blank");
     }
 }

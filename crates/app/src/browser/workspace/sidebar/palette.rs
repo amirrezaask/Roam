@@ -12,16 +12,12 @@ impl Window {
                 self.prompt(Editor::Address, "");
                 self.engine.address_error("Open a website first");
             }
-            57 => match self.ws.bookmarks.tags(&url) {
-                Ok(tags) => {
-                    self.ws.bookmarks.pending = Some((url, self.nav.title.clone()));
-                    self.prompt(Editor::Tags, &tags.unwrap_or_default());
-                }
-                Err(_) => {
+            57 => {
+                if !self.bookmark_page() {
                     self.prompt(Editor::Address, "");
                     self.engine.address_error("Bookmarks unavailable");
                 }
-            },
+            }
             58 | 59 => {
                 let source = if code == 58 {
                     browser_engine::Library::Bookmarks
@@ -58,8 +54,8 @@ impl Window {
             63 => self.engine.save_page(self.ws.id(), &url),
             64 => {
                 let removed = self.ws.bookmarks.remove(&url);
-                self.library_command(58, tx);
                 if !matches!(removed, Ok(true)) {
+                    self.prompt(Editor::Address, "");
                     self.engine.address_error("No bookmark removed");
                 }
             }
@@ -88,7 +84,7 @@ impl Window {
         {
             self.engine.suggestions(&model);
         }
-        if let Some(choices) = self.ws.side.search.ready()
+        if let Some(result) = self.ws.side.search.ready()
             && self.editing
             && matches!(self.ws.side.editor, Editor::Address | Editor::New(_))
             && self
@@ -96,8 +92,16 @@ impl Window {
                 .address_text()
                 .is_some_and(|text| self.ws.side.search.is_current(&text))
         {
-            let labels = self.ws.side.search.display(choices);
-            self.engine.results(&labels);
+            match result {
+                Ok(choices) => {
+                    let labels = self.ws.side.search.display(choices);
+                    self.engine.results(&labels);
+                    if labels.is_empty() {
+                        self.engine.library_status("No matching pages");
+                    }
+                }
+                Err(()) => self.engine.library_status("Search unavailable"),
+            }
         }
     }
 
@@ -119,8 +123,12 @@ impl Window {
             };
             if matches!(kind, '*' | '~') {
                 self.engine.results("");
-                if let Some(source) = source {
-                    self.ws.side.search.request(source, query);
+                if let Some(source) = source
+                    && self.ws.side.search.request(source, query)
+                {
+                    self.engine.library_status("Searching…");
+                } else {
+                    self.engine.library_status("Search unavailable");
                 }
             } else {
                 let choices = self.matches(kind, query);
@@ -141,15 +149,6 @@ impl Window {
         let input = raw.trim();
         let editor = self.ws.side.editor;
         if input.is_empty() && editor == Editor::Address {
-            self.perform(Action::Page, tx);
-            return;
-        }
-        if editor == Editor::Tags {
-            if self.ws.bookmarks.save(input).is_err() {
-                self.engine.address_error("Could not save bookmark");
-                return;
-            }
-            self.ws.side.editor = Editor::Address;
             self.perform(Action::Page, tx);
             return;
         }
@@ -352,7 +351,8 @@ mod tests {
     use super::*;
     #[test]
     fn prefixes_and_safe_search_parameters() {
-        assert_eq!(prefix("#  Design"), None);
+        assert_eq!(prefix("#  Design"), Some(('#', "Design")));
+        assert_eq!(prefix("#"), Some(('#', "")));
         assert_eq!(prefix("https://example.org/#path"), None);
         assert_eq!(
             alias("!gh rust & cef").as_deref(),

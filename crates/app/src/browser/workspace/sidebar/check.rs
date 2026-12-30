@@ -1,6 +1,44 @@
 use super::*;
 impl Window {
+    pub(in crate::browser::workspace) fn check_group_create(&mut self, tx: &mut Tx) {
+        let key = self.ws.tabs[self.ws.active].key;
+        self.command(34, tx);
+        assert!(self.editing);
+        self.finish_editor("Research", false, 0, tx);
+        assert!(!self.editing);
+        let group = self.ws.tabs[self.ws.active].group.unwrap();
+        assert_eq!(self.ws.group(group).unwrap().name, "Research");
+        assert_eq!(self.ws.tabs[self.ws.active].key, key);
+        assert!(self.ws.rows().contains(&Row::Group(group)));
+        assert!(self.ws.rows().contains(&Row::Tab(key)));
+    }
+
     pub(in crate::browser::workspace) fn check_sidebar(&mut self, tx: &mut Tx) {
+        // Exercise the group created and found through the command palette.
+        assert_eq!(self.ws.side.groups.len(), 1);
+        let group = self.ws.side.groups[0].id;
+        let member = self
+            .ws
+            .tabs
+            .iter()
+            .position(|t| t.group == Some(group))
+            .unwrap();
+        self.activate(member, tx);
+        let key = self.ws.tabs[self.ws.active].key;
+        self.ws.side.menu = Some(Row::Group(group));
+        self.menu_action(1008, tx);
+        assert!(self.ws.group(group).unwrap().collapsed);
+        assert!(!self.ws.rows().contains(&Row::Tab(key)));
+        self.ws.check_group_snapshot(group);
+        self.ws.side.menu = Some(Row::Group(group));
+        self.menu_action(1008, tx);
+        assert!(self.ws.rows().contains(&Row::Tab(key)));
+        self.close_tab(self.ws.active, tx);
+        self.reopen(tx);
+        assert_eq!(self.ws.tabs[self.ws.active].group, Some(group));
+        assert_eq!(self.ws.label(&self.ws.tabs[self.ws.active]), "Atlas");
+        self.ws.side.menu = Some(Row::Group(group));
+        self.menu_action(1005, tx);
         assert!(self.ws.side.groups.is_empty());
         assert!(
             self.ws.side.icons.contains_key(&0),
@@ -16,38 +54,34 @@ impl Window {
         assert!(rail > 0.);
         for right in [true, false] {
             self.ws.side.library.right = right;
-            let x = |edge| if right { width - edge } else { edge };
-            for (code, edge) in [(81, rail - 4.), (83, 210.), (84, 215.)] {
-                self.side_input(code, x(edge), 78., tx);
-            }
-            assert_eq!(self.ws.side.width(width), 219.);
-            assert!(!self.ws.side.resizing());
-            self.side_input(82, x(rail - 4.), 78., tx);
+            self.sidebar_resized(215., width);
+            assert_eq!(self.ws.side.width(width), 215.);
+            self.sidebar_reset_width();
             assert_eq!(self.ws.side.library.width, None);
             assert_eq!(self.ws.active, current);
         }
-        let y = self.ws.row_y(0) + 10.;
-        let step = self.ws.prefs.row();
         let before = self.ws.rows();
-        self.side_input(81, 44., y, tx);
+        let row = Row::Tab(self.ws.tabs[current].key);
+        self.ws.side.drag = Some((row, 100.));
         assert!(self.ws.tracking());
-        for delta in [step, 1., 0., -1.] {
-            self.side_input(83, 44., y + delta, tx);
-            assert_eq!(self.ws.side.delta, Some((y + delta) - y));
+        for delta in [self.ws.prefs.row(), 1., 0., -1.] {
+            self.ws.side.track_row(delta, Some(row));
+            assert_eq!(self.ws.side.delta, Some(delta));
             assert_eq!(self.ws.rows(), before);
         }
-        self.side_input(84, 44., y, tx);
+        self.ws.side.drag = None;
+        self.ws.side.delta = None;
+        self.ws.side.target = None;
         assert!(!self.ws.tracking());
-        assert_eq!(self.ws.rows(), before);
         self.activate(current, tx);
         self.ws.prefs.look.tabs = "Horizontal".into();
-        menu(self, Row::Picker, 2, tx);
+        menu(self, Row::Picker, 4, tx);
         assert_eq!(self.ws.active, 0);
-        menu(self, Row::Picker, 3, tx);
+        menu(self, Row::Picker, 5, tx);
         assert_eq!(self.ws.active, 1);
         self.ws.prefs.look.tabs = "Vertical".into();
         self.activate(current, tx);
-        for i in [5, 6] {
+        for i in [6, 7] {
             menu(self, Row::Options, i, tx);
             self.side_input(93, 0., 0., tx);
             assert_eq!(self.ws.active, current);
@@ -56,14 +90,14 @@ impl Window {
             assert_ne!(self.ws.active, current);
             self.activate(current, tx);
         }
-        menu(self, Row::Options, 3, tx);
+        menu(self, Row::Options, 4, tx);
         assert!(self.ws.side.right());
-        menu(self, Row::Options, 2, tx);
+        menu(self, Row::Options, 3, tx);
         assert!(!self.ws.side.visible);
-        menu(self, Row::Options, 1, tx);
+        menu(self, Row::Options, 2, tx);
         self.side_input(85, 0., 0., tx);
         assert!(self.ws.side.visible);
-        menu(self, Row::Options, 0, tx);
+        menu(self, Row::Options, 1, tx);
         self.activate(1, tx);
         assert_eq!(self.ws.label(&self.ws.tabs[self.ws.active]), "Atlas");
         self.command(29, tx);

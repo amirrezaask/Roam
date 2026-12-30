@@ -19,9 +19,10 @@ struct Request {
     query: String,
 }
 
+type SearchResponse = (u64, Option<Vec<(String, String)>>);
 struct Worker {
     requests: mpsc::Sender<Request>,
-    results: mpsc::Receiver<(u64, Vec<(String, String)>)>,
+    results: mpsc::Receiver<SearchResponse>,
 }
 
 #[derive(Default)]
@@ -59,7 +60,7 @@ impl Search {
         Some(self.displayed.swap_remove(selected).1)
     }
 
-    pub(super) fn request(&mut self, source: Source, query: &str) {
+    pub(super) fn request(&mut self, source: Source, query: &str) -> bool {
         if self.worker.is_none() {
             let (requests, receive) = mpsc::channel::<Request>();
             let (send, results) = mpsc::channel();
@@ -106,8 +107,7 @@ impl Search {
                                 Source::Bookmarks(_) => {
                                     bookmarks.search(db, &request.query, cancelled).ok()
                                 }
-                            })
-                            .unwrap_or_default();
+                            });
                         if !cancelled() && send.send((request.generation, rows)).is_err() {
                             break;
                         }
@@ -118,16 +118,19 @@ impl Search {
                 self.worker = Some(Worker { requests, results });
             }
         }
-        if let Some(worker) = &self.worker {
-            let _ = worker.requests.send(Request {
-                generation: self.generation.load(Ordering::Relaxed),
-                source,
-                query: query.to_owned(),
-            });
-        }
+        self.worker.as_ref().is_some_and(|worker| {
+            worker
+                .requests
+                .send(Request {
+                    generation: self.generation.load(Ordering::Relaxed),
+                    source,
+                    query: query.to_owned(),
+                })
+                .is_ok()
+        })
     }
 
-    pub(super) fn ready(&mut self) -> Option<Vec<(String, Choice)>> {
+    pub(super) fn ready(&mut self) -> Option<Result<Vec<(String, Choice)>, ()>> {
         let generation = self.generation.load(Ordering::Relaxed);
         let mut result = None;
         for (id, rows) in self.worker.as_ref()?.results.try_iter() {
@@ -137,16 +140,18 @@ impl Search {
         }
         result.map(|rows| {
             let history = self.query.starts_with('~');
-            rows.into_iter()
-                .map(|(label, url)| {
-                    let label = if history {
-                        format!("{label}   ·   {url}")
-                    } else {
-                        label
-                    };
-                    (label, Choice::Link(url))
-                })
-                .collect()
+            rows.ok_or(()).map(|rows| {
+                rows.into_iter()
+                    .map(|(label, url)| {
+                        let label = if history {
+                            format!("{label}   ·   {url}")
+                        } else {
+                            label
+                        };
+                        (label, Choice::Link(url))
+                    })
+                    .collect()
+            })
         })
     }
 }
@@ -191,8 +196,7 @@ mod tests {
     #[test]
     fn private_bookmarks_and_stale_results() {
         let mut library = super::super::bookmarks::Bookmarks::new();
-        library.pending = Some(("https://private.example/".into(), "Example".into()));
-        library.save("reading").unwrap();
+        library.test_save("https://private.example/", "Example", "reading");
         let mut search = Search::default();
         search.begin("*absent");
         let source = Source::Bookmarks(library.location().unwrap());
@@ -203,7 +207,7 @@ mod tests {
         let rows = loop {
             let (generation, rows) = worker.results.recv_timeout(Duration::from_secs(3)).unwrap();
             if generation == search.generation.load(Ordering::Relaxed) {
-                break rows;
+                break rows.expect("bookmark database available");
             }
         };
         assert_eq!(rows.len(), 1);

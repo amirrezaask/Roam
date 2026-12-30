@@ -1,5 +1,26 @@
 use super::*;
 impl Window {
+    pub(in crate::browser) fn sidebar_geometry(&self, window_width: f32) -> (f32, bool) {
+        (self.ws.sidebar_width(window_width), self.ws.side.right())
+    }
+
+    pub(in crate::browser) fn sidebar_resized(&mut self, width: f32, window_width: f32) {
+        if width <= 0. || !width.is_finite() || !window_width.is_finite() {
+            return;
+        }
+        let width = Sidebar::bounded_width(window_width, width);
+        if self.ws.side.library.width != Some(width) {
+            self.ws.side.library.width = Some(width);
+            self.ws.persist();
+        }
+    }
+
+    pub(in crate::browser) fn sidebar_reset_width(&mut self) {
+        if self.ws.side.library.width.take().is_some() {
+            self.ws.persist();
+        }
+    }
+
     fn preview_tab(&mut self, forward: bool, tx: &mut Tx) {
         let mode = self.ws.side.library.switching;
         if mode == Switching::Immediate {
@@ -39,6 +60,14 @@ impl Window {
         y: f32,
         tx: &mut Tx,
     ) -> Option<bool> {
+        if code == 149 {
+            let (src, dst) = (x as Id, y as Id);
+            if src != dst && self.ws.index(src).is_some() && self.ws.index(dst).is_some() {
+                self.ws.reorder(Row::Tab(src), Row::Tab(dst));
+                self.ws.persist();
+            }
+            return Some(true);
+        }
         if matches!(code, 93 | 94) {
             if self.ws.tabs.len() == 1 {
                 return Some(false);
@@ -109,22 +138,6 @@ impl Window {
             }
             return Some(true);
         }
-        if code == 87 {
-            self.ws.side.wheel -= x;
-            let steps = (self.ws.side.wheel / self.ws.prefs.row()).trunc();
-            self.ws.side.wheel -= steps * self.ws.prefs.row();
-            let offset = self
-                .ws
-                .side
-                .offset
-                .get()
-                .saturating_add_signed(steps as isize);
-            self.ws
-                .side
-                .offset
-                .set(offset.min(self.ws.rows().len().saturating_sub(self.ws.capacity())));
-            return Some(steps != 0.);
-        }
         if code == 31 || matches!(code,1..=79|100..=108) {
             self.ws.side.delta = None;
             self.ws.side.drag = None;
@@ -132,33 +145,6 @@ impl Window {
         }
         if !matches!(code, 81..=84 | 88) {
             return None;
-        }
-        let rail = self.ws.rail_width();
-        let width = self.ws.area.get().w + rail;
-        let edge = if self.ws.side.right() { width - x } else { x };
-        if matches!(code, 81 | 82) {
-            self.ws.side.resize_offset = None;
-            if rail > 0. && (rail - 8. ..rail).contains(&edge) {
-                if code == 82 {
-                    self.ws.side.library.width = None;
-                    self.ws.persist();
-                } else {
-                    self.ws.side.resize_offset = Some(rail - edge);
-                }
-                return Some(true);
-            }
-        } else if matches!(code, 83 | 84)
-            && let Some(offset) = self.ws.side.resize_offset
-        {
-            let next = Sidebar::bounded_width(width, edge + offset);
-            if next != rail {
-                self.ws.side.library.width = Some(next);
-            }
-            if code == 84 {
-                self.ws.side.resize_offset = None;
-                self.ws.persist();
-            }
-            return Some(true);
         }
         let hit = self.ws.hit_row(x, y);
         if matches!(code, 83 | 84) && matches!(self.ws.drag, Some(Drag::Header(..))) {
@@ -180,6 +166,7 @@ impl Window {
                         && let Some(g) = self.ws.side.groups.iter_mut().find(|g| g.id == k)
                     {
                         g.collapsed = !g.collapsed;
+                        self.ws.persist();
                     }
                 }
             }

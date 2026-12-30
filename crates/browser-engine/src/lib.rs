@@ -16,11 +16,14 @@ pub use external::local_file_url;
 mod native;
 pub use native::Library;
 mod navigation;
+mod page_navigation;
+mod reader;
 mod topics;
 mod unload;
 use cef::{args::Args, library_loader::LibraryLoader, *};
 pub use navigation::site;
 pub use navigation::{Action, Input, Navigation, Placement, Tile};
+pub use page_navigation::HistoryEntry;
 use std::{
     ffi::c_void,
     sync::{
@@ -79,6 +82,19 @@ wrap_display_handler! {
         }
     }
 }
+/// Keep first-run extension windows out of the isolated library UI test.
+pub fn library_fixture() -> bool {
+    cfg!(debug_assertions)
+        && std::env::var("ROAM_CHECK_LIBRARY").as_deref() == Ok("1")
+        && std::env::var_os("ROAM_DATA_DIR").is_some_and(|root| {
+            std::env::var_os("ROAM_CONFIG_DIR").as_ref() == Some(&root)
+                && std::path::Path::new(&root)
+                    .join(".library-fixture")
+                    .is_file()
+        })
+        && std::env::var("ROAM_CHECK_M5_URL").is_ok_and(|url| url.starts_with("http://127.0.0.1:"))
+}
+
 // Only debug builds may load an unpacked extension from the isolated fixture.
 fn extension_fixture() -> bool {
     cfg!(debug_assertions)
@@ -101,6 +117,9 @@ fn extension_fixture() -> bool {
 wrap_app! {
     struct BrowserApp { temporary: bool, bitwarden: Option<String>, }
     impl App {
+        fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
+            Some(extensions::process_handler())
+        }
         fn on_before_command_line_processing(
             &self,
             _process: Option<&CefString>,
@@ -160,6 +179,7 @@ struct Page {
     id: usize,
     browser: Browser,
     shared: Arc<Shared>,
+    history: std::cell::RefCell<page_navigation::State>,
 }
 // Retain the framework until AppKit has drained delayed AppKit callbacks.
 pub struct Runtime {
@@ -228,7 +248,7 @@ impl Engine {
         };
         let mut app = BrowserApp::new(
             temporary,
-            if extension_fixture() {
+            if extension_fixture() || library_fixture() {
                 None
             } else {
                 extensions::bundled_bitwarden(&profile.path, temporary)
@@ -259,7 +279,7 @@ impl Engine {
             agents: Default::default(),
             context: None,
             extension_toolbar: Default::default(),
-            extension_windows: Default::default(),
+            extension_windows: extensions::Windows::current(),
             pages: Vec::new(),
             unload_probe: None,
             page_index: Default::default(),

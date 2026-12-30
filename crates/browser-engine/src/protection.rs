@@ -87,8 +87,18 @@ unsafe extern "C" {
     fn roam_shield(bytes: *const u8, len: usize, id: usize);
     fn roam_shield_edit(id: *mut usize) -> *const std::ffi::c_char;
     fn roam_shield_result(bytes: *const u8, len: usize);
+    fn roam_filter_lists(bytes: *const u8, len: usize);
+    fn roam_filter_edit() -> *const std::ffi::c_char;
+    fn roam_filter_result(bytes: *const u8, len: usize);
 }
 impl Engine {
+    /// Open the global filter source editor from Settings.
+    pub fn filter_lists(&self) {
+        let data = guard().summary("", 0);
+        // SAFETY: AppKit copies the borrowed snapshot on the main thread.
+        unsafe { roam_filter_lists(data.as_ptr(), data.len()) }
+    }
+
     pub fn privacy(&self, id: usize) {
         if let Some(p) = self.pages.iter().find(|p| p.id == id) {
             let data = guard().summary(
@@ -105,6 +115,22 @@ impl Engine {
         // SAFETY: the main-thread queue retains the NUL-terminated edit until next dequeue.
         let data = unsafe { roam_shield_edit(&mut id) };
         if data.is_null() {
+            // SAFETY: The native queue retains the edit until the next dequeue.
+            let lists = unsafe { roam_filter_edit() };
+            if lists.is_null() {
+                return;
+            }
+            // SAFETY: The native queue returns a NUL-terminated string.
+            let raw = unsafe { std::ffi::CStr::from_ptr(lists) }.to_string_lossy();
+            let error = match guard().apply(&raw) {
+                Ok(()) => {
+                    guard().tick();
+                    String::new()
+                }
+                Err(message) => message,
+            };
+            // SAFETY: AppKit copies the message immediately on this thread.
+            unsafe { roam_filter_result(error.as_ptr(), error.len()) };
             return;
         }
         // SAFETY: non-null pointer from the retained native buffer above.

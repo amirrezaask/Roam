@@ -337,8 +337,7 @@ mod tests {
     use super::*;
 
     fn bookmark(ws: &mut Workspace, url: &str, title: &str) {
-        ws.bookmarks.pending = Some((url.into(), title.into()));
-        ws.bookmarks.save("research").unwrap();
+        ws.bookmarks.test_save(url, title, "research");
     }
 
     fn group(ws: &mut Workspace, name: &str, urls: &[&str]) {

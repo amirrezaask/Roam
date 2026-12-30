@@ -15,6 +15,7 @@ use std::cell::{Cell, RefCell};
 #[derive(Default)]
 struct Pending {
     quit: Cell<bool>,
+    retry: Cell<bool>,
     documents: RefCell<std::collections::VecDeque<String>>,
 }
 
@@ -24,6 +25,12 @@ define_class!(
     #[thread_kind = MainThreadOnly]
     #[ivars = Pending]
     struct Delegate;
+    impl Delegate {
+        #[unsafe(method(retryNavigation:))]
+        fn retry_navigation(&self, _: &NSButton) {
+            self.ivars().retry.set(true);
+        }
+    }
     // SAFETY: The superclass implements the NSObject protocol.
     unsafe impl NSObjectProtocol for Delegate {}
     // SAFETY: Only a flag is set during AppKit close tracking.
@@ -85,9 +92,8 @@ define_class!(
 );
 
 fn canvas(root: &NSView) -> Retained<Canvas> {
-    // SAFETY: NSView's designated initializer, no extra ivars.
-    let view: Retained<Canvas> =
-        unsafe { msg_send![Canvas::alloc(root.mtm()), initWithFrame:root.bounds()] };
+    let view = canvas_view(root.mtm());
+    view.setFrame(root.bounds());
     view.setAutoresizingMask(
         NSAutoresizingMaskOptions::ViewWidthSizable | NSAutoresizingMaskOptions::ViewHeightSizable,
     );
@@ -95,34 +101,211 @@ fn canvas(root: &NSView) -> Retained<Canvas> {
     view
 }
 
-// Keep the window controls centered on the same row as the address field.
-// AppKit resets button positions when a window changes style or size.
-fn align_controls(window: &NSWindow, root: &NSView) {
-    if window.styleMask().contains(NSWindowStyleMask::FullScreen) {
-        return;
-    }
-    let y = root.bounds().size.height - f64::from(BAR) * 0.5;
-    for (kind, x) in [
-        (NSWindowButton::CloseButton, 26.),
-        (NSWindowButton::MiniaturizeButton, 49.),
-        (NSWindowButton::ZoomButton, 72.),
-    ] {
-        let Some(button) = window.standardWindowButton(kind) else {
-            continue;
-        };
-        // SAFETY: The live window owns the title bar throughout this main-thread layout.
-        let Some(parent) = (unsafe { button.superview() }) else {
-            continue;
-        };
-        let center = parent.convertPoint_fromView(NSPoint::new(x, y), Some(root));
-        let frame = button.frame();
-        let origin = NSPoint::new(
-            center.x - frame.size.width * 0.5,
-            center.y - frame.size.height * 0.5,
-        );
-        if frame.origin != origin {
-            button.setFrameOrigin(origin);
+fn canvas_view(mtm: MainThreadMarker) -> Retained<Canvas> {
+    // SAFETY: NSView's designated initializer, no extra ivars.
+    unsafe { msg_send![Canvas::alloc(mtm), initWithFrame:NSRect::default()] }
+}
+
+// The engine keeps window coordinates for its pane hosts. The split's content
+// area passes input through to those hosts, while the sidebar and divider are
+// handled by AppKit.
+#[derive(Default)]
+struct SplitState {
+    right: Cell<bool>,
+    reset: Cell<bool>,
+}
+
+define_class!(
+    // SAFETY: NSSplitView supports subclassing. The only override filters hits
+    // in the transparent content region and leaves divider handling to AppKit.
+    #[unsafe(super(NSSplitView))]
+    #[thread_kind = MainThreadOnly]
+    #[ivars = SplitState]
+    struct SidebarSplit;
+
+    impl SidebarSplit {
+        #[unsafe(method(isOpaque))]
+        fn opaque(&self) -> bool { false }
+
+        #[unsafe(method(drawRect:))]
+        fn draw(&self, _: NSRect) {
+            // Draw only the divider. The content below the split belongs to CEF.
+            if let Some(first) = self.first_pane_frame() {
+                let bounds = self.bounds();
+                let divider = NSRect::new(
+                    NSPoint::new(first.origin.x + first.size.width, bounds.origin.y),
+                    NSSize::new(self.dividerThickness(), bounds.size.height),
+                );
+                self.drawDividerInRect(divider);
+            }
         }
+
+        #[unsafe(method(hitTest:))]
+        fn hit_test(&self, point: NSPoint) -> *mut NSView {
+            // SAFETY: The parent is retained for the coordinate conversion.
+            let parent = unsafe { self.superview() };
+            let local = self.convertPoint_fromView(point, parent.as_deref());
+            if let Some(first) = self.first_pane_frame() {
+                let divider = first.origin.x + first.size.width;
+                let content = if self.ivars().right.get() {
+                    local.x < divider - 6.
+                } else {
+                    local.x > divider + self.dividerThickness() + 6.
+                };
+                if content {
+                    return std::ptr::null_mut();
+                }
+            }
+            // SAFETY: Forward the original superview coordinates to NSSplitView.
+            unsafe { msg_send![super(self), hitTest: point] }
+        }
+
+        #[unsafe(method(mouseDown:))]
+        fn mouse_down(&self, event: &NSEvent) {
+            let point = self.convertPoint_fromView(event.locationInWindow(), None);
+            if event.clickCount() == 2
+                && self.first_pane_frame().is_some_and(|first| {
+                    (point.x - first.origin.x - first.size.width).abs() <= 6.
+                })
+            {
+                self.ivars().reset.set(true);
+                return;
+            }
+            // SAFETY: AppKit handles tracking and divider movement.
+            unsafe { msg_send![super(self), mouseDown: event] }
+        }
+    }
+);
+
+impl SidebarSplit {
+    fn first_pane_frame(&self) -> Option<NSRect> {
+        self.subviews()
+            .iter()
+            .map(|view| view.frame())
+            .min_by(|a, b| a.origin.x.total_cmp(&b.origin.x))
+    }
+}
+
+struct SidebarHost {
+    controller: Retained<NSSplitViewController>,
+    split: Retained<SidebarSplit>,
+    rail: Retained<Canvas>,
+    item: Retained<NSSplitViewItem>,
+    right: bool,
+    applied_width: f64,
+}
+
+#[derive(Clone, Copy)]
+enum SidebarResize {
+    Width(f32),
+    Reset,
+}
+
+fn divider_position(window_width: f64, rail_width: f64, thickness: f64, right: bool) -> f64 {
+    if right {
+        window_width - rail_width - thickness
+    } else {
+        rail_width
+    }
+}
+
+impl SidebarHost {
+    fn new(root: &NSView) -> Self {
+        let mtm = root.mtm();
+        let alloc = SidebarSplit::alloc(mtm).set_ivars(SplitState::default());
+        // SAFETY: Initialize the split view with its routing state installed.
+        let split: Retained<SidebarSplit> =
+            unsafe { msg_send![super(alloc), initWithFrame:NSRect::default()] };
+        split.setVertical(true);
+        split.setDividerStyle(NSSplitViewDividerStyle::Thin);
+        let controller = NSSplitViewController::new(mtm);
+        controller.setSplitView(&split);
+        let rail = canvas_view(mtm);
+        let rail_controller = NSViewController::new(mtm);
+        rail_controller.setView(&rail);
+        let item = NSSplitViewItem::splitViewItemWithViewController(&rail_controller);
+        item.setCanCollapse(false);
+        item.setCanCollapseFromWindowResize(false);
+        let content_controller = NSViewController::new(mtm);
+        content_controller.setView(&canvas_view(mtm));
+        let content = NSSplitViewItem::splitViewItemWithViewController(&content_controller);
+        content.setCanCollapse(false);
+        controller.addSplitViewItem(&item);
+        controller.addSplitViewItem(&content);
+        let view = controller.view();
+        view.setHidden(true);
+        root.addSubview(&view);
+        Self {
+            controller,
+            split,
+            rail,
+            item,
+            right: false,
+            applied_width: 0.,
+        }
+    }
+
+    fn resized(&self) -> Option<SidebarResize> {
+        if self.controller.view().isHidden() {
+            return None;
+        }
+        if self.split.ivars().reset.replace(false) {
+            return Some(SidebarResize::Reset);
+        }
+        let width = self.rail.frame().size.width;
+        ((width - self.applied_width).abs() >= 0.5).then_some(SidebarResize::Width(width as f32))
+    }
+
+    fn layout(&mut self, root: &NSView, width: f32, right: bool, top: f32) {
+        let view = self.controller.view();
+        if width <= 0. {
+            view.setHidden(true);
+            self.applied_width = 0.;
+            return;
+        }
+        let bounds = root.bounds();
+        let height = (bounds.size.height - f64::from(top)).max(0.);
+        let frame = NSRect::new(
+            NSPoint::new(0., if root.isFlipped() { f64::from(top) } else { 0. }),
+            NSSize::new(bounds.size.width, height),
+        );
+        if self.right != right {
+            self.controller.removeSplitViewItem(&self.item);
+            self.split.ivars().right.set(right);
+            self.controller
+                .insertSplitViewItem_atIndex(&self.item, if right { 1 } else { 0 });
+            self.right = right;
+        }
+        if view.frame() != frame {
+            view.setFrame(frame);
+        }
+        let max = (bounds.size.width * 0.45).floor().min(400.);
+        self.item.setMinimumThickness(180_f64.min(max));
+        self.item.setMaximumThickness(max);
+        view.setHidden(false);
+        let wanted = f64::from(width);
+        if (self.rail.frame().size.width - wanted).abs() >= 0.5 {
+            let position = divider_position(
+                bounds.size.width,
+                wanted,
+                self.split.dividerThickness(),
+                right,
+            );
+            self.split.setPosition_ofDividerAtIndex(position, 0);
+        }
+        self.applied_width = self.rail.frame().size.width;
+    }
+}
+
+#[cfg(test)]
+mod sidebar_host_tests {
+    use super::divider_position;
+
+    #[test]
+    fn divider_keeps_requested_rail_width_on_either_side() {
+        assert_eq!(divider_position(1180., 246., 1., false), 246.);
+        assert_eq!(divider_position(1180., 246., 1., true), 933.);
+        assert_eq!(divider_position(540., 180., 1., true), 359.);
     }
 }
 
@@ -158,6 +341,8 @@ fn menus(app: &NSApplication) {
             &[
                 ("About Roam", sel!(orderFrontStandardAboutPanel:), ""),
                 ("Hide Roam", sel!(hide:), "h"),
+                ("Hide Others", sel!(hideOtherApplications:), ""),
+                ("Show All", sel!(unhideAllApplications:), ""),
                 ("Quit Roam", sel!(terminate:), "q"),
             ][..],
         ),
@@ -177,8 +362,10 @@ fn menus(app: &NSApplication) {
             &[
                 ("Minimize", sel!(performMiniaturize:), "m"),
                 ("Zoom", sel!(performZoom:), ""),
+                ("Bring All to Front", sel!(arrangeInFront:), ""),
             ][..],
         ),
+        ("Help", &[("Roam Help", sel!(showHelp:), "?")][..]),
     ] {
         let title = NSString::from_str(name);
         let menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &title);
@@ -196,6 +383,23 @@ fn menus(app: &NSApplication) {
         }
         if name == "Window" {
             app.setWindowsMenu(Some(&menu));
+        }
+        if name == "Help" {
+            app.setHelpMenu(Some(&menu));
+        }
+        if name == "Roam" {
+            let services = NSMenu::initWithTitle(NSMenu::alloc(mtm), ns_string!("Services"));
+            // SAFETY: Services is a submenu holder with no action.
+            unsafe {
+                menu.insertItemWithTitle_action_keyEquivalent_atIndex(
+                    ns_string!("Services"),
+                    None,
+                    ns_string!(""),
+                    1,
+                )
+                .setSubmenu(Some(&services));
+            }
+            app.setServicesMenu(Some(&services));
         }
     }
     app.setMainMenu(Some(&bar));
@@ -233,7 +437,7 @@ pub(super) fn run(s: &mut Window) {
     };
     window.setTitle(ns_string!("Roam"));
     window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
-    window.setTitlebarAppearsTransparent(true);
+    window.setToolbarStyle(NSWindowToolbarStyle::Unified);
     window.setContentMinSize(NSSize::new(
         if browser_engine::private_window() {
             610.
@@ -250,9 +454,21 @@ pub(super) fn run(s: &mut Window) {
         roam_set_root(Retained::as_ptr(&root));
     }
     let tiles = canvas(&root);
-    let sidebar = canvas(&root);
+    let start_page = canvas(&root);
+    let mut sidebar = SidebarHost::new(&root);
     let alert = NSTextField::labelWithString(ns_string!(""), mtm);
+    alert.setSelectable(true);
+    alert.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+    let retry = NSButton::new(mtm);
+    retry.setTitle(ns_string!("Retry"));
+    retry.setBezelStyle(NSBezelStyle::Glass);
+    // SAFETY: The window delegate implements retryNavigation: and outlives the button.
+    unsafe {
+        retry.setTarget(Some(&delegate));
+        retry.setAction(Some(sel!(retryNavigation:)));
+    }
     root.addSubview(&alert);
+    root.addSubview(&retry);
     app.finishLaunching();
     window.makeKeyAndOrderFront(None);
     app.activate();
@@ -261,6 +477,9 @@ pub(super) fn run(s: &mut Window) {
         let done = autoreleasepool(|_| {
             let mut tx = Tx::default();
             let pending = delegate.ivars();
+            if pending.retry.replace(false) && s.nav.error.is_some() {
+                s.perform(Action::Reload, &mut tx);
+            }
             if pending.quit.replace(false) {
                 s.command(30, &mut tx);
             }
@@ -270,22 +489,41 @@ pub(super) fn run(s: &mut Window) {
             if can_pump(&app) {
                 s.engine.pump();
             }
-            let dirty = poll(s, &mut tx) | s.drain_sidebar(&mut tx);
+            let size = root.bounds().size;
+            // A native divider may track in a nested AppKit run loop. Read its
+            // final width before the next layout can restore the old position.
+            let resized = if size == previous {
+                sidebar.resized()
+            } else {
+                None
+            };
+            match resized {
+                Some(SidebarResize::Width(width)) => s.sidebar_resized(width, size.width as f32),
+                Some(SidebarResize::Reset) => s.sidebar_reset_width(),
+                None => {}
+            }
+            let dirty = poll(s, &mut tx) | s.drain_sidebar(&mut tx) | resized.is_some();
             if tx.done {
                 return true;
             }
-            let size = root.bounds().size;
             if dirty || size != previous {
                 previous = size;
                 let (w, h) = (size.width as f32, size.height as f32);
                 let error = s.nav.error.as_deref();
                 let top = s.ws.chrome_height() + if error.is_some() { 34. } else { 0. };
                 alert.setHidden(error.is_none());
+                retry.setHidden(error.is_none());
                 if let Some(reason) = error {
-                    alert.setStringValue(&NSString::from_str(reason));
+                    let details = NSString::from_str(reason);
+                    alert.setStringValue(&details);
+                    alert.setToolTip(Some(&details));
+                    retry.setFrame(NSRect::new(
+                        NSPoint::new(size.width - 84., size.height - f64::from(top) + 3.),
+                        NSSize::new(72., 28.),
+                    ));
                     alert.setFrame(NSRect::new(
                         NSPoint::new(20., size.height - f64::from(top)),
-                        NSSize::new(size.width - 40., 28.),
+                        NSSize::new((size.width - 110.).max(0.), 25.),
                     ));
                 }
                 let start = s.focused_kind() == PaneKind::Browser
@@ -298,11 +536,19 @@ pub(super) fn run(s: &mut Window) {
                         .is_some_and(|first| !first.is_empty() || s.ws.restoring_web_page());
                 window.setBackgroundColor(Some(&s.ws.prefs.theme().bg.ns()));
                 s.tiles(&tiles, w, h, top);
-                s.render_sidebar(&sidebar, w, h, start);
-                s.engine
-                    .landscape(start, s.ws.prefs.dark, s.duration() > 0.);
+                let (rail_width, right) = s.sidebar_geometry(w);
+                sidebar.layout(&root, rail_width, right, top);
+                if rail_width > 0. {
+                    s.render_rail(&sidebar.rail, rail_width, (h - top).max(0.));
+                }
+                s.render_sidebar(&start_page, w, h, start);
+                let landscape = s.ws.start_landscape();
+                s.engine.landscape(
+                    start && landscape.is_some(),
+                    landscape.unwrap_or(s.ws.prefs.dark),
+                    s.duration() > 0.,
+                );
                 s.toolbar(w);
-                align_controls(&window, &root);
             }
             app.updateWindows();
             let until = NSDate::dateWithTimeIntervalSinceNow(tx.delay.as_secs_f64().max(0.008));
