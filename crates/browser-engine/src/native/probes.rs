@@ -3,8 +3,8 @@
 use objc2::msg_send;
 use objc2::rc::Retained;
 use objc2_app_kit::{
-    NSApplication, NSButton, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType, NSView,
-    NSWindow, NSWindowButton,
+    NSApplication, NSButton, NSControl, NSEvent, NSEventMask, NSEventModifierFlags, NSEventType,
+    NSView, NSWindow, NSWindowButton,
 };
 use objc2_foundation::{NSDate, NSDefaultRunLoopMode, NSPoint, NSProcessInfo, NSString};
 
@@ -14,7 +14,7 @@ fn same_view(a: &NSView, b: &NSView) -> bool {
     std::ptr::eq(a, b)
 }
 
-fn hit_button_at(button: &NSButton, point: NSPoint) -> bool {
+fn hit_control_at(button: &NSControl, point: NSPoint) -> bool {
     let Some(window) = button.window() else {
         return false;
     };
@@ -32,8 +32,8 @@ fn hit_button_at(button: &NSButton, point: NSPoint) -> bool {
         .is_some_and(|hit| same_view(&hit, button))
 }
 
-fn click_button_at(button: &NSButton, local: NSPoint) -> bool {
-    if !button.isEnabled() || button.isHiddenOrHasHiddenAncestor() || !hit_button_at(button, local)
+fn click_control_at(button: &NSControl, local: NSPoint) -> bool {
+    if !button.isEnabled() || button.isHiddenOrHasHiddenAncestor() || !hit_control_at(button, local)
     {
         return false;
     }
@@ -87,20 +87,18 @@ fn click_button_at(button: &NSButton, local: NSPoint) -> bool {
     !button.isHighlighted()
 }
 
-pub(super) fn click_button(button: &NSButton) -> bool {
-    let bounds = button.bounds();
-    click_button_at(
-        button,
-        NSPoint::new(
-            bounds.origin.x + bounds.size.width / 2.0,
-            bounds.origin.y + bounds.size.height / 2.0,
-        ),
-    )
+pub(super) fn check_action(button: &NSButton, code: i32, key: i32) -> bool {
+    check_action_at(button, 0.5, code, key)
 }
 
-pub(super) fn check_action(button: &NSButton, code: i32, key: i32) -> bool {
+pub(super) fn check_action_at(control: &NSControl, fraction: f64, code: i32, key: i32) -> bool {
+    let bounds = control.bounds();
+    let point = NSPoint::new(
+        bounds.origin.x + fraction * bounds.size.width,
+        bounds.origin.y + bounds.size.height / 2.,
+    );
     let count = events::count();
-    if !click_button(button) {
+    if !click_control_at(control, point) {
         eprintln!("Click could not reach {code} {key}");
         return false;
     }
@@ -154,14 +152,14 @@ pub(super) extern "C" fn roam_click_blank(pane: i32, action: i32) -> bool {
     root().layoutSubtreeIfNeeded();
     let buttons = tiles::blank_buttons(pane);
     for (_, button, center) in &buttons {
-        if !button.isHidden() && !hit_button_at(button, *center) {
+        if !button.isHidden() && !hit_control_at(button, *center) {
             return false;
         }
     }
     buttons
         .iter()
         .find(|(code, button, _)| *code == action && !button.isHidden())
-        .is_some_and(|(_, button, center)| click_button_at(button, *center))
+        .is_some_and(|(_, button, center)| click_control_at(button, *center))
 }
 
 #[unsafe(no_mangle)]
@@ -184,7 +182,7 @@ pub(super) extern "C" fn roam_check_restore() -> bool {
     );
     // SAFETY: NSView implements the accessibilityLabel getter.
     let label: Option<Retained<NSString>> = unsafe { msg_send![&*button, accessibilityLabel] };
-    hit_button_at(&button, center)
+    hit_control_at(&button, center)
         && label.is_some_and(|label| label.to_string() == "Unzoom Pane (floating control)")
 }
 

@@ -5,10 +5,12 @@ use objc2::rc::Retained;
 use objc2::runtime::{ProtocolObject, Sel};
 use objc2::{MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSButton, NSCellImagePosition,
-    NSColor, NSControl, NSControlTextEditingDelegate, NSEvent, NSEventModifierFlags, NSEventType,
-    NSFont, NSImage, NSSearchField, NSSearchFieldDelegate, NSTextAlignment, NSTextField,
-    NSTextFieldDelegate, NSTextView, NSView,
+    NSAppearance, NSAppearanceNameAqua, NSAppearanceNameDarkAqua, NSBezelStyle, NSBox, NSBoxType,
+    NSButton, NSColor, NSControl, NSControlBorderShape, NSControlTextEditingDelegate, NSEvent,
+    NSEventModifierFlags, NSEventType, NSFont, NSImage, NSSearchField, NSSearchFieldDelegate,
+    NSSegmentDistribution, NSSegmentSwitchTracking, NSSegmentedControl, NSTextAlignment,
+    NSTextField, NSTextFieldDelegate, NSTextView, NSView, NSVisualEffectBlendingMode,
+    NSVisualEffectMaterial, NSVisualEffectView,
 };
 use objc2_foundation::{
     NSNotification, NSNumber, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString,
@@ -32,8 +34,7 @@ define_class!(
             if marked(&find.field) { return }
             reset_results(&find);
             let enabled = find.field.stringValue().length() > 0;
-            find.next.setEnabled(enabled);
-            find.previous.setEnabled(enabled);
+            find.navigation.setEnabled(enabled);
             emit(140, find.pane as f32, 1.0);
         }
 
@@ -48,10 +49,22 @@ define_class!(
     unsafe impl NSSearchFieldDelegate for FindTarget {}
 
     impl FindTarget {
-        #[unsafe(method(findAction:))]
-        fn find_action(&self, sender: &NSButton) {
+        #[unsafe(method(navigateFind:))]
+        fn navigate(&self, sender: &NSSegmentedControl) {
+            let code = match sender.selectedSegment() {
+                0 => 142,
+                1 => 141,
+                _ => return,
+            };
             if let Some(find) = state() {
-                emit(sender.tag() as i32, find.pane as f32, 1.0);
+                emit(code, find.pane as f32, 1.0);
+            }
+        }
+
+        #[unsafe(method(closeFind:))]
+        fn close(&self, _: &NSButton) {
+            if let Some(find) = state() {
+                emit(143, find.pane as f32, 1.0);
             }
         }
     }
@@ -65,9 +78,9 @@ struct Find {
     view: Retained<NSView>,
     field: Retained<NSSearchField>,
     label: Retained<NSTextField>,
-    previous: Retained<NSButton>,
-    next: Retained<NSButton>,
-    _done: Retained<NSButton>,
+    navigation: Retained<NSSegmentedControl>,
+    done: Retained<NSButton>,
+    separator: Retained<NSBox>,
     _target: Retained<FindTarget>,
 }
 
@@ -125,26 +138,6 @@ fn reset_results(find: &Find) {
     find.label.setStringValue(&string(""));
 }
 
-fn button(target: &FindTarget, symbol: &str, title: &str, code: isize) -> Retained<NSButton> {
-    let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
-        &string(symbol),
-        Some(&string(title)),
-    );
-    let button = NSButton::initWithFrame(NSButton::alloc(mtm()), NSRect::ZERO);
-    button.setImage(image.as_deref());
-    button.setImagePosition(NSCellImagePosition::ImageOnly);
-    button.setBordered(false);
-    button.setTag(code);
-    button.setToolTip(Some(&string(title)));
-    // SAFETY: The target implements findAction: and is retained for the view's lifetime.
-    unsafe {
-        let _: () = msg_send![&*button, setAccessibilityLabel: &*string(title)];
-        button.setTarget(Some(target));
-        button.setAction(Some(sel!(findAction:)));
-    }
-    button
-}
-
 fn animate_open(view: &NSView) {
     let Some(layer) = view.layer() else { return };
     let seconds = duration() * 0.45;
@@ -168,18 +161,18 @@ fn make_find(pane: i32) -> Find {
     let allocated = FindTarget::alloc(mtm());
     // SAFETY: NSObject's initializer returns the initialized target.
     let target: Retained<FindTarget> = unsafe { msg_send![allocated, init] };
-    let view = NSView::initWithFrame(NSView::alloc(mtm()), rect(0.0, 0.0, 410.0, 44.0));
+    let material =
+        NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(mtm()), NSRect::ZERO);
+    material.setMaterial(NSVisualEffectMaterial::HeaderView);
+    material.setBlendingMode(NSVisualEffectBlendingMode::WithinWindow);
+    let view: Retained<NSView> = material.into_super();
     view.setWantsLayer(true);
     if let Some(layer) = view.layer() {
         layer.setZPosition(40.0);
-        layer.setCornerRadius(16.0);
-        layer.setBorderWidth(1.0);
-        layer.setShadowOpacity(0.18);
-        layer.setShadowRadius(10.0);
-        layer.setShadowOffset(NSSize::new(0.0, -3.0));
-        let border = NSColor::labelColor().colorWithAlphaComponent(0.14);
-        layer.setBorderColor(Some(&border.CGColor()));
     }
+    let separator = NSBox::new(mtm());
+    separator.setBoxType(NSBoxType::Separator);
+    view.addSubview(&separator);
     let field = NSSearchField::initWithFrame(NSSearchField::alloc(mtm()), NSRect::ZERO);
     field.setPlaceholderString(Some(&string("Find on Page")));
     field.setRecentsAutosaveName(None);
@@ -192,18 +185,43 @@ fn make_find(pane: i32) -> Find {
     let label = NSTextField::labelWithString(&string(""), mtm());
     label.setAlignment(NSTextAlignment::Center);
     label.setFont(Some(&NSFont::monospacedDigitSystemFontOfSize_weight(
-        11.0, 0.0,
+        12.0, 0.0,
     )));
     label.setTextColor(Some(&NSColor::secondaryLabelColor()));
     view.addSubview(&label);
-    let previous = button(&target, "chevron.up", "Previous Match", 142);
-    let next = button(&target, "chevron.down", "Next Match", 141);
-    let done = button(&target, "xmark", "Close Find", 143);
-    previous.setEnabled(false);
-    next.setEnabled(false);
-    for button in [&previous, &next, &done] {
-        view.addSubview(button);
+    let navigation =
+        NSSegmentedControl::initWithFrame(NSSegmentedControl::alloc(mtm()), NSRect::ZERO);
+    navigation.setTrackingMode(NSSegmentSwitchTracking::Momentary);
+    navigation.setSegmentDistribution(NSSegmentDistribution::FillEqually);
+    navigation.setBorderShape(NSControlBorderShape::Capsule);
+    navigation.setSegmentCount(2);
+    for (index, symbol, title) in [
+        (0, "chevron.left", "Previous Match (⇧⌘G)"),
+        (1, "chevron.right", "Next Match (⌘G)"),
+    ] {
+        let title = string(title);
+        let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
+            &string(symbol),
+            Some(&title),
+        );
+        navigation.setImage_forSegment(image.as_deref(), index);
+        navigation.setToolTip_forSegment(Some(&title), index);
     }
+    navigation.setEnabled(false);
+    let done = NSButton::initWithFrame(NSButton::alloc(mtm()), NSRect::ZERO);
+    done.setTitle(&string("Done"));
+    done.setToolTip(Some(&string("Close Find (Esc)")));
+    done.setBezelStyle(NSBezelStyle::Glass);
+    done.setBorderShape(NSControlBorderShape::Capsule);
+    // SAFETY: Find retains the target implementing both actions until the bar is removed.
+    unsafe {
+        navigation.setTarget(Some(&target));
+        navigation.setAction(Some(sel!(navigateFind:)));
+        done.setTarget(Some(&target));
+        done.setAction(Some(sel!(closeFind:)));
+    }
+    view.addSubview(&navigation);
+    view.addSubview(&done);
     Find {
         pane,
         total: 0,
@@ -211,19 +229,56 @@ fn make_find(pane: i32) -> Find {
         view,
         field,
         label,
-        previous,
-        next,
-        _done: done,
+        navigation,
+        done,
+        separator,
         _target: target,
     }
 }
 
-fn layout(find: &Find, width: f64) {
-    find.field.setFrame(rect(10.0, 10.0, width - 186.0, 24.0));
-    find.label.setFrame(rect(width - 174.0, 14.0, 80.0, 16.0));
-    find.previous.setFrame(rect(width - 94.0, 7.0, 28.0, 30.0));
-    find.next.setFrame(rect(width - 66.0, 7.0, 28.0, 30.0));
-    find._done.setFrame(rect(width - 36.0, 7.0, 28.0, 30.0));
+struct BarLayout {
+    height: f64,
+    field: NSRect,
+    label: NSRect,
+    navigation: NSRect,
+    done: NSRect,
+}
+
+fn bar_layout(width: f64, zoom: bool) -> BarLayout {
+    // Leave the pane's zoom control reachable at the trailing edge.
+    let right = (width - if zoom { 54. } else { 10. }).max(0.);
+    let compact = right < 390.;
+    let height = if compact { 76. } else { 44. };
+    let done_width = 62_f64.min(right * 0.36);
+    let done = rect(right - done_width, height - 36., done_width, 28.);
+    let end = if compact {
+        width - 10.
+    } else {
+        done.origin.x - 8.
+    };
+    let nav_width = 72_f64.min(end * 0.48);
+    let navigation = rect(end - nav_width, 8., nav_width, 28.);
+    let count_width = 100_f64.min((navigation.origin.x - 18.).max(0.));
+    let label = rect(
+        navigation.origin.x - 8. - count_width,
+        13.,
+        count_width,
+        18.,
+    );
+    let field_end = if compact {
+        done.origin.x - 8.
+    } else {
+        label.origin.x - 8.
+    };
+    let field_width = 320_f64.min((field_end - 10.).max(0.));
+    let field = rect(field_end - field_width, height - 35., field_width, 26.);
+    BarLayout {
+        height,
+        field,
+        label,
+        navigation,
+        done,
+    }
 }
 
 pub(super) fn pane() -> Option<i32> {
@@ -256,24 +311,29 @@ pub(super) fn position_find() {
         }
         break;
     }
-    let inset = if toolbar::pane_zoom() { 56.0 } else { 10.0 };
-    let width = (page.size.width - inset - 10.0).clamp(292.0, 410.0);
-    let x = (page.origin.x + page.size.width - inset - width)
-        .min(area.origin.x + area.size.width - width - 10.0)
-        .max(area.origin.x + 10.0);
+    let x = page.origin.x.max(area.origin.x);
+    let right = (page.origin.x + page.size.width).min(area.origin.x + area.size.width);
+    let width = (right - x).max(0.);
+    let layout = bar_layout(width, toolbar::pane_zoom());
+    let height = layout.height.min(area.size.height).min(page.size.height);
     let y = if parent.isFlipped() {
-        page.origin.y + 8.0
+        page.origin.y
     } else {
-        page.origin.y + page.size.height - 52.0
+        page.origin.y + page.size.height - height
     };
-    let y = y
-        .min(area.origin.y + area.size.height - 52.0)
-        .max(area.origin.y + 8.0);
-    let frame = rect(x, y, width, 44.0);
+    let y = y.clamp(
+        area.origin.y,
+        area.origin.y + (area.size.height - height).max(0.),
+    );
+    let frame = rect(x, y, width, height);
     if find.view.frame() != frame {
         find.view.setFrame(frame);
-        layout(&find, width);
     }
+    find.field.setFrame(layout.field);
+    find.label.setFrame(layout.label);
+    find.navigation.setFrame(layout.navigation);
+    find.done.setFrame(layout.done);
+    find.separator.setFrame(rect(0., 0., width, 1.));
     // SAFETY: Appearance names are immutable AppKit framework constants.
     let appearance = NSAppearance::appearanceNamed(unsafe {
         if dark_ui() {
@@ -285,10 +345,6 @@ pub(super) fn position_find() {
     // SAFETY: NSView conforms to NSAppearanceCustomization.
     unsafe {
         let _: () = msg_send![&*find.view, setAppearance: appearance.as_deref()];
-    }
-    if let Some(layer) = find.view.layer() {
-        let color = NSColor::colorWithWhite_alpha(if dark_ui() { 0.16 } else { 1.0 }, 1.0);
-        layer.setBackgroundColor(Some(&color.CGColor()));
     }
 }
 
@@ -419,8 +475,7 @@ pub extern "C" fn roam_find_result(pane: i32, current: i32, total: i32) {
         format!("{current} of {total}")
     };
     find.label.setStringValue(&string(&text));
-    find.next.setEnabled(total > 0);
-    find.previous.setEnabled(total > 0);
+    find.navigation.setEnabled(total > 0);
 }
 
 #[unsafe(no_mangle)]
@@ -498,13 +553,54 @@ pub extern "C" fn roam_find_probe(pane: i32, step: i32) -> i32 {
             find.label
                 .stringValue()
                 .isEqualToString(&string("No results"))
-                && !find.next.isEnabled()
-                && !find.previous.isEnabled(),
+                && !find.navigation.isEnabled()
+                && super::probes::check_action(&find.done, 143, pane),
         );
     }
     if find.total == 11 {
-        if step == 1 { find.total } else { find.current }
+        if step == 1 {
+            if !super::probes::check_action_at(&find.navigation, 0.25, 142, pane)
+                || !super::probes::check_action_at(&find.navigation, 0.75, 141, pane)
+            {
+                return -1;
+            }
+            find.total
+        } else {
+            find.current
+        }
     } else {
         0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn find_controls_fit_the_pane_and_leave_zoom_clear() {
+        for zoom in [false, true] {
+            for width in [180., 240., 292., 399., 400., 443., 444., 620., 1200.] {
+                let bar = bar_layout(width, zoom);
+                let controls = [bar.field, bar.label, bar.navigation, bar.done];
+                for (i, frame) in controls.iter().enumerate() {
+                    assert!(frame.origin.x >= 0. && frame.origin.y >= 0.);
+                    assert!(frame.origin.x + frame.size.width <= width);
+                    assert!(frame.origin.y + frame.size.height <= bar.height);
+                    for other in &controls[..i] {
+                        assert!(
+                            frame.origin.x >= other.origin.x + other.size.width
+                                || other.origin.x >= frame.origin.x + frame.size.width
+                                || frame.origin.y >= other.origin.y + other.size.height
+                                || other.origin.y >= frame.origin.y + frame.size.height
+                        );
+                    }
+                }
+                assert!(bar.field.size.width >= 60.);
+                if zoom {
+                    assert!(bar.done.origin.x + bar.done.size.width <= width - 54.);
+                }
+            }
+        }
     }
 }
