@@ -1,0 +1,22 @@
+#!/bin/bash
+# Check the actual Cargo output, including both signed executable types.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+cargo build --release --locked
+release="${CARGO_TARGET_DIR:-$PWD/target}/release"
+app="$release/Roam.app"
+contents="$app/Contents"
+codesign --verify --deep --strict "$app"
+test "$(plutil -extract CFBundleIdentifier raw "$contents/Info.plist")" = org.roam.browser
+test -s "$contents/Resources/THIRD_PARTY_NOTICES.txt"
+test "$("$contents/MacOS/Roam" --version)" = "$("$release/roam" --version)"
+
+# Catch accidentally shipping unoptimized build dependencies after signing.
+check_code() {
+    local expected actual
+    expected=$(size -m "$1" | awk '/Section __text:/ {print $3}')
+    actual=$(size -m "$2" | awk '/Section __text:/ {print $3}')
+    test -n "$expected" && test "$expected" = "$actual"
+}
+check_code "$release/roam" "$contents/MacOS/Roam"
+check_code "$release/roam-helper" "$contents/Frameworks/Roam Helper.app/Contents/MacOS/Roam Helper"

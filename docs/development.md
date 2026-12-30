@@ -4,7 +4,7 @@
 
 ## Run the browser
 
-Use an Apple Silicon Mac with macOS 26+, Rust, Xcode command line tools and CMake. The first build fetches the pinned Rune revision, CEF SDK and GhosttyKit. Run `scripts/ghostty && scripts/cef-sdk` before using Cargo directly on a clean checkout. Run from the repository root.
+Use an Apple Silicon Mac with macOS 26+, nightly Rust (for Cargo artifact dependencies), Python 3, Xcode command line tools and CMake. The first build fetches the pinned Rune revision, CEF SDK and GhosttyKit. Run `scripts/ghostty && scripts/cef-sdk` before using Cargo directly on a clean checkout. Run from the repository root.
 
 ```sh
 scripts/roam
@@ -67,6 +67,8 @@ Click Browser, Terminal or Agent in the split chooser. Right-click a pane to spl
 Press **⌘,** for [Settings and keyboard shortcuts](m4.md). See [M3 sidebar and tabs](m3.md), [M2 pane controls and measurements](m2.md) and [M1 navigation](m1.md).
 
 ## Release build
+
+Run `cargo build --release` from the workspace root to create the ad hoc signed `target/release/Roam.app` alongside the standalone binaries. Quit any running release copy before rebuilding. Open the bundle with `open target/release/Roam.app`.
 
 For daily permission testing, quit the previous release, then run `scripts/package --app-only` and `open target/dist/Roam.app`. This locally signed build has a separate macOS identity from the development app. Quit any other copy using the normal profile before switching so Roam can retain website logins. See [macOS permission checks](m6.md#checking-website-permissions).
 

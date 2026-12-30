@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/app", "crates/browser-engine", "crates/multiplexer", "crates/privacy", "crates/sync"]
+members = ["crates/bundle", "crates/app", "crates/browser-engine", "crates/multiplexer", "crates/privacy", "crates/sync"]
 resolver = "3"
 
 [workspace.package]
@@ -62,3 +62,8 @@ opt-level = 2
 
 [profile.dev.package.regex-syntax]
 opt-level = 2
+
+# Cargo treats binaries consumed by the bundle build script as build dependencies.
+# Match release optimization so the app ships the same code as the standalone bins.
+[profile.release.build-override]
+opt-level = 3

@@ -4,28 +4,28 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$PWD/target}"
 export CARGO_PROFILE_DEV_DEBUG=0
-scripts/ghostty
-CEF_PATH=$(scripts/cef-sdk)
-export CEF_PATH
-if [[ "${1:-}" == "--stage-release" ]]; then
+if [[ "${1:-}" == --stage-release ]]; then
     bin="$2"
-    profile=release
+    main="$3"
+    helper="$4"
     identifier=org.roam.browser
-    cargo build --locked --release --workspace -j 4
 else
+    scripts/ghostty
+    CEF_PATH=$(scripts/cef-sdk)
+    export CEF_PATH
+    cargo build --locked --workspace --exclude roam-bundle -j 4
     bin="$CARGO_TARGET_DIR/debug"
-    profile=debug
+    main="$bin/roam"
+    helper="$bin/roam-helper"
     identifier=local.roam.probe
-    cargo build --locked --workspace -j 4
 fi
-execdir="$CARGO_TARGET_DIR/$profile"
-version="$("$execdir/roam" --version | cut -d' ' -f2)"
+version="$("$main" --version | cut -d' ' -f2)"
 framework='Chromium Embedded Framework.framework'
 source="$CEF_PATH/Release/$framework"
 bundle() {
     local dir="$1/$2.app/Contents"
     mkdir -p "$dir/MacOS" "$dir/Resources"
-    cp -c "$execdir/$3" "$dir/MacOS/$2"
+    cp -c "$3" "$dir/MacOS/$2"
     cat > "$dir/Info.plist" <<PLIST
 <plist version="1.0"><dict>
 <key>CFBundleExecutable</key><string>$2</string>
@@ -42,7 +42,7 @@ bundle() {
 </dict></plist>
 PLIST
 }
-bundle "$bin" Roam roam '' false
+bundle "$bin" Roam "$main" '' false
 info="$bin/Roam.app/Contents/Info.plist"
 plutil -insert CFBundleURLTypes -json '[{"CFBundleURLName":"Web links","CFBundleTypeRole":"Viewer","CFBundleURLSchemes":["http","https"]}]' "$info"
 plutil -insert NSLocationUsageDescription -string 'Share your location with websites you allow.' "$info"
@@ -68,9 +68,9 @@ mv "$stage/$framework" "$fw/"
 rm -rf "$stage"
 trap - EXIT
 for role in '' GPU Renderer Plugin Alerts; do
-    bundle "$fw" "Roam Helper${role:+ ($role)}" roam-helper ".helper${role:+.$role}" true
+    bundle "$fw" "Roam Helper${role:+ ($role)}" "$helper" ".helper${role:+.$role}" true
 done
-if [[ "$profile" == debug ]]; then
+if [[ "${1:-}" != --stage-release ]]; then
     # The linker signature covers only the executable. Keychain checks the bundle.
     scripts/sign-app "$bin/Roam.app" --force --sign -
     if [[ "${1:-}" == "--build-only" ]]; then exit 0; fi

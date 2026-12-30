@@ -1,0 +1,17 @@
+[package]
+name = "roam-bundle"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[lib]
+test = false
+doctest = false
+
+[build-dependencies]
+roam = { path = "../app", artifact = "bin:roam", target = "target" }
+browser-engine = { path = "../browser-engine", artifact = "bin:roam-helper", target = "target" }

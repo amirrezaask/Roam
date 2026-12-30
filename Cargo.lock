@@ -1013,6 +1013,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "roam-bundle"
+version = "0.1.0"
+dependencies = [
+ "browser-engine",
+ "roam",
+]
+
+[[package]]
 name = "rune"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=0d3b016b85bc78ebecd6634d0bed019a9b364b83#0d3b016b85bc78ebecd6634d0bed019a9b364b83"
