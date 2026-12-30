@@ -31,8 +31,6 @@ pub use topics::organize_tabs;
 
 unsafe extern "C" {
     fn roam_bootstrap(regular: bool);
-    fn roam_begin_pump() -> bool;
-    fn roam_end_pump();
     #[cfg(debug_assertions)]
     fn roam_insert(bytes: *const u8, length: usize);
     fn roam_detach(handle: *mut c_void);
@@ -275,14 +273,10 @@ impl Engine {
         self.runtime.clone()
     }
     pub fn pump(&mut self) {
-        // SAFETY: this poll runs on AppKit’s main thread. A nested CEF pump
-        // would consume mouse-up events owned by AppKit tracking loops.
-        if self.stopped || !unsafe { roam_begin_pump() } {
+        if self.stopped {
             return;
         }
         do_message_loop_work();
-        // SAFETY: balances the successful main-thread entry above.
-        unsafe { roam_end_pump() };
         downloads::pump();
         permissions::pump();
         self.privacy_tick();

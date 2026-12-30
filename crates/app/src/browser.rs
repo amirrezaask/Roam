@@ -156,8 +156,7 @@ fn poll_delay(interactive: bool) -> Duration {
     Duration::from_millis(if interactive { 8 } else { 32 })
 }
 
-fn poll(s: &mut Window, _: f64, tx: &mut Tx) -> bool {
-    s.engine.pump();
+fn poll(s: &mut Window, tx: &mut Tx) -> bool {
     let mut dirty = s.preferences(tx);
     dirty |= s.update_pages(tx);
     if s.initial.is_none()

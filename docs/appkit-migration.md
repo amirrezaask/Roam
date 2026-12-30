@@ -1,8 +1,16 @@
 # Removing Rune from Roam
 
-Planning draft · Apple Silicon · macOS 26+ · baseline `8c11722`
+Migration branch `feat-appkit` · Apple Silicon · macOS 26+ · implementation baseline `057b7ce`
 
 [Product contract](browser-spec.md) · [Architecture](architecture.md) · [Pane decisions](pane-interview.md) · [Native rendering evidence](m1.md)
+
+## Implementation status
+
+The app builds without Rune. The Rust shell creates the AppKit window, owns the main event loop and delegates, routes file-open requests, manages the main menus and renders the sidebar, start-page controls and pane decorations. The native root is registered explicitly. The production workspace now runs the smoke and extension fixtures. The old offscreen renderer and probe are gone.
+
+The existing Objective-C integrations are still active. In particular, the Chromium application subclass, horizontal tabs, toolbar, settings, pane dial, Metal, terminal and Agent views still have Objective-C implementations. Their port in round 4 is outstanding. Rust supplies the automatic topic prompt and limits to a Swift Foundation Models adapter. Keep the existing dial until a different interaction is agreed.
+
+Run `scripts/roam --build-only` to stage the development bundle. Run the packaged checks sequentially so focus stays with the active fixture. Use `scripts/check-m0` for native text input and split scrolling, `scripts/check-extensions` for the persistent extension fixture, `scripts/check-web-links` for system events, `scripts/check-m9` for mixed panes, `scripts/check-m10` for Ghostty and `scripts/check-m11` for the Agent fixture. Full release, accessibility, performance and deployment-target validation remain separate gates.
 
 ## Decisions
 

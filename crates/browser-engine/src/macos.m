@@ -27,7 +27,6 @@ size_t roam_next_url(unsigned char *bytes, size_t capacity) {
     return data.length;
 }
 
-static BOOL pumping;
 @implementation RoamApplication
 - (void)openWebLink:(NSAppleEventDescriptor *)event reply:(NSAppleEventDescriptor *)reply {
     NSString *url = [event paramDescriptorForKeyword:keyDirectObject].stringValue;
@@ -67,21 +66,6 @@ static BOOL pumping;
 }
 @end
 
-void roam_end_pump(void) { pumping = NO; }
-bool roam_begin_pump(void) {
-    if (pumping || [(RoamApplication *)NSApp isHandlingSendEvent] ||
-        [NSRunLoop.currentRunLoop.currentMode isEqual:NSEventTrackingRunLoopMode])
-        return false;
-    // Let AppKit dispatch pending input outside the shell's mutable poll. CEF's
-    // external pump otherwise takes native clicks before control tracking starts.
-    NSEventMask input = NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp |
-                        NSEventMaskRightMouseDown | NSEventMaskRightMouseUp | NSEventMaskKeyDown;
-    if ([NSApp nextEventMatchingMask:input untilDate:NSDate.distantPast
-                             inMode:NSDefaultRunLoopMode dequeue:NO])
-        return false;
-    pumping = YES;
-    return true;
-}
 // Import only app-owned preferences once. Never resurrect a cleared setting.
 static void migratePreferences(void) {
     NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;

@@ -8,7 +8,7 @@ use objc2::{
 use objc2_app_kit::*;
 use objc2_foundation::{
     MainThreadMarker, NSArray, NSDate, NSDefaultRunLoopMode, NSObject, NSObjectProtocol, NSPoint,
-    NSRect, NSSize, NSString, ns_string,
+    NSRect, NSRunLoop, NSSize, NSString, ns_string,
 };
 use std::cell::{Cell, RefCell};
 
@@ -124,6 +124,29 @@ fn align_controls(window: &NSWindow, root: &NSView) {
             button.setFrameOrigin(origin);
         }
     }
+}
+
+// The outer loop is the only caller of Engine::pump. No timer or delegate
+// can reenter it from inside sendEvent: or a nested CEF callback. Leave
+// pending input for AppKit before allowing CEF to dispatch its own events.
+fn can_pump(app: &NSApplication) -> bool {
+    // SAFETY: Both run-loop modes are process-lifetime framework constants.
+    let (tracking, normal) = unsafe { (NSEventTrackingRunLoopMode, NSDefaultRunLoopMode) };
+    if NSRunLoop::currentRunLoop().currentMode().as_deref() == Some(tracking) {
+        return false;
+    }
+    let input = NSEventMask::LeftMouseDown
+        | NSEventMask::LeftMouseUp
+        | NSEventMask::RightMouseDown
+        | NSEventMask::RightMouseUp
+        | NSEventMask::KeyDown;
+    app.nextEventMatchingMask_untilDate_inMode_dequeue(
+        input,
+        Some(&NSDate::distantPast()),
+        normal,
+        false,
+    )
+    .is_none()
 }
 
 fn menus(app: &NSApplication) {
@@ -244,7 +267,10 @@ pub(super) fn run(s: &mut Window) {
             let available = 64 - s.documents.len();
             s.documents
                 .extend(pending.documents.borrow_mut().drain(..).take(available));
-            let dirty = poll(s, 0., &mut tx) | s.drain_sidebar(&mut tx);
+            if can_pump(&app) {
+                s.engine.pump();
+            }
+            let dirty = poll(s, &mut tx) | s.drain_sidebar(&mut tx);
             if tx.done {
                 return true;
             }
