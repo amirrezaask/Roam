@@ -7,14 +7,15 @@ use objc2::rc::Retained;
 use objc2::runtime::AnyObject;
 use objc2::{MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::{
-    NSBackingStoreType, NSBezelStyle, NSBox, NSBoxType, NSButton, NSColor, NSControlSize,
-    NSModalResponse, NSPopover, NSPopoverBehavior, NSProgressIndicator, NSProgressIndicatorStyle,
-    NSSavePanel, NSScrollView, NSTextField, NSView, NSViewController, NSWindow, NSWindowStyleMask,
+    NSBackingStoreType, NSBezelStyle, NSBox, NSBoxType, NSButton, NSCellImagePosition, NSColor,
+    NSControlSize, NSImage, NSImageScaling, NSImageView, NSModalResponse, NSPopover,
+    NSPopoverBehavior, NSProgressIndicator, NSProgressIndicatorStyle, NSSavePanel, NSScrollView,
+    NSTextAlignment, NSTextField, NSView, NSViewController, NSWindow, NSWindowStyleMask,
     NSWorkspace,
 };
 use objc2_foundation::{
-    NSArray, NSFileManager, NSNotification, NSObject, NSObjectProtocol, NSPoint, NSRect,
-    NSRectEdge, NSSize, NSString, NSURL,
+    NSArray, NSByteCountFormatter, NSByteCountFormatterCountStyle, NSFileManager, NSNotification,
+    NSObject, NSObjectProtocol, NSPoint, NSRect, NSRectEdge, NSSize, NSString, NSURL,
 };
 use serde_json::Value;
 
@@ -133,25 +134,28 @@ impl View {
                 child.removeFromSuperview();
             }
         }
-        let title = label(
-            &self.container,
-            rect(18.0, 14.0, width - 36.0, 27.0),
-            "Downloads",
-            false,
-        );
-        title.setFont(Some(&font(19.0, 0.3)));
-        let footer = if manager { 12.0 } else { 43.0 };
+        let top = if manager { 8. } else { 50. };
         self.scroll
-            .setFrame(rect(0.0, 49.0, width, height - 49.0 - footer));
+            .setFrame(rect(0., top, width, height - top - 6.));
         if !manager {
-            button(
+            let title = label(
                 &self.container,
-                rect(width - 147.0, height - 34.0, 132.0, 26.0),
-                "Show All Downloads",
+                rect(16., 13., width - 132., 24.),
+                "Downloads",
+                false,
+            );
+            title.setFont(Some(&font(16., 0.35)));
+            let all = button(
+                &self.container,
+                rect(width - 96., 10., 82., 28.),
+                "Show All",
                 target,
                 sel!(showDownloadManager:),
             );
+            all.setBezelStyle(NSBezelStyle::Glass);
+            all.setToolTip(Some(&string("Show All Downloads")));
         }
+        let width = self.scroll.contentSize().width;
         let doc = DownloadFlippedView::new(NSRect::ZERO);
         let mut y = 0.0;
         for record in records {
@@ -169,53 +173,65 @@ impl View {
             } else {
                 name
             };
-            let right = if active || complete { 86.0 } else { 18.0 };
+            let icon = if complete && !path.is_empty() {
+                Some(NSWorkspace::sharedWorkspace().iconForFile(&string(path)))
+            } else {
+                NSImage::imageWithSystemSymbolName_accessibilityDescription(
+                    &string(match status {
+                        "failed" => "exclamationmark.triangle",
+                        "canceled" => "xmark.circle",
+                        _ => "doc.badge.arrow.down",
+                    }),
+                    None,
+                )
+            };
+            if let Some(icon) = icon {
+                let view = NSImageView::imageViewWithImage(&icon, mtm());
+                view.setFrame(rect(16., y + 13., 34., 34.));
+                view.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
+                if icon.isTemplate() {
+                    view.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
+                }
+                doc.addSubview(&view);
+            }
+            let right = if active || complete { 52. } else { 16. };
+            let text_width = (width - right - 62.).max(0.);
             let name_label = label(
                 &doc,
-                rect(18.0, y + 9.0, width - right - 22.0, 21.0),
+                rect(62., y + 10., text_width, 19.),
                 if name.is_empty() { "Download" } else { name },
                 false,
             );
+            name_label.setFont(Some(&font(13., 0.23)));
             name_label.setToolTip(Some(&string(name)));
             let received = record["received"].as_i64().unwrap_or_default();
             let total = record["total"].as_i64().unwrap_or_default();
-            let mut detail = match status {
+            let detail = match status {
+                "complete" if received > 0 => file_size(received),
                 "complete" => "Completed".to_owned(),
                 "failed" => "Failed".to_owned(),
                 "canceled" => "Canceled".to_owned(),
-                _ => "Downloading".to_owned(),
+                _ => String::new(),
             };
+            let detail_label = label(&doc, rect(62., y + 30., text_width, 18.), &detail, true);
             if active {
                 let bar = NSProgressIndicator::initWithFrame(
                     NSProgressIndicator::alloc(mtm()),
-                    rect(18.0, y + 54.0, width - 36.0, 5.0),
+                    rect(62., y + 50., text_width, 5.),
                 );
                 bar.setStyle(NSProgressIndicatorStyle::Bar);
-                bar.setIndeterminate(false);
-                bar.setMinValue(0.0);
-                bar.setMaxValue(1.0);
-                bar.setHidden(total <= 0);
-                if total > 0 {
-                    let progress = (received as f64 / total as f64).clamp(0.0, 1.0);
-                    detail = format!("{:.0}%", progress * 100.0);
-                    bar.setDoubleValue(progress);
-                }
+                bar.setControlSize(NSControlSize::Small);
+                bar.setMinValue(0.);
+                bar.setMaxValue(1.);
                 doc.addSubview(&bar);
                 self.bars.insert(id, bar);
-            }
-            let detail_label = label(
-                &doc,
-                rect(18.0, y + 31.0, width - right - 22.0, 19.0),
-                &detail,
-                true,
-            );
-            if active {
                 self.labels.insert(id, detail_label);
+                self.progress(id, received, total);
             }
             if active || complete {
                 let b = button(
                     &doc,
-                    rect(width - 81.0, y + 13.0, 65.0, 26.0),
+                    rect(width - 44., y + 15., 30., 30.),
                     if active { "Cancel" } else { "Show" },
                     target,
                     if active {
@@ -225,26 +241,54 @@ impl View {
                     },
                 );
                 b.setTag(id as isize);
-                b.setToolTip(Some(&string(if active {
+                let action = if active {
                     "Cancel download"
                 } else {
                     "Show in Finder"
-                })));
+                };
+                let symbol = if active {
+                    "xmark.circle.fill"
+                } else {
+                    "magnifyingglass"
+                };
+                if let Some(image) = NSImage::imageWithSystemSymbolName_accessibilityDescription(
+                    &string(symbol),
+                    Some(&string(action)),
+                ) {
+                    b.setBordered(false);
+                    b.setImage(Some(&image));
+                    b.setImagePosition(NSCellImagePosition::ImageOnly);
+                    b.setControlSize(NSControlSize::Regular);
+                    b.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
+                }
+                b.setToolTip(Some(&string(action)));
             }
+            y += if active { 68. } else { 60. };
             let line =
-                NSBox::initWithFrame(NSBox::alloc(mtm()), rect(18.0, y + 65.0, width - 36.0, 1.0));
+                NSBox::initWithFrame(NSBox::alloc(mtm()), rect(62., y - 1., width - 78., 1.));
             line.setBoxType(NSBoxType::Separator);
             doc.addSubview(&line);
-            y += 70.0;
         }
-        if y == 0.0 {
-            label(
+        if y == 0. {
+            let mid = self.scroll.contentSize().height / 2.;
+            if let Some(icon) = NSImage::imageWithSystemSymbolName_accessibilityDescription(
+                &string("arrow.down.circle"),
+                None,
+            ) {
+                let view = NSImageView::imageViewWithImage(&icon, mtm());
+                view.setFrame(rect(width / 2. - 19., mid - 38., 38., 38.));
+                view.setImageScaling(NSImageScaling::ScaleProportionallyUpOrDown);
+                view.setContentTintColor(Some(&NSColor::tertiaryLabelColor()));
+                doc.addSubview(&view);
+            }
+            let empty = label(
                 &doc,
-                rect(18.0, 14.0, width - 36.0, 25.0),
-                "No downloads yet",
+                rect(12., mid + 9., width - 24., 22.),
+                "No Downloads",
                 true,
             );
-            y = 50.0;
+            empty.setFont(Some(&font(14., 0.23)));
+            empty.setAlignment(NSTextAlignment::Center);
         }
         doc.setFrame(rect(
             0.0,
@@ -262,15 +306,35 @@ impl View {
         let (Some(label), Some(bar)) = (self.labels.get(&id), self.bars.get(&id)) else {
             return;
         };
-        bar.setHidden(total <= 0);
         if total > 0 {
-            let progress = (received as f64 / total as f64).clamp(0.0, 1.0);
-            label.setStringValue(&string(&format!("{:.0}%", progress * 100.0)));
-            bar.setDoubleValue(progress);
+            if bar.isIndeterminate() {
+                // SAFETY: AppKit allows a nil sender on the main thread.
+                unsafe { bar.stopAnimation(None) };
+                bar.setIndeterminate(false);
+            }
+            let fraction = (received as f64 / total as f64).clamp(0., 1.);
+            bar.setDoubleValue(fraction);
+            label.setStringValue(&string(&format!(
+                "{} of {} · {:.0}%",
+                file_size(received),
+                file_size(total),
+                fraction * 100.
+            )));
         } else {
-            label.setStringValue(&string("Downloading"));
+            bar.setIndeterminate(true);
+            // SAFETY: AppKit allows a nil sender on the main thread.
+            unsafe { bar.startAnimation(None) };
+            label.setStringValue(&string(&format!("{} received", file_size(received))));
         }
     }
+}
+
+fn file_size(bytes: i64) -> String {
+    NSByteCountFormatter::stringFromByteCount_countStyle(
+        bytes.max(0),
+        NSByteCountFormatterCountStyle::File,
+    )
+    .to_string()
 }
 
 fn label(parent: &NSView, frame: NSRect, text: &str, secondary: bool) -> Retained<NSTextField> {
@@ -585,7 +649,7 @@ pub extern "C" fn roam_download_show(manager: bool) {
                     false,
                 )
             };
-            window.setTitle(&string("Roam Downloads"));
+            window.setTitle(&string("Downloads"));
             // SAFETY: The retained Rust window must not release itself on close.
             unsafe {
                 window.setReleasedWhenClosed(false);
@@ -656,6 +720,20 @@ pub extern "C" fn roam_download_show(manager: bool) {
         let appearance: Option<Retained<AnyObject>> = msg_send![&*window, appearance];
         let _: () = msg_send![&*popover, setAppearance: appearance.as_deref()];
     }
+    if let Some(button) = super::toolbar::tool_button(61)
+        .filter(|b| !b.isHiddenOrHasHiddenAncestor() && b.window().is_some())
+    {
+        popover.showRelativeToRect_ofView_preferredEdge(
+            button.bounds(),
+            &button,
+            if button.isFlipped() {
+                NSRectEdge::MaxY
+            } else {
+                NSRectEdge::MinY
+            },
+        );
+        return;
+    }
     let bounds = anchor.bounds();
     let position = rect(
         bounds.origin.x + bounds.size.width - 184.0,
@@ -676,4 +754,27 @@ pub extern "C" fn roam_download_show(manager: bool) {
             NSRectEdge::MinY
         },
     );
+}
+
+impl crate::Engine {
+    /// Check both download surfaces without starting a transfer or touching user files.
+    pub fn check_download_views(&self) {
+        let records = [
+            serde_json::json!({"status":"active","id":1,"name":"example.zip","received":50,"total":0}),
+            serde_json::json!({"status":"complete","id":2,"name":"example.pdf","received":100}),
+            serde_json::json!({"status":"failed","id":3,"name":"example.txt"}),
+        ];
+        let target = target();
+        for manager in [false, true] {
+            let mut view = View::new(rect(0., 0., 360., 240.));
+            view.render(&records, manager, &target);
+            assert!(view.bars[&1].isIndeterminate());
+            view.progress(1, 50, 100);
+            assert!(!view.bars[&1].isIndeterminate());
+            assert!((view.bars[&1].doubleValue() - 0.5).abs() < f64::EPSILON);
+            assert!(view.labels[&1].stringValue().to_string().contains("50%"));
+            view.render(&[], manager, &target);
+            assert!(view.bars.is_empty() && view.labels.is_empty());
+        }
+    }
 }

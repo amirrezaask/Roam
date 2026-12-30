@@ -17,6 +17,7 @@ use std::{
     ffi::c_void,
 };
 mod address;
+pub use address::Library;
 mod agent;
 mod approval;
 mod composer;

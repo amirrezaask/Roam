@@ -9,9 +9,9 @@ use objc2_app_kit::{
     NSAppearance, NSApplication, NSAutoresizingMaskOptions, NSButton, NSCellImagePosition, NSColor,
     NSControl, NSControlTextEditingDelegate, NSEvent, NSEventModifierFlags, NSEventType,
     NSFocusRingType, NSImage, NSImageScaling, NSImageSymbolConfiguration, NSImageView,
-    NSLineBreakMode, NSMenu, NSMenuItem, NSTextAlignment, NSTextField, NSTextFieldDelegate,
-    NSTextView, NSTrackingArea, NSTrackingAreaOptions, NSView, NSVisualEffectBlendingMode,
-    NSVisualEffectMaterial, NSVisualEffectView,
+    NSLineBreakMode, NSMenu, NSMenuItem, NSSearchField, NSSearchFieldDelegate, NSTextAlignment,
+    NSTextField, NSTextFieldDelegate, NSTextView, NSTrackingArea, NSTrackingAreaOptions, NSView,
+    NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectView,
 };
 use objc2_foundation::{
     NSAttributedString, NSDictionary, NSMutableAttributedString, NSNotification, NSNumber, NSPoint,
@@ -56,7 +56,29 @@ impl Drop for EditorSettings {
     }
 }
 
+#[derive(Clone, Copy)]
+pub enum Library {
+    Bookmarks,
+    History,
+}
+
+impl Library {
+    pub fn prefix(self) -> &'static str {
+        match self {
+            Self::Bookmarks => "*",
+            Self::History => "~",
+        }
+    }
+}
+
+struct LibraryPanel {
+    source: Library,
+    title: Retained<NSTextField>,
+    empty: Retained<NSTextField>,
+}
+
 struct Address {
+    library: Option<LibraryPanel>,
     editor_settings: Cell<Option<EditorSettings>>,
     overlay: Retained<AddressOverlay>,
     panel: Retained<NSView>,
@@ -246,6 +268,8 @@ define_class!(
 
     unsafe impl NSObjectProtocol for AddressOverlay {}
     unsafe impl NSTextFieldDelegate for AddressOverlay {}
+    // SAFETY: NSSearchField uses the same text editing callbacks as NSTextField.
+    unsafe impl NSSearchFieldDelegate for AddressOverlay {}
 );
 
 fn handle_command(selector: Sel) -> bool {
@@ -425,7 +449,13 @@ fn highlight(a: &Address) {
 }
 
 fn row_height(a: &Address) -> f64 {
-    if a.anchored { 36.0 } else { 32.0 }
+    if a.library.is_some() {
+        40.0
+    } else if a.anchored {
+        36.0
+    } else {
+        32.0
+    }
 }
 
 fn show_rows(a: &Address, labels: &[String]) {
@@ -439,7 +469,8 @@ fn show_rows(a: &Address, labels: &[String]) {
     let height = a.overlay.bounds().size.height;
     let mut rows = Vec::new();
     for (index, label) in labels.iter().enumerate() {
-        if row_height(a) * (index + 1) as f64 > height - 104.0 {
+        let reserve = if a.library.is_some() { 134. } else { 104. };
+        if row_height(a) * (index + 1) as f64 > height - reserve {
             break;
         }
         // SAFETY: AddressRow is an NSButton subclass initialized with NSButton's initializer.
@@ -449,6 +480,23 @@ fn show_rows(a: &Address, labels: &[String]) {
         row.setAlignment(NSTextAlignment::Left);
         row.setTitle(&ns(&format!("   {label}")));
         row.setFont(Some(&font(13.0, 0.0)));
+        if let Some(library) = &a.library {
+            let icon = match library.source {
+                Library::Bookmarks => "bookmark",
+                Library::History => "clock.arrow.circlepath",
+            };
+            row.setImage(
+                NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns(icon), None)
+                    .as_deref(),
+            );
+            row.setImagePosition(NSCellImagePosition::ImageLeading);
+            row.setContentTintColor(Some(&NSColor::controlAccentColor()));
+            if let Some((title, url)) = label.rsplit_once("   ·   ") {
+                suggestion_title(&row, title, url);
+            } else {
+                row.setToolTip(Some(&ns(label)));
+            }
+        }
         row.setTag(index as isize);
         row.setWantsLayer(true);
         layer_style(&row, 8.0, 0.0);
@@ -621,19 +669,44 @@ fn layout(a: &Address) {
         }
     } else {
         let w = 600.0_f64.min(width - 48.0).max(0.0);
-        let h = extra + if error { 88.0 } else { 60.0 };
+        let empty = a.library.is_some() && extra == 0. && !error;
+        let h = extra
+            + if a.library.is_some() { 94. } else { 60. }
+            + if error {
+                28.
+            } else if empty {
+                40.
+            } else {
+                0.
+            };
         a.panel.setFrame(rect(
             ((width - w) / 2.0).round(),
-            ((height - 60.0) * 0.32).min(height - h - 10.0).round(),
+            ((height - 60.0) * 0.32)
+                .min(height - h - 10.0)
+                .max(0.)
+                .round(),
             w,
             h,
         ));
         a.results
             .setFrame(rect(10.0, if error { 34.0 } else { 6.0 }, w - 20.0, extra));
         for (i, row) in a.rows.borrow().iter().enumerate() {
-            row.setFrame(rect(0.0, extra - 32.0 * (i + 1) as f64, w - 20.0, 31.0));
+            row.setFrame(rect(
+                0.0,
+                extra - row_height(a) * (i + 1) as f64,
+                (w - 20.0).max(0.),
+                row_height(a) - 1.,
+            ));
         }
-        a.field.setFrame(rect(48.0, h - 43.0, w - 96.0, 26.0));
+        if let Some(library) = &a.library {
+            let inner = (w - 32.).max(0.);
+            library.title.setFrame(rect(16., h - 37., inner, 24.));
+            a.field.setFrame(rect(16., h - 77., inner, 30.));
+            library.empty.setFrame(rect(16., 15., inner, 22.));
+            library.empty.setHidden(!empty);
+        } else {
+            a.field.setFrame(rect(48.0, h - 43.0, w - 96.0, 26.0));
+        }
         a.error.setFrame(rect(49.0, 12.0, w - 64.0, 20.0));
         if let Some((search, enter)) = &a.symbols {
             search.setFrame(rect(18.0, h - 40.0, 20.0, 20.0));
@@ -650,10 +723,19 @@ pub(super) fn relayout() {
 
 #[unsafe(no_mangle)]
 pub(super) unsafe extern "C" fn roam_address_show(bytes: *const u8, n: usize, anchored: bool) {
+    // SAFETY: The FFI caller supplies a readable buffer for this call.
+    show(unsafe { read_bytes(bytes, n) }, anchored, None);
+}
+
+impl crate::Engine {
+    pub fn show_library(&self, source: Library) {
+        show(String::new(), false, Some(source));
+    }
+}
+
+fn show(value: String, anchored: bool, source: Option<Library>) {
     super::find::dismiss_find();
     roam_address_hide();
-    // SAFETY: The FFI caller supplies a readable buffer for this call.
-    let value = unsafe { read_bytes(bytes, n) };
     let parent = root();
     let overlay = overlay_view(parent.bounds());
     overlay.setAutoresizingMask(
@@ -685,7 +767,7 @@ pub(super) unsafe extern "C" fn roam_address_show(bytes: *const u8, n: usize, an
     }
     let panel = NSView::new(mtm());
     layer_style(&panel, 16.0, 1.0);
-    if anchored {
+    if anchored || source.is_some() {
         // Keep the material clipped to the popover while the parent casts its shadow.
         let material =
             NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(mtm()), panel.bounds());
@@ -727,7 +809,7 @@ pub(super) unsafe extern "C" fn roam_address_show(bytes: *const u8, n: usize, an
         None
     };
     overlay.addSubview(&panel);
-    let symbols = if anchored {
+    let symbols = if anchored || source.is_some() {
         None
     } else {
         match (symbol("magnifyingglass"), symbol("return")) {
@@ -739,14 +821,48 @@ pub(super) unsafe extern "C" fn roam_address_show(bytes: *const u8, n: usize, an
             _ => None,
         }
     };
-    let field = NSTextField::new(mtm());
-    field.setBordered(false);
-    field.setDrawsBackground(false);
-    field.setFocusRingType(NSFocusRingType::None);
+    let library = source.map(|source| {
+        let title = NSTextField::labelWithString(
+            &ns(match source {
+                Library::Bookmarks => "Bookmarks",
+                Library::History => "History",
+            }),
+            mtm(),
+        );
+        title.setFont(Some(&font(17., 0.35)));
+        panel.addSubview(&title);
+        let empty = NSTextField::labelWithString(&ns("No matching pages"), mtm());
+        empty.setAlignment(NSTextAlignment::Center);
+        empty.setTextColor(Some(&NSColor::secondaryLabelColor()));
+        panel.addSubview(&empty);
+        LibraryPanel {
+            source,
+            title,
+            empty,
+        }
+    });
+    let field = if library.is_some() {
+        let search = NSSearchField::new(mtm());
+        search.setControlSize(objc2_app_kit::NSControlSize::Large);
+        search.into_super()
+    } else {
+        let field = NSTextField::new(mtm());
+        field.setBordered(false);
+        field.setDrawsBackground(false);
+        field.setFocusRingType(NSFocusRingType::None);
+        field
+    };
     field.setUsesSingleLineMode(true);
     // Roam supplies history completions and handles Tab, Return and marked text.
     field.setAutomaticTextCompletionEnabled(false);
-    field.setFont(Some(&font(if anchored { 13.0 } else { 18.0 }, 0.0)));
+    field.setFont(Some(&font(
+        if anchored || library.is_some() {
+            13.0
+        } else {
+            18.0
+        },
+        0.0,
+    )));
     field.setPlaceholderString(Some(&ns(if anchored {
         "Search or enter website name"
     } else {
@@ -780,6 +896,7 @@ pub(super) unsafe extern "C" fn roam_address_show(bytes: *const u8, n: usize, an
         }
     }
     let a = Rc::new(Address {
+        library,
         editor_settings: Cell::new(None),
         overlay,
         panel,
@@ -862,7 +979,9 @@ pub(super) unsafe extern "C" fn roam_results(bytes: *const u8, n: usize) {
     let Some(a) = current() else { return };
     // SAFETY: The FFI caller supplies a readable buffer for this call.
     let list = unsafe { read_bytes(bytes, n) };
-    if let Some(editor) = a.field.currentEditor() {
+    if a.library.is_none()
+        && let Some(editor) = a.field.currentEditor()
+    {
         let selection = editor.selectedRange();
         if n != 0 && selection.length == 1 && utf16_len(&a.field.stringValue().to_string()) == 1 {
             editor.setSelectedRange(NSRange::new(1, 0));
@@ -1005,7 +1124,10 @@ pub(super) extern "C" fn roam_address_text() -> *const c_char {
     let Some(a) = current() else {
         return std::ptr::null();
     };
-    let text = a.field.stringValue().to_string().replace('\0', "");
+    let mut text = a.field.stringValue().to_string().replace('\0', "");
+    if let Some(library) = &a.library {
+        text.insert_str(0, library.source.prefix());
+    }
     TEXT.with(|slot| {
         let mut slot = slot.borrow_mut();
         *slot = CString::new(text).unwrap_or_default();
@@ -1197,3 +1319,23 @@ pub(super) extern "C" fn roam_check_suggestions() -> bool {
 }
 
 use objc2_foundation::NSObjectProtocol;
+
+impl crate::Engine {
+    /// Exercise the live search field and row actions in the isolated browser fixture.
+    pub fn check_library(&self, prefix: &str) {
+        let a = current().expect("library panel");
+        assert!(a.field.downcast_ref::<NSSearchField>().is_some());
+        assert!(a.field.currentEditor().is_some());
+        assert_eq!(a.field.stringValue().length(), 0);
+        assert_eq!(self.address_text().as_deref(), Some(prefix));
+        fill(&a, "文", 1);
+        assert_eq!(self.address_text(), Some(format!("{prefix}文")));
+        self.results("First   ·   https://example.org/\nSecond   ·   https://example.com/");
+        layout(&a);
+        assert!(handle_command(sel!(moveDown:)));
+        assert_eq!(a.chosen.get(), 1);
+        let row = a.rows.borrow()[1].clone();
+        assert!(row.image().is_some());
+        assert!(super::probes::check_action(&row, 32, 1));
+    }
+}
