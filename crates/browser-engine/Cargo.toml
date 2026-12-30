@@ -9,14 +9,6 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-objc2.workspace = true
-objc2-app-kit.workspace = true
-objc2-foundation.workspace = true
-block2.workspace = true
-libc.workspace = true
-objc2-core-graphics.workspace = true
-objc2-quartz-core.workspace = true
-objc2-metal.workspace = true
 privacy.workspace = true
 cef.workspace = true
 serde.workspace = true

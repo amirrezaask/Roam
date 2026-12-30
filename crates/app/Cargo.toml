@@ -9,9 +9,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-objc2.workspace = true
-objc2-app-kit.workspace = true
-objc2-foundation.workspace = true
+rune.workspace = true
 browser-engine.workspace = true
 url.workspace = true
 multiplexer.workspace = true

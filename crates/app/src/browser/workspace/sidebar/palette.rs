@@ -23,16 +23,7 @@ impl Window {
                 }
             },
             58 | 59 => {
-                let source = if code == 58 {
-                    browser_engine::Library::Bookmarks
-                } else {
-                    browser_engine::Library::History
-                };
-                self.ws.side.editor = Editor::New(None);
-                self.engine.action(self.ws.id(), Action::Address);
-                self.engine.show_library(source);
-                self.editing = true;
-                self.results(source.prefix());
+                self.prompt(Editor::New(None), if code == 58 { "*" } else { "~" });
                 self.engine.prompt(if code == 58 {
                     "Search bookmarks by title, URL or tag"
                 } else {

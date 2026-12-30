@@ -290,7 +290,7 @@ impl Window {
         }
         let id = self.ws.id();
         if self.initial.is_some() && self.engine.navigation(id, None).is_some() {
-            // The first pump can precede AppKit’s first layout. A hidden 1×1
+            // The first pump can precede Rune's first layout. A hidden 1×1
             // placeholder must never be the viewport seen by a site's scripts.
             let area = self.ws.area.get();
             if area.w <= 0. || area.h <= 0. {
@@ -330,7 +330,7 @@ impl Window {
         {
             let was_blank = self.nav.url.is_empty() || self.nav.url == HOME;
             self.nav = self.ws.panes[&id].navigation().cloned().unwrap_or_default();
-            // The first page focus depends on native layout. AppKit may coalesce
+            // The first page focus depends on native layout. Rune may coalesce
             // the draw while the shell is behind another window.
             if was_blank != (self.nav.url.is_empty() || self.nav.url == HOME) {
                 self.sync_native_layout(false);
@@ -395,7 +395,7 @@ impl Window {
             self.engine.cancel_unload();
         }
     }
-    fn select(&mut self, _tx: &mut Tx) {
+    fn select(&mut self, tx: &mut Tx) {
         self.ws.side.session_dirty = true;
         // A transfer can reveal a dormant sibling without focusing it.
         if !self.ws.side.pending.is_empty() {
@@ -417,12 +417,13 @@ impl Window {
         self.ws.side.editor = Editor::Address;
         self.engine.hide_address();
         self.editing = false;
-        // A newly selected browser can navigate before the next AppKit frame.
+        // A newly selected browser can navigate before the next Rune frame.
         // Establish its real viewport before Chromium runs any page scripts.
         if self.focused_kind() == PaneKind::Browser && self.nav.url.is_empty() {
             // The previous pane may have supplied a completely different toolbar.
             self.sync_native_layout(true);
         }
+        tx.blur();
         self.engine.action(id, Action::Page);
     }
     fn split(&mut self, down: bool, url: &str, tx: &mut Tx) {
@@ -880,44 +881,15 @@ impl Window {
         }
         true
     }
-    pub(super) fn tiles(&self, root: &objc2_app_kit::NSView, w: f32, h: f32, top: f32) {
-        use objc2::MainThreadMarker;
-        use objc2_app_kit::{NSBox, NSBoxType, NSTextField, NSTitlePosition};
-        use objc2_foundation::{NSPoint, NSRect, NSSize, NSString};
-
-        // This view is a dedicated flipped decoration layer below the native
-        // pane hosts. Its children can be replaced without affecting them.
-        for child in root.subviews().to_vec() {
-            child.removeFromSuperview();
-        }
-        let mtm = MainThreadMarker::new().expect("tile decorations require the main thread");
-        let rect = |x: f32, y: f32, width: f32, height: f32| {
-            NSRect::new(
-                NSPoint::new(x.into(), y.into()),
-                NSSize::new(width.into(), height.into()),
-            )
-        };
-        let box_at =
-            |frame, fill: preferences::Color, radius: f32, border: Option<preferences::Color>| {
-                let view = NSBox::initWithFrame(mtm.alloc(), frame);
-                view.setBoxType(NSBoxType::Custom);
-                view.setTitlePosition(NSTitlePosition::NoTitle);
-                view.setFillColor(&fill.ns());
-                view.setCornerRadius(radius.into());
-                view.setBorderWidth(if border.is_some() { 1. } else { 0. });
-                if let Some(border) = border {
-                    view.setBorderColor(&border.ns());
-                }
-                root.addSubview(&view);
-            };
-
+    pub(super) fn tiles(&self, mut root: El, w: f32, h: f32, top: f32, d: f32) -> El {
         let ws = &self.ws;
         let tab = ws.tab();
-        let theme = ws.prefs.theme();
+        let theme = self.ws.prefs.theme();
         let width = ws.sidebar_width(w);
         ws.side.measured.set(width);
+        let left = if ws.side.right() { 0. } else { width };
         let area = Rect {
-            x: if ws.side.right() { 0. } else { width },
+            x: left,
             y: top,
             w: w - width,
             h: h - top,
@@ -928,25 +900,29 @@ impl Window {
             ws.chrome_height(),
             ws.side.right(),
             ws.side.hover() && ws.vertical_tabs(),
-            self.duration(),
+            d,
         );
-
         if ws.badge_until.is_some() && w > 630. {
             let name = if self.engine.reduce_motion() {
                 "Reduce Motion".to_string()
             } else {
                 format!("Motion · {:?}", ws.motion)
             };
-            box_at(rect(w - 349., 11., 130., 30.), theme.control_off, 8., None);
-            let label = NSTextField::labelWithString(&NSString::from_str(&name), mtm);
-            label.setFont(Some(&ws.prefs.font(13.)));
-            label.setTextColor(Some(&theme.text.ns()));
-            label.setFrame(rect(w - 349., 17., 130., 20.));
-            // NSTextAlignmentCenter is represented by 1.
-            label.setAlignment(objc2_app_kit::NSTextAlignment(1));
-            root.addSubview(&label);
+            root = root.child(
+                el().key("motion-mode")
+                    .absolute(w - 349., 11.)
+                    .size(130., 30.)
+                    .radius(8.)
+                    .fill(theme.control_off)
+                    .center()
+                    .transition(rune::Transition::opacity())
+                    .transition_motion(ease(d), ease(d))
+                    .child(text(name).font(tok::type_::BODY).color(theme.text)),
+            );
         }
-
+        if ws.vertical_tabs() {
+            root = ws.sidebar(root, w, h, d);
+        }
         let rects = ws.page_layout(area);
         if let Some(Drag::Divider(to, vertical, _, _)) = ws.drag
             && let Some((_, r)) = rects.iter().find(|(i, _)| *i == to)
@@ -961,23 +937,36 @@ impl Window {
             } else {
                 (r.x, r.y + r.h + ws.gap * 0.5 - 1.5, r.w, 3.)
             };
-            box_at(rect(x, y, width, height), ws.prefs.accent(), 1.5, None);
+            root = root.child(
+                el().key("active-divider")
+                    .absolute(x, y)
+                    .size(width, height)
+                    .fill(ws.prefs.accent())
+                    .radius(1.5)
+                    .transition(rune::Transition::opacity())
+                    .transition_motion(ease(d * 0.3), ease(d * 0.75)),
+            );
         }
         if matches!(ws.drag, Some(Drag::Header(..)))
             && ws.lift.is_some()
             && let Some((_, r)) = rects.iter().find(|(id, _)| *id == tab.focused())
         {
-            box_at(
-                rect(r.x, r.y, r.w, r.h),
-                theme.control_off,
-                ws.radius as f32,
-                Some(ws.prefs.accent().alpha(0.35)),
+            root = root.child(
+                el().key("drag-origin")
+                    .absolute(r.x, r.y)
+                    .size(r.w, r.h)
+                    .radius(ws.radius as f32)
+                    .fill(theme.control_off)
+                    .border(1., ws.prefs.accent().alpha(0.35))
+                    .transition(rune::Transition::opacity())
+                    .transition_motion(ease(d * 0.4), ease(d * 0.55)),
             );
         }
         self.arrange_native_tiles(&rects);
+        root
     }
 
-    // A native transition must start with the input event even if AppKit
+    // A native transition must start with the input event even if Rune
     // coalesces the background draw. Subsequent pointer motion uses tiles().
     fn sync_native_layout(&self, toolbar: bool) {
         let area = self.ws.area.get();

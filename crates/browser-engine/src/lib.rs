@@ -1,4 +1,4 @@
-//! CEF and AppKit share the main thread.
+//! CEF and Rune share the main thread.
 mod agent;
 mod agent_server;
 mod agent_turns;
@@ -13,8 +13,6 @@ mod extensions;
 mod external;
 pub use extensions::ExtensionPage;
 pub use external::local_file_url;
-mod native;
-pub use native::Library;
 mod navigation;
 mod topics;
 mod unload;
@@ -33,15 +31,32 @@ pub use topics::organize_tabs;
 
 unsafe extern "C" {
     fn roam_bootstrap(regular: bool);
-    #[cfg(debug_assertions)]
+    fn roam_begin_pump() -> bool;
+    fn roam_end_pump();
     fn roam_insert(bytes: *const u8, length: usize);
+    fn roam_number() -> i64;
     fn roam_detach(handle: *mut c_void);
     fn roam_parent() -> *mut c_void;
+    fn roam_scale() -> f64;
+    fn roam_place(handle: *mut c_void, x: i32, y: i32, w: i32, h: i32, hidden: bool);
 }
 
 #[derive(Default)]
+struct Surface {
+    rect: Rect,
+    scale: f32,
+    frame: Option<Frame>,
+    spare: Vec<u8>,
+}
+pub struct Frame {
+    pub width: u32,
+    pub height: u32,
+    pub rgba: Vec<u8>,
+}
+#[derive(Default)]
 struct Shared {
     blocked: std::sync::atomic::AtomicUsize,
+    surface: Mutex<Surface>,
     closed: AtomicBool,
     renderer_crashed: AtomicBool,
     unload_protected: AtomicBool,
@@ -79,24 +94,74 @@ wrap_display_handler! {
         }
     }
 }
-// Only debug builds may load an unpacked extension from the isolated fixture.
-fn extension_fixture() -> bool {
-    cfg!(debug_assertions)
-        && !private_window()
-        && std::env::var("ROAM_CHECK_EXTENSIONS").as_deref() == Ok("1")
-        && std::env::var("ROAM_CHECK_M5_URL").is_ok_and(|url| {
-            url.strip_prefix("http://127.0.0.1:")
-                .and_then(|tail| tail.strip_suffix('/'))
-                .is_some_and(|port| port.parse::<u16>().is_ok())
-        })
-        && std::env::var_os("ROAM_DATA_DIR").is_some_and(|root| {
-            let root = std::path::Path::new(&root);
-            root.is_absolute()
-                && root.join("extension/manifest.json").is_file()
-                && root.join("startup.toml").is_file()
-        })
+fn swizzle(bytes: &mut [u8]) {
+    for pixel in bytes.as_chunks_mut::<4>().0 {
+        pixel.swap(0, 2);
+    }
 }
-
+wrap_render_handler! {
+    struct Paint {
+        shared: Arc<Shared>,
+    }
+    impl RenderHandler {
+        fn view_rect(&self, _browser: Option<&mut Browser>, rect: Option<&mut Rect>) {
+            if let Some(r) = rect {
+                *r = self.shared.surface.lock().unwrap().rect.clone();
+            }
+        }
+        fn screen_info(&self, _browser: Option<&mut Browser>, info: Option<&mut ScreenInfo>) -> i32 {
+            let Some(info) = info else { return 0 };
+            let s = self.shared.surface.lock().unwrap();
+            info.device_scale_factor = s.scale;
+            info.rect = s.rect.clone();
+            info.available_rect = s.rect.clone();
+            1
+        }
+        fn on_paint(
+            &self,
+            _browser: Option<&mut Browser>,
+            kind: PaintElementType,
+            _dirty: Option<&[Rect]>,
+            buffer: *const u8,
+            w: i32,
+            h: i32,
+        ) {
+            if kind != PaintElementType::VIEW || buffer.is_null() || w <= 0 || h <= 0 {
+                return;
+            }
+            let mut s = self.shared.surface.lock().unwrap();
+            let mut rgba = std::mem::take(&mut s.spare);
+            rgba.clear();
+            // SAFETY: CEF supplies a complete w×h BGRA view valid for this callback only.
+            rgba.extend_from_slice(unsafe {
+                std::slice::from_raw_parts(buffer, w as usize * h as usize * 4)
+            });
+            swizzle(&mut rgba);
+            s.frame = Some(Frame {
+                width: w as u32,
+                height: h as u32,
+                rgba,
+            });
+        }
+    }
+}
+wrap_client! {
+    struct ProbeClient {
+        shared: Arc<Shared>,
+        offscreen: bool,
+    }
+    impl Client {
+        fn life_span_handler(&self) -> Option<LifeSpanHandler> {
+            Some(Life::new(self.shared.clone()))
+        }
+        fn display_handler(&self) -> Option<DisplayHandler> {
+            Some(Display::new(self.shared.clone()))
+        }
+        fn render_handler(&self) -> Option<RenderHandler> {
+            self.offscreen.then(|| Paint::new(self.shared.clone()))
+        }
+    }
+}
 // Mock Keychain is restricted to disposable storage.
 wrap_app! {
     struct BrowserApp { temporary: bool, bitwarden: Option<String>, }
@@ -120,7 +185,7 @@ wrap_app! {
                     cmd.append_switch_with_value(Some(&CefString::from("load-extension")),
                         Some(&CefString::from(path.as_str())));
                 }
-                if (self.temporary && chromium_tabs::fixture() || extension_fixture())
+                if self.temporary && chromium_tabs::fixture()
                     && let Ok(root) = std::env::var("ROAM_DATA_DIR")
                     && !root.contains(',')
                     && std::path::Path::new(&root).is_absolute()
@@ -129,7 +194,7 @@ wrap_app! {
                     cmd.append_switch_with_value(Some(&CefString::from("load-extension")),
                         Some(&CefString::from(format!("{root}/extension").as_str())));
                 }
-                if self.temporary || extension_fixture() {
+                if self.temporary {
                     cmd.append_switch(Some(&CefString::from("use-mock-keychain")));
                 }
                 let key=CefString::from("disable-features");
@@ -161,7 +226,7 @@ struct Page {
     browser: Browser,
     shared: Arc<Shared>,
 }
-// Retain the framework until AppKit has drained delayed AppKit callbacks.
+// Retain the framework until Rune has drained delayed AppKit callbacks.
 pub struct Runtime {
     profile: profile::Profile,
     _library: LibraryLoader,
@@ -169,6 +234,7 @@ pub struct Runtime {
 pub struct Engine {
     agents: agent::Hub,
     stopped: bool,
+    live: bool,
     extension_profile: bool,
     tab_backed: bool,
     pending_focus: std::cell::Cell<Option<usize>>,
@@ -181,26 +247,30 @@ pub struct Engine {
     page_index: std::collections::HashMap<usize, usize>,
     events: Arc<Mutex<PageEvents>>,
     retiring: Vec<Arc<Shared>>,
+    offscreen: bool,
     runtime: std::rc::Rc<Runtime>,
 }
 impl Engine {
+    pub fn start(offscreen: bool) -> Self {
+        Self::initialize(offscreen, false, false)
+    }
     pub fn browser(remember: bool) -> Self {
         // Load rules during CEF bootstrap. The scope joins before the first
         // pump can create a page or issue any navigation requests.
         std::thread::scope(|scope| {
             scope.spawn(|| privacy::start(data_dir()).tick());
-            Self::initialize(remember)
+            Self::initialize(false, true, remember)
         })
     }
-    fn initialize(remember: bool) -> Self {
+    fn initialize(offscreen: bool, live: bool, remember: bool) -> Self {
         let exe = std::env::current_exe().unwrap();
         let loader = LibraryLoader::new(&exe, false);
         assert!(loader.load());
         api_hash(sys::CEF_API_VERSION_LAST, 0);
-        // SAFETY: called once on the main thread before the application starts.
+        // SAFETY: called once on the main thread before Rune creates NSApplication.
         unsafe {
             roam_bootstrap(
-                !private_window()
+                live && !private_window()
                     && !std::env::args_os()
                         .nth(1)
                         .is_some_and(|s| s == "--open-group"),
@@ -217,22 +287,22 @@ impl Engine {
         let path = CefString::from(profile.path.to_str().unwrap());
         let settings = Settings {
             external_message_pump: 1,
-            command_line_args_disabled: 1,
-            cache_path: if extension_profile {
-                path.clone()
-            } else {
+            command_line_args_disabled: live.into(),
+            windowless_rendering_enabled: offscreen.into(),
+            // M0 also exercises an extension inside its own disposable directory.
+            cache_path: if !extension_profile
+                && (live || std::env::var_os("ROAM_EXTENSION_FIXTURE").is_none())
+            {
                 CefString::default()
+            } else {
+                path.clone()
             },
             root_cache_path: path,
             ..Default::default()
         };
         let mut app = BrowserApp::new(
             temporary,
-            if extension_fixture() {
-                None
-            } else {
-                extensions::bundled_bitwarden(&profile.path, temporary)
-            },
+            extensions::bundled_bitwarden(&profile.path, temporary),
         );
         assert_eq!(
             initialize(main, Some(&settings), Some(&mut app), std::ptr::null_mut()),
@@ -241,7 +311,7 @@ impl Engine {
         let flags = command_line_get_global().expect("CEF command line");
         assert_eq!(
             flags.has_switch(Some(&CefString::from("use-mock-keychain"))),
-            i32::from(temporary || extension_fixture())
+            i32::from(temporary)
         );
         assert_eq!(flags.has_switch(Some(&CefString::from("no-sandbox"))), 0);
         if temporary {
@@ -249,6 +319,7 @@ impl Engine {
         }
         Self {
             stopped: false,
+            live,
             extension_profile,
             pending_focus: Default::default(),
             tab_backed: chromium_tabs::enabled(
@@ -265,6 +336,7 @@ impl Engine {
             page_index: Default::default(),
             events: Default::default(),
             retiring: Vec::new(),
+            offscreen,
             runtime: std::rc::Rc::new(Runtime {
                 profile,
                 _library: loader,
@@ -275,13 +347,19 @@ impl Engine {
         self.runtime.clone()
     }
     pub fn pump(&mut self) {
-        if self.stopped {
+        // SAFETY: this poll runs on AppKit’s main thread. A nested CEF pump
+        // would consume mouse-up events owned by AppKit tracking loops.
+        if self.stopped || !unsafe { roam_begin_pump() } {
             return;
         }
         do_message_loop_work();
-        downloads::pump();
-        permissions::pump();
-        self.privacy_tick();
+        // SAFETY: balances the successful main-thread entry above.
+        unsafe { roam_end_pump() };
+        if self.live {
+            downloads::pump();
+            permissions::pump();
+            self.privacy_tick();
+        }
         if self.extension_toolbar.watching() {
             self.extension_toolbar
                 .pump(&self.runtime.profile.path, &self.extension_windows);
@@ -291,40 +369,99 @@ impl Engine {
         if self.context.is_some() || !self.pages.is_empty() {
             return;
         }
-        // SAFETY: wait until the native workspace has installed its root view.
-        if unsafe { roam_parent() }.is_null() {
+        // SAFETY: parent is borrowed from the live Rune window on the main thread.
+        let parent = unsafe { roam_parent() };
+        if parent.is_null() {
             return;
         }
-        self.open_web_page(0);
-        extensions::disable_password_saving(self.context.as_ref().unwrap());
-        if self.extension_profile {
-            self.extension_toolbar.watch(self.context.as_ref().unwrap());
+        // SAFETY: the Rune content view is live on the main thread.
+        let number = unsafe { roam_number() };
+        eprintln!("probe window {number} scale {}", scale());
+        if self.live {
+            self.open_web_page(0);
+            extensions::disable_password_saving(self.context.as_ref().unwrap());
+            if self.extension_profile {
+                self.extension_toolbar.watch(self.context.as_ref().unwrap());
+            }
+            return;
         }
-    }
-    /// Drive the real toolbar and manager in the isolated extension check.
-    pub fn check_extension_toolbar(&self, close: bool) -> bool {
-        assert!(extension_fixture() && !self.runtime.profile.temporary());
-        let id = std::env::var("ROAM_EXTENSION_ID").expect("fixture extension ID");
-        if !self.extension_toolbar.fixture_ready(&id) {
-            return false;
-        }
-        self.extension_toolbar.probe(close);
-        if close {
-            self.open_extensions(ExtensionPage::Manager);
-            assert!(
-                !self.extension_windows.empty(),
-                "extension manager did not open"
+        for index in 0..2 {
+            let shared = Arc::new(Shared::default());
+            let bounds = Rect {
+                x: 0,
+                y: 0,
+                width: 400,
+                height: 400,
+            };
+            {
+                let mut s = shared.surface.lock().unwrap();
+                s.rect = bounds.clone();
+                s.scale = scale();
+            }
+            let mut client = ProbeClient::new(shared.clone(), self.offscreen);
+            let info = WindowInfo {
+                parent_view: parent,
+                bounds,
+                runtime_style: RuntimeStyle::ALLOY,
+                windowless_rendering_enabled: self.offscreen.into(),
+                ..Default::default()
+            };
+            let html = include_str!("fixture.html")
+                .replace("PANE", if index == 0 { "Pacific" } else { "Alpine" });
+            let url = format!(
+                "data:text/html;base64,{}",
+                CefString::from(&base64_encode(Some(html.as_bytes())))
             );
+            let browser = browser_host_create_browser_sync(
+                Some(&info),
+                Some(&mut client),
+                Some(&CefString::from(url.as_str())),
+                Some(&BrowserSettings {
+                    windowless_frame_rate: 60,
+                    ..Default::default()
+                }),
+                None,
+                None,
+            )
+            .expect("create CEF browser");
+            self.add_page(Page {
+                dock: None,
+                id: index,
+                browser,
+                shared,
+            });
         }
-        true
     }
-
+    pub fn probe_extension(&mut self, id: &str) {
+        if !self.live
+            && let Ok(port) = std::env::var("ROAM_EXTENSION_FIXTURE")
+            && let Ok(port) = port.parse::<u16>()
+            && let Some(frame) = self.pages.get(1).and_then(|p| p.browser.main_frame())
+        {
+            self.extension_toolbar
+                .watch(&request_context_get_global_context().unwrap());
+            frame.load_url(Some(&CefString::from(
+                format!("http://127.0.0.1:{port}/").as_str(),
+            )));
+            self.toolbar(
+                r#"{"browser":true,"width":1080,"address":"127.0.0.1","tabs":[],"rail":[]}"#,
+            );
+            return;
+        }
+        if id.len() == 32
+            && id.bytes().all(|c| (b'a'..=b'p').contains(&c))
+            && let Some(frame) = self.pages.first().and_then(|p| p.browser.main_frame())
+        {
+            let url = format!("chrome-extension://{id}/popup/index.html");
+            frame.load_url(Some(&CefString::from(url.as_str())));
+        }
+    }
     pub fn checking_tabs(&self) -> bool {
-        chromium_tabs::fixture()
+        self.live && chromium_tabs::fixture()
     }
 
     pub fn probe_toolbar(&self, close: bool) {
-        if !self.checking_tabs() || !self.extension_toolbar.watching() {
+        if (self.live && !self.checking_tabs()) || !self.extension_toolbar.watching() {
             return;
         }
         if self.checking_tabs() {
@@ -341,6 +478,47 @@ impl Engine {
             }
         }
         self.extension_toolbar.probe(close);
+        if close && !self.live {
+            assert!(self.extension_windows.open(ExtensionPage::Manager.url()));
+        }
+    }
+    pub fn title(&self, i: usize) -> String {
+        self.pages
+            .get(i)
+            .map(|p| p.shared.title.lock().unwrap().clone())
+            .unwrap_or_default()
+    }
+    pub fn frame(&self, i: usize) -> Option<Frame> {
+        self.pages
+            .get(i)?
+            .shared
+            .surface
+            .lock()
+            .unwrap()
+            .frame
+            .take()
+    }
+    pub fn recycle(&self, i: usize, spare: Vec<u8>) {
+        self.pages[i].shared.surface.lock().unwrap().spare = spare;
+    }
+    pub fn layout(&self, i: usize, [x, y, w, h]: [i32; 4], hidden: bool) {
+        let Some(p) = self.pages.get(i) else { return };
+        let Some(host) = p.browser.host() else { return };
+        if self.offscreen {
+            let mut s = p.shared.surface.lock().unwrap();
+            let scale = scale();
+            if s.rect.width != w || s.rect.height != h || s.scale != scale {
+                s.rect.width = w;
+                s.rect.height = h;
+                s.scale = scale;
+                drop(s);
+                host.notify_screen_info_changed();
+                host.was_resized();
+            }
+        } else {
+            // SAFETY: Alloy returns the browser's NSView while its host is live.
+            unsafe { roam_place(host.window_handle(), x, y, w, h, hidden) }
+        }
     }
     pub fn click(&self, i: usize, x: i32, y: i32) {
         if let Some(host) = self.pages.get(i).and_then(|p| p.browser.host()) {
@@ -364,17 +542,34 @@ impl Engine {
             );
         }
     }
-    /// Insert text through the active native responder for the smoke check.
-    #[cfg(debug_assertions)]
-    pub fn check_insert_text(&self, text: &str) {
-        // SAFETY: AppKit copies the UTF-8 bytes synchronously on the main thread.
-        unsafe { roam_insert(text.as_ptr(), text.len()) };
+    pub fn commit(&self, i: usize, text: &str) {
+        if let Some(host) = self.pages.get(i).and_then(|p| p.browser.host()) {
+            let invalid = Range {
+                from: u32::MAX,
+                to: u32::MAX,
+            };
+            let edit = CefString::from(text);
+            if self.offscreen {
+                host.ime_set_composition(
+                    Some(&edit),
+                    None,
+                    Some(&invalid),
+                    Some(&Range {
+                        from: 0,
+                        to: text.encode_utf16().count() as u32,
+                    }),
+                );
+                host.ime_finish_composing_text(0);
+            } else {
+                // SAFETY: send the fixture string to the current native first responder.
+                unsafe { roam_insert(text.as_ptr(), text.len()) };
+            }
+        }
     }
-    #[cfg(debug_assertions)]
-    pub fn check_scroll(&self, id: usize, dy: i32) {
-        let index = *self.page_index.get(&id).expect("live smoke page");
-        self.scroll(index, dy);
-    }
+}
+fn scale() -> f32 {
+    // SAFETY: queried on the main thread with a live Rune window.
+    unsafe { roam_scale().max(1.) as f32 }
 }
 impl Drop for Engine {
     fn drop(&mut self) {
@@ -398,7 +593,9 @@ impl Engine {
         }
         // SAFETY: all native surfaces have been retired on the main thread.
         unsafe { navigation::roam_terminal_shutdown() };
-        permissions::shutdown();
+        if self.live {
+            permissions::shutdown();
+        }
         downloads::shutdown();
         for p in &self.pages {
             if let Some(dock) = p.dock {
@@ -416,7 +613,15 @@ impl Engine {
                 if h.has_dev_tools() != 0 {
                     h.close_dev_tools();
                 }
-                navigation::remove(&h);
+                if self.live {
+                    navigation::remove(&h);
+                } else if !self.offscreen {
+                    // SAFETY: detach the live Alloy child before its Rune parent is destroyed.
+                    unsafe { roam_detach(h.window_handle()) };
+                }
+                if self.offscreen && !p.shared.closed.load(Ordering::Acquire) {
+                    h.close_browser(1);
+                }
             }
         }
         let start = Instant::now();
@@ -515,4 +720,14 @@ thread_local! {
 #[unsafe(no_mangle)]
 extern "C" fn roam_end_sampling() {
     TASKS.set(None);
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn converts_bgra_and_preserves_alpha() {
+        let mut px = [9, 8, 7, 6, 5, 4, 3, 2];
+        super::swizzle(&mut px);
+        assert_eq!(px, [7, 8, 9, 6, 3, 4, 5, 2]);
+    }
 }

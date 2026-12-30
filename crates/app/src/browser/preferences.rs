@@ -1,5 +1,4 @@
-use objc2::rc::Retained;
-use objc2_app_kit::{NSColor, NSFont};
+use rune::{Color, tok};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -8,88 +7,13 @@ use std::{
     time::{Duration, Instant, SystemTime},
 };
 
-// Register bundled fonts for this process before creating AppKit controls.
-pub(super) fn register_fonts(dir: &Path) {
-    use std::{ffi::c_void, os::unix::ffi::OsStrExt, ptr};
-
-    #[link(name = "CoreFoundation", kind = "framework")]
-    unsafe extern "C" {
-        fn CFURLCreateFromFileSystemRepresentation(
-            allocator: *const c_void,
-            bytes: *const u8,
-            length: isize,
-            is_directory: u8,
-        ) -> *const c_void;
-        fn CFRelease(value: *const c_void);
-    }
-    #[link(name = "CoreText", kind = "framework")]
-    unsafe extern "C" {
-        fn CTFontManagerRegisterFontsForURL(
-            url: *const c_void,
-            scope: u32,
-            error: *mut *const c_void,
-        ) -> u8;
-    }
-
-    for name in ["AnthropicSans.ttf", "AnthropicSans-Italic.ttf"] {
-        let path = dir.join(name);
-        if !path.is_file() {
-            continue;
-        }
-        let bytes = path.as_os_str().as_bytes();
-        // SAFETY: The URL constructor copies the path bytes. Release its owned result
-        // after CoreText has registered the font for this process (scope 1).
-        unsafe {
-            let url = CFURLCreateFromFileSystemRepresentation(
-                ptr::null(),
-                bytes.as_ptr(),
-                bytes.len() as isize,
-                0,
-            );
-            if !url.is_null() {
-                CTFontManagerRegisterFontsForURL(url, 1, ptr::null_mut());
-                CFRelease(url);
-            }
-        }
-    }
-}
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Color {
-    r: f64,
-    g: f64,
-    b: f64,
-    a: f64,
-}
-
-impl Color {
-    pub fn srgb(rgb: u32) -> Self {
-        Self {
-            r: f64::from((rgb >> 16) & 255) / 255.,
-            g: f64::from((rgb >> 8) & 255) / 255.,
-            b: f64::from(rgb & 255) / 255.,
-            a: 1.,
-        }
-    }
-
-    pub fn alpha(self, a: f32) -> Self {
-        Self {
-            a: f64::from(a),
-            ..self
-        }
-    }
-
-    pub fn ns(self) -> Retained<NSColor> {
-        NSColor::colorWithSRGBRed_green_blue_alpha(self.r, self.g, self.b, self.a)
-    }
-}
-
-#[derive(Clone, Copy)]
-pub struct Theme {
-    pub bg: Color,
-    pub text: Color,
-    pub text_secondary: Color,
-    pub control_off: Color,
+// AppKit registers the bundle's Fonts directory. Rune has its own collection.
+pub(super) fn register_fonts(dir: &Path) -> [Vec<String>; 2] {
+    ["AnthropicSans.ttf", "AnthropicSans-Italic.ttf"].map(|name| {
+        fs::read(dir.join(name))
+            .map(rune::text::add_font)
+            .unwrap_or_default()
+    })
 }
 
 #[derive(Serialize)]
@@ -514,48 +438,16 @@ impl Preferences {
         self.checked = None;
         Ok(())
     }
-    pub fn theme(&self) -> Theme {
-        let (bg, text, secondary, control) = if self.dark {
-            (
-                0x17181b,
-                0xf0f0f3,
-                0xa6a7b0,
-                Color::srgb(0xffffff).alpha(0.085),
-            )
-        } else {
-            (
-                0xf2f3f5,
-                0x202126,
-                0x62636b,
-                Color::srgb(0x30313a).alpha(0.24),
-            )
-        };
-        Theme {
-            bg: rgb(&self.look.background)
-                .map(Color::srgb)
-                .unwrap_or_else(|| Color::srgb(bg)),
-            text: Color::srgb(text),
-            text_secondary: Color::srgb(secondary),
-            control_off: control,
+    pub fn theme(&self) -> tok::Theme {
+        let mut t = tok::theme(self.dark);
+        if let Some(c) = rgb(&self.look.background) {
+            t.bg = Color::srgb(c)
         }
+        t
     }
-
     pub fn accent(&self) -> Color {
         Color::srgb(rgb(&self.look.accent).unwrap_or_default())
     }
-
-    pub fn font(&self, size: f64) -> Retained<NSFont> {
-        match self.look.font.as_str() {
-            "Monospaced" => NSFont::monospacedSystemFontOfSize_weight(size, 0.),
-            "Anthropic Sans" => NSFont::fontWithName_size(
-                &objc2_foundation::NSString::from_str("AnthropicSansVariable-TextLight"),
-                size,
-            )
-            .unwrap_or_else(|| NSFont::systemFontOfSize(size)),
-            _ => NSFont::systemFontOfSize(size),
-        }
-    }
-
     pub fn row(&self) -> f32 {
         match self.look.density.as_str() {
             "Compact" => 30.,
@@ -663,7 +555,7 @@ impl Preferences {
         &mut self,
         engine: &browser_engine::Engine,
         inspector: bool,
-        _tx: &mut super::Tx,
+        tx: &mut rune::Tx,
     ) -> bool {
         let request = engine.settings_request();
         let first = self.checked.is_none();
@@ -706,6 +598,12 @@ impl Preferences {
             self.dark = dark;
         }
         if changed {
+            let sans = match self.look.font.as_str() {
+                "Monospaced" => "ui-monospace",
+                "System" => "system-ui",
+                _ => "Anthropic Sans, system-ui",
+            };
+            tx.set_font_families(sans, "ui-monospace");
             let model = serde_json::json!({
                 "chromeStatus":self.chrome_status, "importing":self.chrome.is_some(),
                 "startup":self.startup, "private":browser_engine::private_window(),
@@ -722,6 +620,14 @@ impl Preferences {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rune_recognizes_both_bundled_faces() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/Fonts");
+        for names in register_fonts(&dir) {
+            assert_eq!(names, ["Anthropic Sans"]);
+        }
+    }
+
     #[test]
     fn interface_font_defaults_and_migration() {
         for (saved, expected) in [

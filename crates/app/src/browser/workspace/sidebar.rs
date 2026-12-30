@@ -16,9 +16,7 @@ use std::path::PathBuf;
 use view::ICONS;
 
 pub(super) struct Favicon {
-    width: u32,
-    height: u32,
-    bytes: std::sync::Arc<[u8]>,
+    pixels: rune::Pixels,
     dark: bool,
 }
 
@@ -33,9 +31,7 @@ impl Favicon {
                 alpha * (3 * u64::from(pixel[0]) + 6 * u64::from(pixel[1]) + u64::from(pixel[2]));
         }
         Self {
-            width: w,
-            height: h,
-            bytes,
+            pixels: rune::Pixels::from_shared(w, h, bytes),
             dark: light < 800 * weight,
         }
     }

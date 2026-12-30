@@ -99,13 +99,6 @@ impl Window {
             self.engine.check_tab_close();
             self.engine.check_browser_menus();
         }
-        for (command, prefix) in [(58, "*"), (59, "~")] {
-            self.command(command, tx);
-            self.engine.check_library(prefix);
-            self.perform(Action::Page, tx);
-        }
-        self.engine.check_download_views();
-        println!("Verified native Bookmarks and History searches and Downloads progress");
         let background = self.ws.tabs[self.ws.active].key;
         self.activate(1 - self.ws.active, tx);
         let focus = self.ws.id();

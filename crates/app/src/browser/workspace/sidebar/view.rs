@@ -1,457 +1,468 @@
-mod start;
 use super::*;
-use objc2::{
-    AnyThread, DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send,
-    rc::Retained, runtime::ProtocolObject, sel,
-};
-use objc2_app_kit::{
-    NSAutoresizingMaskOptions, NSBitmapFormat, NSBitmapImageRep, NSBox, NSBoxType, NSButton,
-    NSCellImagePosition, NSColor, NSControlTextEditingDelegate, NSDeviceRGBColorSpace, NSFont,
-    NSImage, NSLineBreakMode, NSTableCellView, NSTableColumn, NSTableView, NSTableViewDataSource,
-    NSTableViewDelegate, NSTableViewStyle, NSTextAlignment, NSTextField, NSTitlePosition, NSView,
-    NSVisualEffectBlendingMode, NSVisualEffectMaterial, NSVisualEffectView,
-};
-use objc2_foundation::{NSIndexSet, NSObject, NSObjectProtocol, NSPoint, NSRect, NSSize, NSString};
-use std::cell::RefCell;
+glyph!(
+    FOLDER,
+    "M2 5Q2 3 4 3H8L10 6H16Q18 6 18 8V15Q18 17 16 17H4Q2 17 2 15Z"
+);
+glyph!(
+    STAR,
+    "M10 2L12.5 7L18 8L14 12L15 18L10 15L5 18L6 12L2 8L7.5 7Z"
+);
+glyph!(
+    PAGE,
+    "M4 3H16Q18 3 18 5V15Q18 17 16 17H4Q2 17 2 15V5Q2 3 4 3M2 7H18"
+);
+glyph!(
+    TERMINAL,
+    "M4 3H16Q18 3 18 5V15Q18 17 16 17H4Q2 17 2 15V5Q2 3 4 3M5.5 7L8.5 10L5.5 13M10.5 13H14.5"
+);
+glyph!(
+    AGENT,
+    "M8 4Q8.8 10.2 14 11Q8.8 11.8 8 18Q7.2 11.8 2 11Q7.2 10.2 8 4ZM15 1.5Q15.5 4.5 18.5 5Q15.5 5.5 15 8.5Q14.5 5.5 11.5 5Q14.5 4.5 15 1.5Z"
+);
+glyph!(ADD, "M3 10H17M10 3V17");
+glyph!(EXPAND, "M5 8L10 13L15 8");
+glyph!(PIN, "M7 3H13L12 8L16 12H4L8 8ZM10 12V18");
+glyph!(HEART, "M10 17L3 10C-1 4 6 0 10 6C14 0 21 4 17 10Z");
+pub(super) const ICONS: [&rune::Icon; 4] = [&FOLDER, &STAR, &HEART, &TOOLS];
 
-pub(super) const ICONS: [&str; 4] = [
-    "folder",
-    "star",
-    "heart",
-    "chevron.left.forwardslash.chevron.right",
-];
-
+// Both layouts take their icon from the same pane that supplies the tab title.
 pub(super) struct TabIcon {
     pub(super) favicon: Option<Id>,
     pub(super) symbol: &'static str,
+    glyph: &'static rune::Icon,
 }
 
 impl Workspace {
     pub(super) fn tab_icon(&self, tab: &Tab) -> TabIcon {
         let id = self.tab_label_pane(tab);
         let kind = self.panes[&id].kind();
-        let symbol = match kind {
-            PaneKind::Terminal => "terminal",
-            PaneKind::Agent => "sparkles",
-            PaneKind::Inspector => "chevron.left.forwardslash.chevron.right",
-            _ if tab.favorite => "star",
-            _ if tab.pinned => "pin.fill",
-            _ => "globe",
+        let (symbol, glyph) = match kind {
+            PaneKind::Terminal => ("terminal", &TERMINAL),
+            PaneKind::Agent => ("sparkles", &AGENT),
+            PaneKind::Inspector => ("chevron.left.forwardslash.chevron.right", &TOOLS),
+            _ if tab.favorite => ("star", &STAR),
+            _ if tab.pinned => ("pin.fill", &PIN),
+            _ => ("globe", &PAGE),
         };
         let favicon =
             (kind == PaneKind::Browser && self.side.icons.contains_key(&id)).then_some(id);
-        TabIcon { favicon, symbol }
-    }
-}
-
-#[derive(Clone, Copy)]
-enum SidebarAction {
-    Tab(Id),
-    Topic(Id),
-    Favorite(Id),
-    Shortcut(i32),
-}
-
-thread_local! {
-    static ACTIONS: RefCell<Vec<SidebarAction>> = const { RefCell::new(Vec::new()) };
-    static TARGET: Retained<SidebarTarget> = SidebarTarget::new();
-}
-
-define_class!(
-    // SAFETY: NSObject has no additional subclassing requirements. This target
-    // and its controls are created and used exclusively on the main thread.
-    #[unsafe(super(NSObject))]
-    #[thread_kind = MainThreadOnly]
-    struct SidebarTarget;
-
-    impl SidebarTarget {
-        #[unsafe(method(roamTab:))]
-        fn tab(&self, sender: &NSButton) {
-            ACTIONS.with(|q| q.borrow_mut().push(SidebarAction::Tab(sender.tag() as Id)));
-        }
-
-        #[unsafe(method(roamTopic:))]
-        fn topic(&self, sender: &NSButton) {
-            ACTIONS.with(|q| q.borrow_mut().push(SidebarAction::Topic(sender.tag() as Id)));
-        }
-
-        #[unsafe(method(roamShortcut:))]
-        fn shortcut(&self, sender: &NSButton) {
-            ACTIONS.with(|q| q.borrow_mut().push(SidebarAction::Shortcut(sender.tag() as i32)));
-        }
-
-        #[unsafe(method(roamFavorite:))]
-        fn favorite(&self, sender: &NSButton) {
-            ACTIONS.with(|q| q.borrow_mut().push(SidebarAction::Favorite(sender.tag() as Id)));
+        TabIcon {
+            favicon,
+            symbol,
+            glyph,
         }
     }
 
-    unsafe impl NSObjectProtocol for SidebarTarget {}
-);
-
-impl SidebarTarget {
-    fn new() -> Retained<Self> {
-        let mtm = MainThreadMarker::new().expect("sidebar is on the main thread");
-        let this = mtm.alloc::<Self>().set_ivars(());
-        // SAFETY: The allocated object is initialized exactly once.
-        unsafe { msg_send![super(this), init] }
-    }
-}
-
-fn rect(x: f32, y: f32, w: f32, h: f32) -> NSRect {
-    NSRect::new(
-        NSPoint::new(x.into(), y.into()),
-        NSSize::new(w.max(0.).into(), h.max(0.).into()),
-    )
-}
-
-fn symbol(name: &str) -> Option<Retained<NSImage>> {
-    NSImage::imageWithSystemSymbolName_accessibilityDescription(&NSString::from_str(name), None)
-}
-
-impl Favicon {
-    fn image(&self) -> Option<Retained<NSImage>> {
-        let size = usize::try_from(self.width)
-            .ok()?
-            .checked_mul(usize::try_from(self.height).ok()?)?
-            .checked_mul(4)?;
-        if size == 0 || self.bytes.len() != size {
-            return None;
+    pub(in crate::browser::workspace) fn sidebar(
+        &self,
+        mut root: El,
+        w: f32,
+        h: f32,
+        d: f32,
+    ) -> El {
+        if !self.side.visible {
+            return root;
         }
-        // SAFETY: A null planes pointer requests storage owned by AppKit.
-        // Dimensions and row size match the validated RGBA input.
-        let bitmap = unsafe {
-            NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bitmapFormat_bytesPerRow_bitsPerPixel(
-                NSBitmapImageRep::alloc(), std::ptr::null_mut(),
-                self.width as isize, self.height as isize, 8, 4, true, false,
-                NSDeviceRGBColorSpace, NSBitmapFormat::AlphaNonpremultiplied,
-                (self.width * 4) as isize, 32,
-            )
-        }?;
-        let data = bitmap.bitmapData();
-        if data.is_null() || bitmap.bytesPerRow() != (self.width * 4) as isize {
-            return None;
-        }
-        // SAFETY: AppKit allocated at least one full, validated bitmap.
-        unsafe { std::ptr::copy_nonoverlapping(self.bytes.as_ptr(), data, size) };
-        let image = NSImage::initWithSize(
-            NSImage::alloc(),
-            NSSize::new(self.width.into(), self.height.into()),
-        );
-        image.addRepresentation(&bitmap);
-        image.setSize(NSSize::new(18., 18.));
-        Some(image)
-    }
-}
-
-// The workspace owns scrolling, reordering and tab identity. The source list
-// presents its visible slice, using the same row pitch as the drag hit tests.
-#[derive(Default)]
-struct SourceRows {
-    cells: Vec<(Retained<NSView>, Option<Id>)>,
-    selected: Option<usize>,
-}
-
-define_class!(
-    // SAFETY: The table owns its visible cells on the AppKit thread. AppKit's
-    // delegate and data source references are weak.
-    #[unsafe(super(NSTableView))]
-    #[thread_kind = MainThreadOnly]
-    #[ivars = SourceRows]
-    struct TabList;
-
-    // SAFETY: NSTableView inherits NSObject's protocol implementation.
-    unsafe impl NSObjectProtocol for TabList {}
-    // SAFETY: The list has no editable text and uses the default callbacks.
-    unsafe impl NSControlTextEditingDelegate for TabList {}
-    // SAFETY: Both callbacks read the same immutable snapshot of rows.
-    unsafe impl NSTableViewDataSource for TabList {
-        #[unsafe(method(numberOfRowsInTableView:))]
-        fn row_count(&self, _: &NSTableView) -> isize {
-            self.ivars().cells.len() as isize
-        }
-    }
-    // SAFETY: AppKit receives a retained view for each valid row.
-    unsafe impl NSTableViewDelegate for TabList {
-        #[unsafe(method_id(tableView:viewForTableColumn:row:))]
-        fn cell(
-            &self,
-            _: &NSTableView,
-            _: Option<&NSTableColumn>,
-            row: isize,
-        ) -> Option<Retained<NSView>> {
-            self.ivars()
-                .cells
-                .get(row as usize)
-                .map(|(view, _)| view.clone())
-        }
-        #[unsafe(method(tableView:shouldSelectRow:))]
-        fn selectable(&self, _: &NSTableView, row: isize) -> bool {
-            self.ivars()
-                .cells
-                .get(row as usize)
-                .is_some_and(|(_, tab)| tab.is_some())
-        }
-
-        #[unsafe(method(tableViewSelectionDidChange:))]
-        fn selection_changed(&self, _: &objc2_foundation::NSNotification) {
-            let Ok(index) = usize::try_from(self.selectedRow()) else {
-                return;
+        let width = self.side.width(w);
+        let x = if self.side.right() { w - width } else { 0. };
+        let theme = self.prefs.theme();
+        // Native pointer handling owns tab drags. Delegate accessibility presses
+        // independently so one physical click cannot also trigger a second action.
+        root = root.on_a11y_action(|s: &mut Window, key, action, tx| {
+            if action != rune::a11y::Action::Click
+                || (s.editing && s.ws.side.editor != Editor::Address)
+            {
+                return false;
+            }
+            if let Some(k) = key
+                .strip_prefix("rail-topic-")
+                .and_then(|id| id.parse().ok())
+            {
+                s.ws.side.topics.toggle(k);
+                return true;
+            }
+            let Some(k) = key.strip_prefix("rail-tab-").and_then(|id| id.parse().ok()) else {
+                return false;
             };
-            // Restoring the active tab during rendering must not trigger navigation.
-            if Some(index) != self.ivars().selected
-                && let Some((_, Some(id))) = self.ivars().cells.get(index)
-            {
-                ACTIONS.with(|q| q.borrow_mut().push(SidebarAction::Tab(*id)));
-            }
-        }
-    }
-);
-
-impl SourceRows {
-    fn install(self, parent: &NSView, frame: NSRect, pitch: f64, mtm: MainThreadMarker) {
-        let selected = self.selected;
-        let alloc = TabList::alloc(mtm).set_ivars(self);
-        // SAFETY: Initialize the allocated NSTableView subclass with the visible sidebar bounds.
-        let table: Retained<TabList> = unsafe { msg_send![super(alloc), initWithFrame: frame] };
-        table.setStyle(NSTableViewStyle::SourceList);
-        table.setBackgroundColor(&NSColor::clearColor());
-        table.setUsesAutomaticRowHeights(false);
-        table.setIntercellSpacing(NSSize::ZERO);
-        table.setRowHeight(pitch);
-        table.setAllowsMultipleSelection(false);
-        table.setAllowsEmptySelection(true);
-        let column = NSTableColumn::initWithIdentifier(
-            NSTableColumn::alloc(mtm),
-            &NSString::from_str("Tabs"),
+            s.tab_action(96, k, tx);
+            true
+        });
+        root = root.child(
+            el().key("rail-material")
+                .absolute(x, self.area.get().y)
+                .size(width, self.area.get().h)
+                .fill(theme.text.alpha(f32::from(self.prefs.look.tint) / 100.))
+                .backdrop_blur(f32::from(self.prefs.look.blur))
+                .transition(rune::Transition::opacity())
+                .transition_motion(ease(d), ease(d * 0.65)),
         );
-        column.setWidth(frame.size.width - 16.);
-        table.addTableColumn(&column);
-        // SAFETY: The delegate and data source are the table itself and cannot
-        // disappear before it. The table has a single, headerless column.
-        unsafe {
-            let _: () = msg_send![&*table, setHeaderView: None::<&NSObject>];
-            table.setDataSource(Some(ProtocolObject::from_ref(&*table)));
-            table.setDelegate(Some(ProtocolObject::from_ref(&*table)));
-        }
-        parent.addSubview(&table);
-        table.reloadData();
-        table.sizeLastColumnToFit();
-        debug_assert_eq!(table.numberOfRows() as usize, table.ivars().cells.len());
-        if let Some(index) = selected {
-            table.selectRowIndexes_byExtendingSelection(
-                &NSIndexSet::indexSetWithIndex(index),
-                false,
-            );
-            debug_assert_eq!(table.selectedRow(), index as isize);
-        }
-    }
-}
-
-fn plate(root: &NSView, mtm: MainThreadMarker, frame: NSRect, color: &NSColor, radius: f64) {
-    let box_view = NSBox::new(mtm);
-    box_view.setBoxType(NSBoxType::Custom);
-    box_view.setTitlePosition(NSTitlePosition::NoTitle);
-    box_view.setBorderWidth(0.);
-    box_view.setCornerRadius(radius);
-    box_view.setFillColor(color);
-    box_view.setFrame(frame);
-    root.addSubview(&box_view);
-}
-
-fn button(
-    mtm: MainThreadMarker,
-    frame: NSRect,
-    title: &str,
-    font: &NSFont,
-    icon: Option<&NSImage>,
-    action: SidebarAction,
-) -> Retained<NSButton> {
-    let view = NSButton::new(mtm);
-    view.setFrame(frame);
-    view.setBordered(false);
-    view.setTitle(&NSString::from_str(title));
-    view.setFont(Some(font));
-    view.setAlignment(NSTextAlignment::Left);
-    view.setToolTip(Some(&NSString::from_str(title)));
-    view.setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
-    if let Some(icon) = icon {
-        view.setImage(Some(icon));
-        view.setImagePosition(NSCellImagePosition::ImageLeading);
-    }
-    let (key, selector) = match action {
-        SidebarAction::Shortcut(code) => (code as Id, sel!(roamShortcut:)),
-        SidebarAction::Tab(k) => (k, sel!(roamTab:)),
-        SidebarAction::Topic(k) => (k, sel!(roamTopic:)),
-        SidebarAction::Favorite(k) => (k, sel!(roamFavorite:)),
-    };
-    view.setTag(key as isize);
-    // SAFETY: The thread-local target outlives every view, and each selector
-    // accepts an NSButton sender.
-    TARGET.with(|target| unsafe {
-        view.setTarget(Some(target));
-        view.setAction(Some(selector));
-    });
-    view
-}
-
-impl Window {
-    /// Drain native accessibility and start-page actions.
-    pub(in crate::browser) fn drain_sidebar(&mut self, tx: &mut Tx) -> bool {
-        let actions = ACTIONS.with(|q| std::mem::take(&mut *q.borrow_mut()));
-        let changed = !actions.is_empty();
-        for action in actions {
-            match action {
-                SidebarAction::Shortcut(code) => self.command(code, tx),
-                SidebarAction::Tab(key) => self.tab_action(96, key, tx),
-                SidebarAction::Topic(key) => self.ws.side.topics.toggle(key),
-                SidebarAction::Favorite(key) => {
-                    if let Some(url) = self
-                        .ws
-                        .index(key)
-                        .and_then(|i| self.ws.link(&self.ws.tabs[i]))
-                        .map(|link| link.url)
-                    {
-                        self.submit(&url, tx);
-                    }
-                }
-            }
-        }
-        changed
-    }
-
-    /// The root is a flipped, dedicated AppKit view below the native pane hosts.
-    pub(in crate::browser) fn render_sidebar(&self, root: &NSView, w: f32, h: f32, start: bool) {
-        let mtm = MainThreadMarker::new().expect("sidebar is on the main thread");
-        let old = root.subviews();
-        let mut start_offset = 0.;
-        for view in old.iter() {
-            if start
-                && let Some(scroll) = view.downcast_ref::<objc2_app_kit::NSScrollView>()
-                && let Some(doc) = scroll.documentView()
-            {
-                let visible = doc.visibleRect();
-                start_offset = doc.bounds().size.height - visible.origin.y - visible.size.height;
-            }
-            view.removeFromSuperview();
-        }
-        let ws = &self.ws;
-        let theme = ws.prefs.theme();
-        let font = ws.prefs.font(f64::from(ws.prefs.look.size));
-        let active = ws.displayed().key;
-
-        if ws.vertical_tabs() && ws.side.visible {
-            let width = ws.side.width(w);
-            let x = if ws.side.right() { w - width } else { 0. };
-            let area = ws.area.get();
-            let tint = theme.text.alpha(f32::from(ws.prefs.look.tint) / 100.);
-            let bounds = rect(x, area.y, width, area.h);
-            let material =
-                NSVisualEffectView::initWithFrame(NSVisualEffectView::alloc(mtm), bounds);
-            material.setMaterial(NSVisualEffectMaterial::Sidebar);
-            material.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
-            root.addSubview(&material);
-            plate(root, mtm, bounds, &tint.ns(), 0.);
-            let mut list = SourceRows::default();
-            let mut rows = ws.rows();
-            let limit = ws.capacity();
-            let offset = ws.side.offset.get().min(rows.len().saturating_sub(limit));
-            ws.side.offset.set(offset);
-            let end = rows.len().min(offset + limit);
-            let visible = &mut rows[offset..end];
-            let _ = ws.side.preview_order(visible);
-            let height = ws.prefs.row();
-            for (i, &row) in visible.iter().enumerate() {
-                let cell = rect(0., 0., width - 2. * ROW_INSET, height);
-                let (title, icon, selected, action) = match row {
-                    Row::Heading(name) => {
-                        let label = NSTextField::labelWithString(&NSString::from_str(name), mtm);
-                        label.setFrame(cell);
-                        label.setFont(Some(&NSFont::systemFontOfSize_weight(11.5, 0.3)));
-                        label.setTextColor(Some(&theme.text_secondary.ns()));
-                        list.cells.push((label.into_super().into_super(), None));
+        let mut rows = self.rows();
+        let limit = self.capacity();
+        let offset = self.side.offset.get().min(rows.len().saturating_sub(limit));
+        self.side.offset.set(offset);
+        let edge = if self.side.right() {
+            rune::Edge::Trailing
+        } else {
+            rune::Edge::Leading
+        };
+        let mut lifted = None;
+        let active = self.displayed();
+        let height = self.prefs.row().min(37.);
+        let center = (height / 2.).round();
+        let frame = |key: String, y: f32, width: f32, left: f32| {
+            el().key(key)
+                .absolute(left, y)
+                .size(width, height)
+                .radius(height / 2.)
+                .transition(rune::Transition::move_edge(edge).combined(rune::Transition::opacity()))
+                .transition_motion(ease(d), ease(d * 0.65))
+                .frame_motion(ease(d * 0.86))
+        };
+        let end = rows.len().min(offset + limit);
+        let visible = &mut rows[offset..end];
+        let drag = self.side.preview_order(visible);
+        for (i, &r) in visible.iter().enumerate() {
+            let y = self.row_y(i);
+            let mut indent = 10.;
+            let mut favicon = None;
+            let mut active_row = false;
+            let mut accessory = String::new();
+            let mut color = theme.text_secondary;
+            let mut arrow = None;
+            let (label, icon) = match r {
+                Row::Topic(k) => {
+                    let Some(g) = self.side.topics.header(k) else {
                         continue;
-                    }
-                    Row::Tab(k) => {
-                        let Some(t) = ws.index(k).map(|i| &ws.tabs[i]) else {
-                            continue;
-                        };
-                        let icon = ws.tab_icon(t);
-                        let image = icon
-                            .favicon
-                            .and_then(|id| ws.side.icons.get(&id))
-                            .and_then(Favicon::image)
-                            .or_else(|| symbol(icon.symbol));
-                        (ws.label(t), image, k == active, Some(SidebarAction::Tab(k)))
-                    }
-                    Row::Topic(k) => {
-                        let Some(g) = ws.side.topics.header(k) else {
-                            continue;
-                        };
-                        let name = if g.suggested {
-                            "plus"
-                        } else if g.collapsed {
-                            "chevron.right"
-                        } else {
-                            "chevron.down"
-                        };
-                        (
-                            format!("{}  {}", g.name, g.keys.len()),
-                            symbol(name),
-                            g.collapsed && g.keys.contains(&active),
-                            Some(SidebarAction::Topic(k)),
-                        )
-                    }
-                    Row::Group(k) => {
-                        let Some(g) = ws.group(k) else { continue };
-                        (
-                            g.name.clone(),
-                            symbol(ICONS[g.icon % ICONS.len()]),
-                            g.collapsed && ws.displayed().group == Some(k),
-                            None,
-                        )
-                    }
-                    Row::Add => ("New Group".into(), symbol("plus"), false, None),
-                    _ => {
-                        list.cells.push((NSView::new(mtm), None));
-                        continue;
-                    }
-                };
-                if selected {
-                    list.selected = Some(i);
-                }
-                if let Some(action) = action {
-                    let container =
-                        NSTableCellView::initWithFrame(NSTableCellView::alloc(mtm), cell);
-                    let content = rect(4., 0., width - 2. * ROW_INSET - 34., height);
-                    let control = button(mtm, content, &title, &font, icon.as_deref(), action);
-                    control.setAutoresizingMask(NSAutoresizingMaskOptions::ViewWidthSizable);
-                    container.addSubview(&control);
-                    if matches!(row, Row::Topic(_)) {
-                        control.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
-                    }
-                    let tab = if let SidebarAction::Tab(id) = action {
-                        Some(id)
-                    } else {
-                        None
                     };
-                    list.cells.push((container.into_super(), tab));
-                } else {
-                    let label = NSTextField::labelWithString(&NSString::from_str(&title), mtm);
-                    label.setFont(Some(&font));
-                    list.cells.push((label.into_super().into_super(), None));
+                    active_row = g.collapsed && g.keys.contains(&active.key);
+                    accessory = g.keys.len().to_string();
+                    arrow = Some(if g.suggested {
+                        &ADD
+                    } else if g.collapsed {
+                        &FORWARD
+                    } else {
+                        &EXPAND
+                    });
+                    indent = 12.;
+                    (g.name.clone(), None)
                 }
+                Row::Heading(s) => {
+                    if s == "Groups" && !self.side.groups.is_empty() {
+                        accessory = "+".into()
+                    }
+                    (s.to_owned(), None)
+                }
+                Row::Add => ("New Group".into(), Some(&ADD)),
+                Row::Group(k) => {
+                    let g = self.group(k).unwrap();
+                    color = tok::accent(g.color % 6, self.prefs.dark);
+                    arrow = Some(if g.collapsed { &FORWARD } else { &EXPAND });
+                    indent = 26.;
+                    active_row = g.collapsed && active.group == Some(k);
+                    accessory = self
+                        .tabs
+                        .iter()
+                        .filter(|t| t.group == Some(k))
+                        .count()
+                        .to_string();
+                    let mark = self
+                        .tabs
+                        .iter()
+                        .filter(|t| t.group == Some(k))
+                        .map(|t| self.attention(t))
+                        .find(|m| !m.is_empty())
+                        .unwrap_or_default();
+                    (
+                        format!("{mark}{}", g.name),
+                        Some(ICONS[g.icon % ICONS.len()]),
+                    )
+                }
+                Row::Tab(k) => {
+                    let t = &self.tabs[self.index(k).unwrap()];
+                    active_row = active.key == k;
+                    let icon = self.tab_icon(t);
+                    favicon = icon.favicon.and_then(|id| self.side.icons.get(&id));
+                    if let Some(g) = t.visible_group().and_then(|id| self.group(id)) {
+                        indent = 30.;
+                        color = tok::accent(g.color % 6, self.prefs.dark).alpha(0.82);
+                    }
+                    let count = t.ids().count();
+                    if count > 1 {
+                        accessory = count.to_string()
+                    }
+                    (self.label(t), Some(icon.glyph))
+                }
+                _ => continue,
+            };
+            let reserve = if matches!(r, Row::Tab(_)) {
+                24.
+            } else if matches!(r, Row::Topic(_)) {
+                14.
+            } else {
+                0.
+            };
+            let heading = matches!(r, Row::Heading(_));
+            let topic = matches!(r, Row::Topic(_));
+            let key = match r {
+                Row::Tab(k) => format!("rail-tab-{k}"),
+                Row::Topic(k) => format!("rail-topic-{k}"),
+                _ => format!("rail-{r:?}"),
+            };
+            let fill = |hover: bool| {
+                if self.side.target == Some(r) && !(drag.is_some() && matches!(r, Row::Tab(_))) {
+                    self.prefs.accent().alpha(0.24)
+                } else if active_row {
+                    if self.prefs.dark {
+                        theme.text.alpha(if hover { 0.16 } else { 0.12 })
+                    } else {
+                        rune::Color::srgb(0xffffff).alpha(if hover { 0.94 } else { 0.76 })
+                    }
+                } else if topic {
+                    theme.text.alpha(if hover {
+                        0.16
+                    } else if self.prefs.dark {
+                        0.11
+                    } else {
+                        0.085
+                    })
+                } else if hover {
+                    theme.text.alpha(0.055)
+                } else {
+                    rune::Color::TRANSPARENT
+                }
+            };
+            let mut item = frame(key, y, width - 2. * ROW_INSET, x + ROW_INSET)
+                .label(label.clone())
+                .fill(fill(false));
+            if active_row {
+                let edge = if self.prefs.dark {
+                    rune::Color::srgb(0x000000).alpha(0.58)
+                } else {
+                    rune::Color::srgb(0x000000).alpha(0.13)
+                };
+                item =
+                    item.border(1., edge)
+                        .shadow(1., 3., rune::Color::srgb(0x000000).alpha(0.045));
             }
-            list.install(
-                root,
-                rect(x, ws.row_y(0), width, height * visible.len() as f32),
-                f64::from(height),
-                mtm,
+            if heading {
+                item = item.role("heading");
+            } else {
+                item = item
+                    .role("button")
+                    .help(format!("{label}  ·  Right-click for actions"))
+                    .hover_fill(fill(true))
+                    .hover_motion(ease(d * 0.42), ease(d * 0.62));
+            }
+            if topic {
+                item = item
+                    .a11y_actions(&[rune::a11y::Action::Click])
+                    .label(format!("{label}, {accessory} tabs"));
+            }
+            if let Row::Tab(k) = r {
+                item = item
+                    .role("tab")
+                    .a11y_selected(active_row)
+                    .a11y_actions(&[rune::a11y::Action::Click])
+                    .a11y_action(
+                        "show-actions",
+                        "Tab Actions…",
+                        move |s: &mut Window, tx: &mut Tx| s.tab_action(97, k, tx),
+                    )
+                    .a11y_action(
+                        "sidebar-options",
+                        "Sidebar Options…",
+                        |s: &mut Window, _: &mut Tx| s.show_menu(Row::Options),
+                    )
+                    .a11y_action(
+                        "close-tab",
+                        "Close Tab",
+                        move |s: &mut Window, tx: &mut Tx| s.tab_action(98, k, tx),
+                    );
+            }
+            if let Some(ic) = arrow {
+                item = item.child(
+                    rune::icon(ic, 12.)
+                        .absolute(if topic { width - 38. } else { 7. }, center - 6.)
+                        .color(theme.text_secondary),
+                );
+            }
+            if let Some(ic) = icon {
+                item = item.child(if let Some(site) = favicon {
+                    let tile = el()
+                        .absolute(indent, center - 10.)
+                        .size(20., 20.)
+                        .radius(4.);
+                    if site.dark && self.prefs.dark {
+                        tile.fill(rune::Color::srgb(0xffffff))
+                            .child(el().absolute(1., 1.).size(18., 18.).pixels(&site.pixels))
+                    } else {
+                        tile.pixels(&site.pixels)
+                    }
+                } else {
+                    rune::icon(ic, 20.)
+                        .absolute(indent, center - 10.)
+                        .color(color)
+                });
+                indent += 28.;
+            }
+            item = item.child(
+                text(label)
+                    // Intrinsic width keeps RTL titles next to the favicon.
+                    .max_w(width - indent - reserve - if accessory.is_empty() { 28. } else { 54. })
+                    .truncate()
+                    .absolute(indent, center - if heading { 7. } else { 8. })
+                    .font({
+                        let mut style = rune::TextStyle::new(
+                            if heading {
+                                11.5
+                            } else {
+                                self.prefs.look.size.into()
+                            },
+                            if heading || topic {
+                                600.
+                            } else if active_row || self.prefs.dark {
+                                500.
+                            } else {
+                                400.
+                            },
+                        );
+                        if self.prefs.look.font == "Monospaced" {
+                            style.family = tok::Family::Mono;
+                        }
+                        style
+                    })
+                    .color(if heading || r == Row::Add {
+                        theme.text_secondary
+                    } else {
+                        theme.text.alpha(if active_row && !self.prefs.dark {
+                            0.72
+                        } else {
+                            0.86
+                        })
+                    }),
+            );
+            if !accessory.is_empty() {
+                item = item.child(
+                    text(&accessory)
+                        .absolute(
+                            width - reserve - 42. - 8. * (accessory.len().saturating_sub(1) as f32),
+                            center - 8.,
+                        )
+                        .font(rune::TextStyle::new(if heading { 16. } else { 12. }, 500.))
+                        .color(theme.text_secondary),
+                );
+            }
+            if let Some((source, from, delta)) = drag
+                && source == r
+            {
+                let min = self.area.get().y;
+                let top =
+                    (self.row_y(from) + delta).clamp(min, (h - RAIL_PADDING - height).max(min));
+                lifted = Some(
+                    item.absolute(x + ROW_INSET, top)
+                        .frame_motion(rune::Curve::Instant)
+                        .scale(0.98)
+                        .scale_motion(ease(d * 0.55))
+                        .fill(theme.control_off)
+                        .border(1., theme.text.alpha(0.16)),
+                );
+            } else {
+                root = root.child(item);
+            }
+        }
+        if let Some(row) = lifted {
+            root = root.child(row);
+        }
+        root
+    }
+}
+
+impl Workspace {
+    pub(in crate::browser) fn start_page(&self, w: f32, h: f32, d: f32) -> El {
+        let (left, width) = self.home_rect(w);
+        let theme = self.prefs.theme();
+        let private = browser_engine::private_window();
+        let mut home = el()
+            .key("home")
+            .transition(rune::Transition::opacity())
+            .transition_motion(ease(d * 0.6), ease(d * 0.35))
+            .size(width, h - self.chrome_height())
+            .absolute(left, self.chrome_height())
+            .frame_motion(ease(d));
+        let columns = ((width - 40.) / 94.).floor().clamp(1., 8.) as usize;
+        let favorites: Vec<_> = self
+            .tabs
+            .iter()
+            .filter(|t| t.favorite && t.key != self.displayed().key)
+            .filter_map(|t| Some((t.key, self.label(t), self.link(t)?.url)))
+            .filter(|(_, _, url)| url != HOME)
+            .take(columns)
+            .collect();
+        let center = (h - self.chrome_height()) * 0.39;
+        let width_used = favorites.len() as f32 * 94.;
+        let x = ((width - width_used) / 2.).round();
+        if !favorites.is_empty() {
+            let top = (center - 48.).max(40.);
+            home = home.child(
+                text("Favorites")
+                    .absolute(x + 11., top - 35.)
+                    .font(rune::TextStyle::new(21., 600.))
+                    .color(theme.text),
+            );
+            for (i, (key, label, url)) in favorites.into_iter().enumerate() {
+                let initial = label
+                    .chars()
+                    .find(|c| c.is_alphanumeric())
+                    .unwrap_or('★')
+                    .to_uppercase()
+                    .collect::<String>();
+                let color = tok::accent(key % 6, self.prefs.dark);
+                home = home.child(
+                    el().key(format!("favorite-{key}"))
+                        .absolute(x + i as f32 * 94., top)
+                        .size(94., 100.)
+                        .role("button")
+                        .label(label.clone())
+                        .help(url.clone())
+                        .on_press(move |s: &mut Window, tx: &mut Tx| s.submit(&url, tx))
+                        .child(
+                            el().absolute(11., 0.)
+                                .size(72., 72.)
+                                .radius(17.)
+                                .fill(color.alpha(0.16))
+                                .hover_fill(color.alpha(0.25))
+                                .hover_motion(ease(d * 0.4), ease(d * 0.55))
+                                .center()
+                                .child(
+                                    text(initial)
+                                        .font(rune::TextStyle::new(34., 500.))
+                                        .color(color),
+                                ),
+                        )
+                        .child(
+                            el().absolute(3., 78.).size(88., 18.).center().child(
+                                text(label)
+                                    .w(86.)
+                                    .align(rune::Align::Center)
+                                    .truncate_fade()
+                                    .font(rune::TextStyle::new(12., 400.))
+                                    .color(theme.text),
+                            ),
+                        ),
+                );
+            }
+        } else {
+            home = home.child(
+                el().absolute(0., center - 30.)
+                    .size(width, 60.)
+                    .center()
+                    .child(
+                        text(if private { "Private Browsing" } else { "Roam" })
+                            .font(rune::TextStyle::new(if private { 27. } else { 42. }, 600.))
+                            .color(theme.text),
+                    ),
             );
         }
-
-        if start {
-            self.render_start(root, w, h, start_offset, mtm);
-        }
+        home
     }
 }

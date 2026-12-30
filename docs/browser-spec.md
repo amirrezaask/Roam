@@ -79,11 +79,11 @@ Distribute a DMG via GitHub Releases. Use MIT for original code and retain third
 
 ## Third-party Wasm extensions — deferred entirely
 No public SDK, runtime or extension-specific interfaces in the first release. Later, benchmark runtimes before selecting one. Support local Wasm files, packages with manifest and assets, and GitHub releases.
-Plan permission-controlled access to commands, shortcuts, tabs, pane layout, navigation, request filtering, content scripts, storage, sidebar items, native UI contributions, clipboard, authorized directories, HTTP and notifications. No third-party pane types initially.
+Plan permission-controlled access to commands, shortcuts, tabs, pane layout, navigation, request filtering, content scripts, storage, sidebar items, declarative Rune UI, clipboard, authorized directories, HTTP and notifications. No third-party pane types initially.
 Future developer tooling includes a Rust SDK, versioned WIT interfaces, local hot reload, logs, debugging, examples, resource limits and permission controls.
 
 ## Browser tools
 Provide standard Chromium DevTools. Downloads open in a floating popover with a dedicated management view. Show progress, completion and failures there. Keep private download records out of normal history.
 
 ## Architecture to validate
-Use Rust, AppKit via objc2 and Chromium via CEF in the browser-engine crate. Validate mixed Chromium and GPU surfaces in one window, clipping, focus and palette overlays before choosing a rendering approach.
+Use Rust, Anomaly Rune for UI and Chromium via CEF in the browser-engine crate. Avoid direct objc2 use in application code. Transitive use is acceptable. Validate mixed Chromium and GPU surfaces in one window, clipping, focus and palette overlays before choosing a rendering approach.

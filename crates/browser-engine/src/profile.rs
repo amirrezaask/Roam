@@ -13,7 +13,11 @@ pub fn private_window() -> bool {
 }
 
 pub fn data_dir() -> Option<PathBuf> {
-    if cfg!(test) || private_window() || env::var_os("ROAM_CHECK_URL").is_some() {
+    if cfg!(test)
+        || private_window()
+        || env::var_os("ROAM_CHECK_URL").is_some()
+        || env::var_os("ROAM_M0").is_some()
+    {
         return None;
     }
     env::var_os("ROAM_DATA_DIR").map(PathBuf::from).or_else(|| {

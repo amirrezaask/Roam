@@ -1,5 +1,5 @@
 use browser_engine::{Action, Engine, Navigation};
-mod native;
+use rune::{AppSpec, Cx, El, Tx, el, text, tok};
 use std::time::Duration;
 use url::Url;
 use workspace::Workspace;
@@ -111,6 +111,7 @@ impl Window {
             Action::Back | Action::Forward | Action::Reload | Action::Stop | Action::Page => {
                 self.engine.hide_address();
                 self.editing = false;
+                tx.blur();
                 self.engine.action(self.ws.id(), action);
             }
             _ => self.engine.action(self.ws.id(), action),
@@ -122,10 +123,11 @@ impl Window {
         self.engine.show_address(value, toolbar);
     }
 
-    fn submit(&mut self, value: &str, _tx: &mut Tx) {
+    fn submit(&mut self, value: &str, tx: &mut Tx) {
         if matches!(value.trim(), "chrome://extensions" | "chrome://extensions/") {
             self.engine.hide_address();
             self.editing = false;
+            tx.blur();
             self.engine
                 .open_extensions(browser_engine::ExtensionPage::Manager);
             return;
@@ -141,6 +143,7 @@ impl Window {
             Ok(url) => {
                 self.engine.hide_address();
                 self.editing = false;
+                tx.blur();
                 if !self.engine.open_store_address(&url) {
                     self.engine.navigate(self.ws.id(), &url);
                     self.engine.action(self.ws.id(), Action::Page);
@@ -156,7 +159,8 @@ fn poll_delay(interactive: bool) -> Duration {
     Duration::from_millis(if interactive { 8 } else { 32 })
 }
 
-fn poll(s: &mut Window, tx: &mut Tx) -> bool {
+fn poll(s: &mut Window, _: f64, tx: &mut Tx) -> bool {
+    s.engine.pump();
     let mut dirty = s.preferences(tx);
     dirty |= s.update_pages(tx);
     if s.initial.is_none()
@@ -215,22 +219,56 @@ fn poll(s: &mut Window, tx: &mut Tx) -> bool {
     dirty
 }
 
+fn ease(seconds: f32) -> rune::Curve {
+    rune::Curve::tween(seconds, rune::Easing::EASE_OUT)
+}
+macro_rules! glyph {
+ ($name:ident,$path:literal) => {
+ static $name:rune::Icon = rune::Icon{name:stringify!($name),view:20.,body:concat!(r#"<path d=""#,$path,r#"" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>"#)};
+ };
+}
 mod chrome;
 mod preferences;
 mod workspace;
+glyph!(FORWARD, "M7 4l6 6-6 6");
+glyph!(TOOLS, "M7 5l-5 5 5 5m6-10 5 5-5 5");
 
-#[derive(Default)]
-struct Tx {
-    done: bool,
-    delay: Duration,
-}
-impl Tx {
-    fn quit(&mut self) {
-        self.done = true;
+fn view(s: &Window, cx: &mut Cx<Window>) -> El {
+    let d = s.duration();
+    let (w, h) = cx.window_size();
+    let t = s.ws.prefs.theme();
+    let error = s.nav.error.as_deref();
+    let top = s.ws.chrome_height() + if error.is_some() { 34. } else { 0. };
+    let home = s.focused_kind() == PaneKind::Browser
+        && (s.nav.url == HOME || s.nav.url.is_empty())
+        && error.is_none();
+
+    let mut root = el().w_full().h_full().fill(t.bg);
+    if let Some(reason) = error {
+        root = root.child(
+            text(reason)
+                .key("error")
+                .role("alert")
+                .label(reason.to_owned())
+                .transition(rune::Transition::opacity())
+                .transition_motion(ease(d), ease(d * 0.5))
+                .color(tok::accent(3, true))
+                .absolute(20., s.ws.chrome_height() + 3.),
+        );
     }
-    fn wake_after(&mut self, delay: Duration) {
-        self.delay = delay;
+    let start = home
+        && s.uses_start_page()
+        && !s
+            .initial
+            .as_ref()
+            .is_some_and(|first| !first.is_empty() || s.ws.restoring_web_page());
+    if start {
+        root = root.child(s.ws.start_page(w, h, d));
     }
+    let root = s.tiles(root, w, h, top, d);
+    s.engine.landscape(start, s.ws.prefs.dark, d > 0.);
+    s.toolbar(w);
+    root
 }
 
 pub fn run() {
@@ -241,7 +279,8 @@ pub fn run() {
     }
     let (ws, engine) = Workspace::start();
     let runtime = engine.runtime();
-    let mut s = Window {
+    rune::orderly_exit();
+    let s = Window {
         engine,
         ws,
         last_tick: std::time::Instant::now(),
@@ -264,8 +303,46 @@ pub fn run() {
                 .unwrap_or_default(),
         ),
     };
-    native::run(&mut s);
-    drop(s);
+    AppSpec {
+        poll: Some(poll),
+        min_size: Some((
+            if browser_engine::private_window() {
+                610.
+            } else {
+                540.
+            },
+            320.,
+        )),
+        ..AppSpec::new("Roam", (1180., 780.), || unreachable!(), view)
+    }
+    .with_state(s)
+    .chrome(rune::Chrome {
+        traffic_lights: Some((19., (BAR - rune::Chrome::TRAFFIC_LIGHT) / 2.)),
+        ..rune::Chrome::DEFAULT
+    })
+    .on_open_files(|s, paths, _| {
+        if browser_engine::private_window()
+            || std::env::args_os()
+                .nth(1)
+                .is_some_and(|arg| arg == "--open-group")
+        {
+            return;
+        }
+        // Drain through the usual startup and tab-opening path after layout.
+        let available = 64 - s.documents.len();
+        s.documents.extend(
+            paths
+                .iter()
+                .filter_map(|path| {
+                    let url = Url::from_file_path(path).ok()?;
+                    browser_engine::local_file_url(url.as_str())
+                })
+                .take(available),
+        );
+    })
+    .on_close(|s, _| s.stop())
+    .on_quit(|s, _| s.stop())
+    .run();
     drop(runtime);
 }
 

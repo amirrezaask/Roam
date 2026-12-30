@@ -16,8 +16,7 @@ def launch(exe, root, url, *args, marker="Roam local fixture"):
                 rows = subprocess.check_output(["ps", "-axo", "pgid=,rss="], text=True)
                 rss = sum(int(kb) for pg, kb in map(str.split, rows.splitlines()) if int(pg) == proc.pid)
                 if rss > 6 * 1024**2 or time.monotonic() - started > 20:
-                    tail = os.pread(log.fileno(), 1800, max(0, os.fstat(log.fileno()).st_size - 1800))
-                    raise RuntimeError(f"Local data check exceeded time or memory limit\n{tail.decode(errors='replace')}")
+                    raise RuntimeError("Local data check exceeded time or memory limit")
                 time.sleep(0.15)
         finally:
             if proc.poll() is None:

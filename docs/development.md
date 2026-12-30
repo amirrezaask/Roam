@@ -4,7 +4,7 @@
 
 ## Run the browser
 
-Use an Apple Silicon Mac with macOS 26+, nightly Rust (for Cargo artifact dependencies), Python 3, Xcode command line tools and CMake. The first build fetches the CEF SDK and GhosttyKit. Run `scripts/ghostty && scripts/cef-sdk` before using Cargo directly on a clean checkout. Run from the repository root.
+Use an Apple Silicon Mac with macOS 26+, nightly Rust (for Cargo artifact dependencies), Python 3, Xcode command line tools and CMake. The first build fetches the pinned Rune revision, CEF SDK and GhosttyKit. Run `scripts/ghostty && scripts/cef-sdk` before using Cargo directly on a clean checkout. Run from the repository root.
 
 ```sh
 scripts/roam
@@ -82,6 +82,14 @@ Run `scripts/check-power target/debug/Roam.app` after building. It restores a te
 
 The debug-only `--visit` mode opens every page and checks that all stay live. `--saver` advances the idle clock, checks that a form stays live alongside 12 recent tabs, and revisits a discarded page. Both modes use a local HTTP server. The full visit can use several GiB. Use `--tabs 20` for a smaller check.
 
-## Native smoke test
+## Run the M0 probe
 
-Run `scripts/check-m0` on a logged-in Mac to exercise the packaged browser. The [original M0 measurements](m0.md) describe the retired rendering comparison.
+```sh
+scripts/m0                    # Build and launch the Rune-composited probe
+ROAM_VIEW=native scripts/m0    # Compare native CEF child views
+scripts/check-m0              # Four automated launches, requires Python 3
+```
+
+The test window has two local, animated Chromium documents and a Rune waveform. Try Pair, Overview, Slide, Zoom and Palette. Click an input to try text entry. The palette is a visual overlap test. Close the window to end the run.
+
+See [M0 measurements](m0.md) for the rendering comparison.
