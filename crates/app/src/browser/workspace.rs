@@ -300,7 +300,7 @@ impl Window {
             self.sync_native_layout(false);
             let mut first = self.initial.take().unwrap();
             if first.is_empty() && !self.ws.prefs.startup.restore {
-                first = self.engine.external_link().unwrap_or_default();
+                first = self.next_link().unwrap_or_default();
             }
             self.restore_pins(self.ws.prefs.startup.restore, tx);
             self.incoming(tx);

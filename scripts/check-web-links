@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deliver a real Get URL Apple event to an isolated Roam without changing browser defaults."""
+"""Deliver Open Documents and Get URL Apple events to an isolated Roam without changing browser defaults."""
 import os
 import plistlib
 import signal
@@ -18,13 +18,17 @@ class Site(BaseHTTPRequestHandler):
         self.end_headers()
         if self.path == "/first":
             self.wfile.write(b"""<script>
-            new BroadcastChannel('check').onmessage = async () => {
-                await fetch('/still-open'); document.title = 'Roam local fixture';
+            const channel = new BroadcastChannel('check');
+            channel.onmessage = async () => {
+                await fetch('/still-open');
+                channel.postMessage('pong');
             };
             fetch('/ready')</script>""")
         if self.path == "/second?q=1":
             self.wfile.write(b"""<script>
-            new BroadcastChannel('check').postMessage('ping')</script>""")
+            const channel = new BroadcastChannel('check');
+            channel.onmessage = () => { document.title = 'Roam local fixture'; };
+            channel.postMessage('ping')</script>""")
         if self.path == "/local-loaded":
             local_loaded.set()
         if self.path == "/ready":
@@ -38,6 +42,9 @@ subprocess.run(["scripts/roam", "--build-only"], check=True)
 app = Path(os.environ.get("CARGO_TARGET_DIR", "target")) / "debug/Roam.app/Contents"
 info = plistlib.loads((app / "Info.plist").read_bytes())
 assert info["CFBundleURLTypes"][0]["CFBundleURLSchemes"] == ["http", "https"]
+viewers = {uti for doc in info["CFBundleDocumentTypes"] if doc["CFBundleTypeRole"] == "Viewer"
+           for uti in doc["LSItemContentTypes"]}
+assert {"public.html", "public.xhtml"} <= viewers
 local_loaded = threading.Event()
 ready, passed = threading.Event(), threading.Event()
 with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0), Site) as server:
@@ -47,12 +54,19 @@ with tempfile.TemporaryDirectory() as temp, ThreadingHTTPServer(("127.0.0.1", 0)
 #import <AppKit/AppKit.h>
 int main(int argc, char **argv) {
     @autoreleasepool {
+        NSURL *url = [NSURL URLWithString:[NSString stringWithUTF8String:argv[2]]];
+        BOOL document = url.isFileURL;
         NSAppleEventDescriptor *event = [NSAppleEventDescriptor
-            appleEventWithEventClass:kInternetEventClass eventID:kAEGetURL
+            appleEventWithEventClass:(document ? kCoreEventClass : kInternetEventClass)
+            eventID:(document ? kAEOpenDocuments : kAEGetURL)
             targetDescriptor:[NSAppleEventDescriptor descriptorWithProcessIdentifier:atoi(argv[1])]
             returnID:kAutoGenerateReturnID transactionID:kAnyTransactionID];
-        [event setParamDescriptor:[NSAppleEventDescriptor descriptorWithString:
-            [NSString stringWithUTF8String:argv[2]]] forKeyword:keyDirectObject];
+        NSAppleEventDescriptor *value = [NSAppleEventDescriptor descriptorWithString:url.absoluteString];
+        if (document) {
+            value = [NSAppleEventDescriptor listDescriptor];
+            [value insertDescriptor:[NSAppleEventDescriptor descriptorWithFileURL:url] atIndex:1];
+        }
+        [event setParamDescriptor:value forKeyword:keyDirectObject];
         NSError *error = nil;
         [event sendEventWithOptions:NSAppleEventSendNoReply timeout:2 error:&error];
         if (error) NSLog(@"%@",error);

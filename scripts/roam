@@ -45,6 +45,8 @@ PLIST
 bundle "$bin" Roam "$main" '' false
 info="$bin/Roam.app/Contents/Info.plist"
 plutil -insert CFBundleURLTypes -json '[{"CFBundleURLName":"Web links","CFBundleTypeRole":"Viewer","CFBundleURLSchemes":["http","https"]}]' "$info"
+# The macOS browser picker also checks for HTML document viewers.
+plutil -insert CFBundleDocumentTypes -json '[{"CFBundleTypeRole":"Viewer","LSItemContentTypes":["public.html","public.xhtml"]}]' "$info"
 plutil -insert NSLocationUsageDescription -string 'Share your location with websites you allow.' "$info"
 plutil -insert NSLocationWhenInUseUsageDescription -string 'Share your location with websites you allow.' "$info"
 scripts/bitwarden "$bin/Roam.app/Contents/Resources"

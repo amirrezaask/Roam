@@ -74,6 +74,7 @@ struct Window {
     nav: Navigation,
     editing: bool,
     initial: Option<String>,
+    documents: std::collections::VecDeque<String>,
     #[cfg(debug_assertions)]
     check_power: bool,
     check_url: Option<String>,
@@ -82,6 +83,12 @@ struct Window {
 }
 
 impl Window {
+    fn next_link(&mut self) -> Option<String> {
+        self.engine
+            .external_link()
+            .or_else(|| self.documents.pop_front())
+    }
+
     fn stop(&mut self) {
         self.local_tick(self.ws.prefs.startup.restore, true);
         self.flush_session();
@@ -157,7 +164,7 @@ fn poll(s: &mut Window, _: f64, tx: &mut Tx) -> bool {
     let mut dirty = s.preferences(tx);
     dirty |= s.update_pages(tx);
     if s.initial.is_none()
-        && let Some(url) = s.engine.external_link()
+        && let Some(url) = s.next_link()
     {
         s.create_tab(&url, None, String::new(), tx);
         dirty = true;
@@ -287,6 +294,7 @@ pub fn run() {
         check_url: std::env::var("ROAM_CHECK_URL")
             .or_else(|_| std::env::var("ROAM_CHECK_M5_URL"))
             .ok(),
+        documents: Default::default(),
         initial: Some(
             std::env::args()
                 .skip(1)
@@ -311,6 +319,26 @@ pub fn run() {
     .chrome(rune::Chrome {
         traffic_lights: Some((19., (BAR - rune::Chrome::TRAFFIC_LIGHT) / 2.)),
         ..rune::Chrome::DEFAULT
+    })
+    .on_open_files(|s, paths, _| {
+        if browser_engine::private_window()
+            || std::env::args_os()
+                .nth(1)
+                .is_some_and(|arg| arg == "--open-group")
+        {
+            return;
+        }
+        // Drain through the usual startup and tab-opening path after layout.
+        let available = 64 - s.documents.len();
+        s.documents.extend(
+            paths
+                .iter()
+                .filter_map(|path| {
+                    let url = Url::from_file_path(path).ok()?;
+                    browser_engine::local_file_url(url.as_str())
+                })
+                .take(available),
+        );
     })
     .on_close(|s, _| s.stop())
     .on_quit(|s, _| s.stop())
